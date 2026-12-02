@@ -12,17 +12,20 @@ CLI 不读写 DSH profile，不修改全局环境。
 | 全局链接 | `npm link` 后 `dsh-rea <cmd>` | 日常使用（可选） |
 | 脚本化 | `node bin/dsh-rea.mjs <cmd> --json` | CI、自动化，输出单行 JSON |
 
-`--json` 时 stdout 只有一个 JSON 对象；诊断与进度写 stderr。
+`--json` 时 stdout 只有一个 JSON 对象；诊断与进度写 stderr。全局 `--help`、`--version`
+在任何命令前都可使用，均退出 0。
 
 ## 2. 命令列表
 
 | 命令 | 用途 | 关键参数 | 退出码 |
 |---|---|---|---|
 | `doctor` | 检查 Node / REA / Ghidra / JDK 就绪状态 | `--json` `--config` | 0 就绪 / 1 未就绪 |
-| `verify` | 校验 bundle 清单、文件、locale、icon、构建产物 | `--json` | 0 通过 / 1 失败 |
+| `verify` | 校验 bundle 清单、文件、locale、icon、构建产物与新鲜度 | `--json` | 0 通过 / 1 失败 |
 | `plan` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） | `--json` `--config` | 0 |
 | `analyze` | 通过隔离 Node 调用 REA CLI 执行一次分析 | `<target>` `--kind` `--selector` `--provider` `--timeout` `--config` `--json` | 0 / 2 / 3 / 4 / 5 |
 | `catalog` | 打印 MCP 工具列表 | `--timeout` `--config` `--json` | 0 / 5 |
+
+全局选项：`--help` 打印用法并退出 0；`--version` 打印 `package.json` 同版本并退出 0。
 
 ## 3. 子命令语法与参数
 
@@ -50,8 +53,9 @@ dsh-rea verify [--json]
 |---|---|---|
 | `--json` | 否 | `{ "ok": true, "checks": [...] }` |
 
-等价于 `npm run verify`：manifest、exports、`cordis.patch.yml` 行、locale、icon、
-`lib/` 构建产物。
+等价于 `npm run verify`：manifest、exports、`files` 条目、`cordis.patch.yml` 行、locale 中英键同构、
+icon、`lib/` 构建产物，以及仓库内 `lib` 是否新于 `src`（安装包无 `src` 时跳过新鲜度项）。
+包根从 CLI 模块位置推导，可在任意工作目录执行；退出码 1 表示任一项失败。
 
 ### plan
 
@@ -77,13 +81,13 @@ dsh-rea analyze <target> [--kind analyze|function|decompile|search|instructions]
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `<target>` | 是 | 绝对盘符路径（UNC/设备路径拒绝）；存在性、NUL/空串校验 |
+| `<target>` | 是 | 绝对盘符路径（UNC/设备路径拒绝）；存在性、NUL/空串校验；只接受一个位置参数 |
 | `--kind` | 否 | 默认 `analyze`；`function`/`decompile`/`search`/`instructions` 需要 `--selector`；`doctor` 请用 `dsh-rea doctor` |
 | `--selector` | 视 kind | 函数名、十六进制地址或搜索串；禁止以 `-` 开头，字符白名单 |
-| `--provider` | 否 | `ghidra` 等；省略交给 REA 选择 |
+| `--provider` | 否 | `ghidra` 等；省略交给 REA 选择；显式 `ghidra` 但未配置时退出 3（`ENGINE_MISSING`） |
 | `--timeout` | 否 | 毫秒，默认 330000 |
 | `--config` | 否 | JSON 配置文件，覆盖默认路径 |
-| `--json` | 否 | 单行 JSON 输出 |
+| `--json` | 否 | 布尔开关，不消费后一个参数；单行 JSON 输出 |
 
 输出（JSON 成功）：`{ ok: true, provider, durationMs, truncated, text }`；
 失败：`{ ok: false, error: { code, message, details? } }`，退出码 5。
@@ -96,7 +100,7 @@ dsh-rea catalog [--timeout <ms>] [--config <file>] [--json]
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `--timeout` | 否 | MCP 握手超时，默认 330000 ms |
+| `--timeout` | 否 | MCP 握手超时，默认 60000 ms（与实现一致；任务分析超时为 330000 ms） |
 | `--config` | 否 | 覆盖默认配置 |
 | `--json` | 否 | 单行 JSON 工具列表 |
 

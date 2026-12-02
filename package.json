@@ -33,6 +33,8 @@
     "locale/*.json",
     "docs/CLI.md",
     "docs/testing.md",
+    "docs/CONTRACT.md",
+    "CHANGELOG.md",
     "icon.svg"
   ],
   "bin": {

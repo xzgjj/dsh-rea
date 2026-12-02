@@ -1,5 +1,7 @@
 node_modules/
 lib/
+.lib-staging/
+.lib-backup/
 coverage/
 *.log
 .DS_Store
@@ -12,3 +14,11 @@ samples/micro-direct.txt
 docs/*
 !docs/CLI.md
 !docs/testing.md
+!docs/CONTRACT.md
+!docs/ARCHITECTURE.md
+!docs/HANDOFF.md
+!docs/COMPAT.md
+!docs/ERRORS.md
+!docs/INTEGRATION-REPORT.md
+!docs/AUDIT-STANDARD.md
+!docs/AUDIT-*.md

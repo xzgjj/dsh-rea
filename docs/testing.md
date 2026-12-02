@@ -16,7 +16,11 @@
 ## 2. 每类改动的必配用例
 
 - 新增路由：`routes.test.ts` 覆盖成功、参数缺失 400、方法 405、错误码映射；涉及写状态时断言副作用。
-- 新增错误码/分支：至少一个用例直达该码；`ERROR_CODES` 每个值必须有可达路径。
+- 新增错误码/分支：至少一个用例直达该码；`ERROR_CODES` 每个值必须有可达路径（保留码在
+  `docs/ERRORS.md` 明示并有用例锁定映射）。
+- 安全边界：`web-tools.test.ts` 必须覆盖 IPv4/IPv6 字面量、IPv4-mapped、DNS 私网答案与重定向；
+  先断言工具返回错误，再断言没有发出请求。
+- bundle 校验：`verify.test.ts` 覆盖缺产物、产物过期、locale 键不同构与 `files` 条目缺失。
 - 新增持久化/并发：`history.test.ts` 覆盖原子写、损坏文件恢复、容量上限、并发串行、v1 迁移、
   多会话分组与 workspace 推断、畸形轮次/超长 workspace 清洗。
 - 新增流式：`reply-stream.test.ts` 覆盖分块、转义、`\uXXXX`、字段不在首位、提前结束。
@@ -41,7 +45,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 41 文件 / 279 用例
+npm run test        # vitest run，当前 42 文件 / 294 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -112,28 +116,40 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：41 文件 / 279 例（2026-12-02 v8.1）。**
+**全量 `npm run test`：42 文件 / 294 例（2026-12-03 stage-14）。**
 
-- 路由与错误映射：`routes.test.ts` 25 例；契约/结果/命令：`contract/result/commands` 共 23 例。
-- 持久化：`history.test.ts` 19 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化）。
+- CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
+  缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；
+  `args.test.ts` 6 例（含布尔 `--json` 不吞目标）；`catalog.test.ts` 2 例；`config-load.test.ts` 4 例；
+  `plan.test.ts` 4 例（含自定义 `mcpServerName`）；`verify.test.ts` 5 例（完整 bundle、缺 icon/lib、
+  `requireBuild=false`、产物过期、locale 键不一致）；`version.test.ts` 1 例。
+- 路由与错误映射：`routes.test.ts` 26 例（含 `ENGINE_MISSING` 显式 Ghidra 缺失 503）；
+  契约/结果/命令/目标：`contract 10 + result 9 + commands 7 + target 8 = 34 例`。
+- 持久化：`history.test.ts` 19 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化、损坏文件
+  隔离副本）。
 - 原生目录：`folder-picker.test.ts` 8 例（Harness native 优先、取消、capability 抛错回退、Electron、
   PowerShell、非 Windows 不可用、命令启动失败）。
 - Agent：`agent.test.ts` 14 例（delta/工具/统计、**上下文注入/思考隔离/时间戳**、resume 回退与
   prior 注入、跨轮复用、并发拒绝、取消、dispose、无 session log 累计、无 callId 结果、priorStats
   续接、`turn/end(error)`、`agent/error` 提前失败、沉默回合超时恢复）。
-- 活动与轨迹：`activity.test.ts` 7 例、`trajectory.test.ts` 6 例（纯函数，不依赖 DOM；含在途轮次与空快照）。
-- 联网：`web-tools.test.ts` 12 例（搜索结果解析、HTML 清洗、公网校验、文本类型、限读、注册降级）。
+- 活动与轨迹：`activity.test.ts` 7 例、`trajectory.test.ts` 6 例（纯函数，不依赖 DOM；含在途轮次、
+  空快照与“不修改输入视图”）。
+- 联网：`web-tools.test.ts` 14 例（搜索结果解析、HTML 清洗、公网校验、IPv4-mapped/IPv6 私网拒绝、
+  文本类型、限读、注册降级、fetch 工具先拦截后请求）。
 - 流式解析：`reply-stream.test.ts` 7 例。
-- 拖拽导入：`imports.test.ts` 3 例（`.exe` 字节一致、路径/控制字符清洗、空与非法 base64）；
-  `routes.test.ts` 覆盖导入端点成功与 GET 405；`api.test.ts` 覆盖 `importDroppedFile` 请求体。
+- 拖拽导入：`imports.test.ts` 5 例（`.exe` 字节一致、路径/控制字符清洗、空与非法 base64、超限拒绝、
+  Windows 尾点与设备名）；`routes.test.ts` 覆盖导入端点成功与 GET 405；`api.test.ts` 覆盖请求体。
 - Markdown：`markdown.test.ts` 3 例（段落/标题/列表/围栏代码、有序列表与引用、行内加粗/代码/链接、
   `snake_case` 不误判斜体）。
 - Client：`components.test.ts` 20 例（显式空工作区、新会话工作区解析、formatTokens、缓存命中率、
   `@` 解析、分组、对话记录扁平化、空“新对话”收敛、拖拽辅助函数与 base64 编码）；
   `subagents.test.ts` 3 例；`render.test.ts` 1 例（双栏/设置栏/引擎下拉/composer）；
-  `api.test.ts` 12 例（含子代理 URL、取消 body、文件导入）。
+  `api.test.ts` 12 例（含子代理 URL、取消 body、文件导入）；其余 `entry 2 / intent 3 / locale 4 /
+  paths 5 / tool-locale 2`。
+- Host 其它：`jobs.test.ts` 7；`mcp-mount.test.ts` 8；`subagents.test.ts` 9；`chat.test.ts` 7；
+  `config.test.ts` 4；`runtime.test.ts` 6；`request-trust.test.ts` 6；`node-version.test.ts` 5；
+  `exec.test.ts` 2。
 - 真实子进程：`exec.integration.test.ts` 5 例（含超时杀进程树、取消）。
-- MCP：`mcp-mount.test.ts` 8 例（含 generation 防重复挂载、卸载竞态）。
 - HTTP carrier：`http.integration.test.ts` 6 例（含 Origin/信任栅栏、drives、native pick seam）。
 
 新增用例后同步更新本节的数字与文件清单。

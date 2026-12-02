@@ -11,7 +11,7 @@
 [![DeepSeek Harness plugin](https://img.shields.io/badge/DeepSeek%20Harness-plugin-4493F8?style=flat-square)](https://github.com/deepseek-ai)
 [![REA](https://img.shields.io/badge/REA-v7-000000?style=flat-square)](https://rea.tools/)
 [![Node](https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Platform](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#)
+[![Platform](https://img.shields.io/badge/Windows%20primary%20%7C%20macOS%20%7C%20Linux%20partial-lightgrey?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 
 [快速开始](#快速开始) · [功能](#功能) · [拖拽文件](#拖拽文件) · [架构](#架构) · [配置](#配置) · [FAQ](#faq) · [文档](docs/CLI.md)
