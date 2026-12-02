@@ -26,7 +26,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 30 文件 / 160 用例
+npm run test        # vitest run，当前 31 文件 / 165 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci          # 以上四步串联，提交前必跑

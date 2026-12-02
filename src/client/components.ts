@@ -1123,7 +1123,7 @@ function pickerRoot(status: StatusSnapshot | null, target: string): string {
 }
 
 /** Best-effort directory of a path a user typed (file or folder). */
-function parentDir(path: string): string {
+export function parentDir(path: string): string {
   const normalised = path.replace(/\//g, '\\')
   if (/^[A-Za-z]:\\?$/.test(normalised)) return `${normalised.slice(0, 2)}\\`
   const cut = normalised.replace(/\\+$/, '').replace(/\\[^\\]*$/, '')
