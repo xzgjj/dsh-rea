@@ -3,8 +3,8 @@
  *
  * `handleApi` is a pure async function over a request description, which keeps
  * the routing, validation, and error mapping unit-testable. The Node adapter in
- * `src/host/index.ts` reads the socket, applies the browser-trust fence, and
- * writes the response.
+ * `src/host/index.ts` reads the socket, applies the browser-trust fence, writes
+ * JSON responses, and pumps the SSE body returned for streamed chat turns.
  */
 
 import {
@@ -13,29 +13,44 @@ import {
   ReaError,
   isJobKind,
   type CatalogView,
+  type ChatHistoryView,
   type ChatRequest,
   type ChatResponse,
+  type ChatTurn,
+  type DirView,
   type JobRequest,
   type McpInfo,
   type RuntimeInfo,
   type StatusSnapshot,
+  type StoredTurn,
   type TargetInfo,
 } from '../shared/contract.js'
 import { validateTargetInput } from '../shared/target.js'
 import { buildReaCommandArgs, REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
 import type { JobManager } from './jobs.js'
+import type { TurnInput } from './history.js'
 
 /** Carrier-neutral request. */
 export interface ApiRequest {
   method: string
   url: string
   body?: unknown
+  /** Aborted when the browser closes the connection mid-stream. */
+  signal?: AbortSignal
 }
 
-/** Carrier-neutral response. */
+/** Carrier-neutral response; `sse` carries pre-formatted Server-Sent Events. */
 export interface ApiResponse {
   status: number
   body: unknown
+  sse?: AsyncIterable<string>
+}
+
+/** Durable conversation surface the routes need. */
+export interface HistoryLike {
+  read(): Promise<ChatHistoryView>
+  append(inputs: TurnInput[]): Promise<StoredTurn[]>
+  clear(): Promise<void>
 }
 
 /** Everything the routes read or mutate. */
@@ -47,6 +62,9 @@ export interface RouteDeps {
   catalog: () => CatalogView
   targetInfo: (path: string) => Promise<TargetInfo>
   chat: (request: ChatRequest) => Promise<ChatResponse>
+  chatStream: (request: ChatRequest, hooks: { onDelta: (text: string) => void; signal: AbortSignal }) => Promise<ChatResponse>
+  history: HistoryLike
+  listDir: (dir: string) => Promise<DirView>
   maxJobs: number
 }
 
@@ -78,21 +96,23 @@ function ok(data: unknown): ApiResponse {
 }
 
 function failure(error: unknown): ApiResponse {
-  const payload =
-    error instanceof ReaError
-      ? error.toPayload()
-      : {
-          code: ERROR_CODES.INTERNAL,
-          message: error instanceof Error ? error.message : String(error),
-        }
+  const payload = errorPayload(error)
   return { status: HTTP_STATUS[payload.code] ?? 500, body: { ok: false, error: payload } }
+}
+
+function errorPayload(error: unknown): { code: string; message: string; details?: Record<string, unknown> } {
+  if (error instanceof ReaError) return error.toPayload()
+  return {
+    code: ERROR_CODES.INTERNAL,
+    message: error instanceof Error ? error.message : String(error),
+  }
 }
 
 /**
  * Route one API call.
  *
  * @param request - method, URL and parsed JSON body.
- * @param deps - runtime accessors and the job manager.
+ * @param deps - runtime accessors, conversation store, and the job manager.
  * @returns the response the adapter should write.
  */
 export async function handleApi(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse> {
@@ -104,13 +124,13 @@ export async function handleApi(request: ApiRequest, deps: RouteDeps): Promise<A
 }
 
 async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse> {
-  const { pathname } = new URL(request.url, 'http://dsh-rea.invalid')
-  const path = pathname.replace(/\/+$/, '')
+  const url = new URL(request.url, 'http://dsh-rea.invalid')
+  const path = url.pathname.replace(/\/+$/, '')
   const method = request.method.toUpperCase()
 
   if (path === '/rea/api/status') {
     if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
-    const force = new URL(request.url, 'http://dsh-rea.invalid').searchParams.get('refresh') === '1'
+    const force = url.searchParams.get('refresh') === '1'
     const [runtime, mcp] = await Promise.all([deps.runtime(force), deps.mcp()])
     const snapshot: StatusSnapshot = {
       ok: runtime.nodeCompatible && runtime.reaInstalled && runtime.reaSupported,
@@ -134,8 +154,32 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
 
   if (path === '/rea/api/chat') {
     if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    return ok(await answerTurn(deps, parseChatRequest(request.body)))
+  }
+
+  if (path === '/rea/api/chat/stream') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     const chatRequest = parseChatRequest(request.body)
-    return ok(await deps.chat(chatRequest))
+    const signal = request.signal ?? new AbortController().signal
+    return { status: 200, body: { ok: true }, sse: streamTurn(deps, chatRequest, signal) }
+  }
+
+  if (path === '/rea/api/chat/history') {
+    if (method === 'GET') return ok(await deps.history.read())
+    if (method === 'DELETE') {
+      await deps.history.clear()
+      return ok({ cleared: true })
+    }
+    throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+  }
+
+  if (path === '/rea/api/tree') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const dir = url.searchParams.get('dir')
+    if (dir === null || dir.trim() === '') {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'dir is required')
+    }
+    return ok(await deps.listDir(dir.trim()))
   }
 
   if (path === '/rea/api/catalog') {
@@ -202,7 +246,103 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
   }
 
-  throw new ReaError(ERROR_CODES.NOT_FOUND, `no route for ${method} ${pathname}`)
+  throw new ReaError(ERROR_CODES.NOT_FOUND, `no route for ${method} ${path}`)
+}
+
+/**
+ * Run one model turn and append it to the durable conversation.
+ *
+ * @param deps - route dependencies.
+ * @param request - parsed chat request.
+ * @param hooks - streaming delta callback and abort signal.
+ * @returns the model answer plus the turns the Host stored.
+ */
+async function answerTurn(
+  deps: RouteDeps,
+  request: ChatRequest,
+  hooks: { onDelta?: (text: string) => void; signal?: AbortSignal } = {},
+): Promise<ChatResponse> {
+  const history = await completedHistory(deps, request)
+  const response =
+    hooks.onDelta === undefined
+      ? await deps.chat({ ...request, history })
+      : await deps.chatStream(
+          { ...request, history },
+          { onDelta: hooks.onDelta, signal: hooks.signal ?? new AbortController().signal },
+        )
+  if (request.mode === 'annotate') return response
+
+  const stored = await deps.history.append([
+    { role: 'user', text: request.message },
+    {
+      role: 'assistant',
+      text: response.reply,
+      ...(response.model === undefined ? {} : { model: response.model }),
+      ...(response.ops.length === 0 ? {} : { ops: response.ops }),
+    },
+  ])
+  return { ...response, turns: stored }
+}
+
+async function completedHistory(deps: RouteDeps, request: ChatRequest): Promise<ChatTurn[]> {
+  if (request.history !== undefined) return request.history
+  const view = await deps.history.read()
+  return view.turns.slice(-12).map(turn => ({
+    role: turn.role,
+    text: turn.text,
+    at: turn.at,
+  }))
+}
+
+/**
+ * Bridge a streamed model turn into SSE frames.
+ *
+ * Frames: `delta` (decoded reply text), `done` (the full `ChatResponse`), and
+ * `error` (a `ReaError` payload). Errors after the stream has started are
+ * delivered as the last frame instead of an HTTP status, because the status
+ * line was already sent.
+ */
+async function* streamTurn(
+  deps: RouteDeps,
+  request: ChatRequest,
+  signal: AbortSignal,
+): AsyncGenerator<string> {
+  const queue: string[] = []
+  let wake: (() => void) | null = null
+  let finished = false
+
+  const emit = (frame: string): void => {
+    queue.push(frame)
+    const resume = wake
+    wake = null
+    resume?.()
+  }
+  const send = (event: string, data: unknown): void => {
+    emit(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+
+  const task = answerTurn(deps, request, {
+    onDelta: text => send('delta', { text }),
+    signal,
+  })
+    .then(response => send('done', response))
+    .catch(error => send('error', errorPayload(error)))
+    .finally(() => {
+      finished = true
+      const resume = wake
+      wake = null
+      resume?.()
+    })
+
+  while (!finished || queue.length > 0) {
+    if (queue.length === 0) {
+      await new Promise<void>(resolve => {
+        wake = resolve
+      })
+    }
+    while (queue.length > 0) yield queue.shift() as string
+  }
+  await task
 }
 
 function parseJobRequest(body: unknown): JobRequest {

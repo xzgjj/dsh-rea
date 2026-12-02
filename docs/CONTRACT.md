@@ -1,22 +1,28 @@
-# dsh-rea 接口契约（v1，2026-12-02 定稿）
+# dsh-rea 接口契约（v2，2026-12-02 定稿）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
-契约版本常量 `CONTRACT_VERSION`（当前 1）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
+契约版本常量 `CONTRACT_VERSION`（当前 2）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
 字段定义在 `src/shared/contract.ts`，两处必须同步。
+
+v2 变更：新增 `POST /rea/api/chat/stream`（SSE）、`GET|DELETE /rea/api/chat/history`、
+`GET /rea/api/tree`；`ChatResponse.turns` 与 `JobView.target`；对话页改为「左对话占满宽 + 右控件栏」，
+删除「模型注释」列；配置新增 `dataDir`。
 
 ## 1. 入口与界面
 
 - 入口：DSH 左栏「**REA 工作台**」图标（`sidebar.panellist`，`id=rea-workbench`，`order=6`），
   点击打开同名整页工作台（`main`，`key=rea-workbench`）。机制与 `dsh-media-desk` 等插件一致。
 - 不新增右上角按钮；插件启用时注册，停用时注销。
-- 客户端模块在页面加载时注册：安装/更新后需要刷新页面。
+- 客户端模块在页面加载时注册：安装/更新后需要刷新页面。页面已加载过插件时，Host 被官方开关停用后
+  客户端 3s 心跳失败会注销入口；重新启用后心跳成功会自动挂回。唯一硬边界是「页面加载时插件处于停用
+  → 首次启用需刷新一次」，因为 DSH 的客户端模块图在 boot 时固定。
 
 ## 2. 页面功能区
 
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| 对话（默认页） | 消息/计划卡/任务卡、输入区、高级参数 | `POST /rea/api/chat`（P2）+ jobs |
-| 最近任务 | 任务列表（状态、耗时、错误） | `GET /rea/api/jobs` |
+| 对话（默认页） | 左侧整宽多轮对话（历史 + 流式草稿 + 任务卡），右侧 296px 控件栏（目标/操作/引擎/运行 + 清空对话） | `GET /rea/api/chat/history`、`POST /rea/api/chat/stream`、jobs |
+| 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
 | 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索） | `GET /rea/api/catalog` |
 
@@ -32,7 +38,11 @@
 | GET | `/rea/api/status` | 状态快照（含 contractVersion、adapters、runtime、mcp、jobs） | 200 | — |
 | POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
 | GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
-| POST | `/rea/api/chat` | 模型对话/注释（`mode: chat\|annotate`） | 200 | 400 / 502 / 503 |
+| POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回） | 200 | 400 / 502 / 503 |
+| POST | `/rea/api/chat/stream` | 模型对话流式：SSE 帧 `delta` / `done` / `error` | 200 | 流内 `error` 帧 |
+| GET | `/rea/api/chat/history` | 持久化对话（`{turns,updatedAt}`，最多 200 条） | 200 | — |
+| DELETE | `/rea/api/chat/history` | 清空对话 | 200 | — |
+| GET | `/rea/api/tree?dir=` | 只读目录浏览（目录全部列出，文件按扩展名白名单） | 200 | 400 / 404 |
 | GET | `/rea/api/jobs` | 最近任务列表（新→旧） | 200 | — |
 | POST | `/rea/api/jobs` | 创建任务 `{kind,target?,selector?,provider?}` | 202 | 400 / 404 / 429 / 503 |
 | GET | `/rea/api/jobs/:id` | 查询任务 | 200 | 404 |
@@ -56,6 +66,8 @@
 - 结果：`{ provider?, text, truncated, meta? }`；`text` 超过 `maxOutputChars` 截断并置 `truncated=true`
   （按字节预算判断，跨过预算即标记）。
 - 历史：内存保留 20 条已完成任务 + 最多 `maxJobs` 条运行中；重启清空。
+- 对话：Host 持久化到 `<dataDir>/state.json`（默认 `$DSH_HOME/dsh-rea`，`.tmp` + rename、单写队列、
+  最多 200 轮）；页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
 - 取消：DELETE 发送终止信号，状态置 `canceled`；子进程整树终止后释放并发槽位。
   若 `taskkill /T` 后 5s 内仍未收到 close，任务按 `TIMEOUT`/`CANCELED` 结束并释放槽位（记录该取舍）。
 
@@ -72,6 +84,7 @@
 | `jobTimeoutMs` | `330000` | 单任务超时 |
 | `maxJobs` | `2` | 并发任务上限 |
 | `maxOutputChars` | `200000` | 结果文本上限 |
+| `dataDir` | `$DSH_HOME/dsh-rea` | 对话持久化目录（`state.json`） |
 
 ## 6. 环境变量（只注入插件挂载的 MCP client，绝不写全局）
 
@@ -101,7 +114,10 @@
 ## 8. 插件管理方式
 
 - 安装：DSH 插件页 → 添加插件（本地目录 `D:\dsh\plugins\dsh-rea`），或 `plugin_manager install_bundle`。
-- 开关：插件页开关（bundle 启用/停用）；左栏入口、整页工作台与内部 MCP 客户端随启用/停用注册/注销。
+- 开关：插件页开关（bundle 启用/停用）。`dshmarket` 的实现是向 profile `cordis.patch.yml` 写入
+  `- id: dsh-rea` + `disabled: true`，DSH 配置 HMR 重新组合 loader（实测约 1–8s），Host 行 dispose →
+  `/rea/api/status` 变 404；恢复启用写回后路由回到 200。页面内客户端靠 3s 心跳同步入口的注销/挂回。
+  实测证据（2026-12-02）：停用 8s 内 `GET /rea/api/status` 返回 404，恢复后返回 200。
 - 卸载：插件页卸载；Host 行与它内部挂载的 MCP 客户端一起移除。
 - 升级：覆盖源码目录 → `npm run ci` → 重启 DSH（Host 半重载）；客户端半需要刷新页面。
 - 回滚：`git checkout <tag>` + `npm install` + `npm run build`；详见 `docs/ROLLBACK.md`。

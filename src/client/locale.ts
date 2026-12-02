@@ -50,6 +50,7 @@ export const EN = {
     target: 'Target path',
     targetPlaceholder: 'D:\\path\\to\\binary.exe',
     targetRequired: 'Target path is required.',
+    browse: 'Browse',
     intentPlaceholder:
       'Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.',
     intentHint:
@@ -91,6 +92,7 @@ export const EN = {
   chat: {
     title: 'Conversation',
     hint: 'Say what you want to find out; the model picks the target and operation.',
+    welcomeTitle: 'What do you want to look into?',
     thinking: 'Understanding the goal…',
     empty: 'Ask a question to start, for example “decompile D:\\samples\\app.exe and look for the license check”.',
     example1: 'Decompile D:\\samples\\app.exe and find the license check',
@@ -103,11 +105,24 @@ export const EN = {
     keys: 'Enter sends · Shift+Enter newline',
     noReply: '(no reply)',
     error: 'Model call failed: {message}',
+    stopped: 'Stopped.',
   },
-  notes: {
-    title: 'Model notes',
-    hint: 'Generated from the last result',
-    empty: 'Run a job first; notes appear here.',
+  rail: {
+    title: 'Analysis settings',
+    foot: 'The model fills these fields from the conversation. Run starts a job with the values above.',
+  },
+  picker: {
+    title: 'Select a target file',
+    path: 'Current directory',
+    up: 'Up',
+    close: 'Close',
+    loading: 'Loading…',
+    empty: 'No folders or analyzable files here.',
+    fileHint: 'Use this file',
+    failed: 'Cannot open directory: {message}',
+  },
+  history: {
+    clear: 'Clear conversation',
   },
   menu: {
     file: 'File',
@@ -174,6 +189,7 @@ export const ZH = {
     target: '目标路径',
     targetPlaceholder: 'D:\\path\\to\\binary.exe',
     targetRequired: '需要目标路径。',
+    browse: '选择',
     intentPlaceholder: '用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。',
     intentHint: '开始后会自动从这段话里识别目标路径，并给出建议操作。',
     selectorRequired: '这个操作需要函数名或地址。',
@@ -213,6 +229,7 @@ export const ZH = {
   chat: {
     title: '对话',
     hint: '直接说你想查什么，模型会自动识别目标与操作。',
+    welcomeTitle: '想查点什么？',
     thinking: '正在理解目标…',
     empty: '直接说你要查什么，例如“反编译 D:\\samples\\app.exe，找授权校验”。',
     example1: '反编译 D:\\samples\\app.exe，找授权校验',
@@ -225,11 +242,24 @@ export const ZH = {
     keys: 'Enter 发送 · Shift+Enter 换行',
     noReply: '（没有回复）',
     error: '模型调用失败：{message}',
+    stopped: '已停止。',
   },
-  notes: {
-    title: '模型注释',
-    hint: '根据最近一次结果生成',
-    empty: '先跑一个任务，注释会显示在这里。',
+  rail: {
+    title: '分析设置',
+    foot: '模型会从对话里自动填好这些字段；「运行」按上面的值直接起任务。',
+  },
+  picker: {
+    title: '选择目标文件',
+    path: '当前目录',
+    up: '上一级',
+    close: '关闭',
+    loading: '加载中…',
+    empty: '这个目录里没有可分析的文件夹或文件。',
+    fileHint: '选它',
+    failed: '打不开目录：{message}',
+  },
+  history: {
+    clear: '清空对话',
   },
   menu: {
     file: '文件',

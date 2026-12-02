@@ -23,6 +23,7 @@ const baseConfig = {
   jobTimeoutMs: 1000,
   maxJobs: 1,
   maxOutputChars: 1000,
+  dataDir: 'C:/tmp/dsh-rea-test',
 }
 
 function ctxWith(options: {

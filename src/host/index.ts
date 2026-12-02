@@ -11,21 +11,24 @@
  * this API can start local analysis processes.
  */
 
-import { realpath, stat } from 'node:fs/promises'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import {
   ERROR_CODES,
   ReaError,
   type CatalogView,
+  type DirView,
   type McpInfo,
   type RuntimeInfo,
   type TargetInfo,
 } from '../shared/contract.js'
-import { detectTargetKind } from '../shared/target.js'
+import { detectTargetKind, validateTargetInput } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
 import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
+import { ConversationStore } from './history.js'
 import { JobManager } from './jobs.js'
 import {
   countServerTools,
@@ -84,6 +87,26 @@ interface McpView {
 const MAX_BODY_BYTES = 1 << 20
 const STAT_TIMEOUT_MS = 3_000
 const RUNTIME_CACHE_MS = 30_000
+const MAX_DIR_ENTRIES = 300
+
+/** Extensions the picker offers: formats REA documents it can open. */
+const PICKER_EXTENSIONS = new Set([
+  '.exe',
+  '.dll',
+  '.sys',
+  '.so',
+  '.dylib',
+  '.bin',
+  '.elf',
+  '.apk',
+  '.jar',
+  '.msi',
+  '.js',
+  '.pcap',
+  '.pcapng',
+  '.hex',
+  '.rom',
+])
 
 /**
  * Mount the Host half.
@@ -137,6 +160,12 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     })
   }
 
+  const store = new ConversationStore(config.dataDir)
+  const llmDeps = {
+    llm: ctx.get('llm'),
+    selection: () => ctx.get('agentDefaultModel')?.currentSelection() ?? null,
+  }
+
   const deps: RouteDeps = {
     runtime,
     mcp: async () => readMcp(ctx, config, mount),
@@ -144,14 +173,10 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     restart: enqueueRestart,
     catalog: () => readCatalog(ctx, config.mcpServerName),
     targetInfo: inspectTarget,
-    chat: request =>
-      runChat(
-        {
-          llm: ctx.get('llm'),
-          selection: () => ctx.get('agentDefaultModel')?.currentSelection() ?? null,
-        },
-        request,
-      ),
+    chat: request => runChat(llmDeps, request),
+    chatStream: (request, hooks) => runChat(llmDeps, request, hooks),
+    history: store,
+    listDir: inspectDirectory,
     maxJobs: config.maxJobs,
   }
 
@@ -181,15 +206,26 @@ function createHandler(
     }
     try {
       const body = await readJsonBody(req)
+      const controller = new AbortController()
+      const onClose = (): void => {
+        if (!res.writableEnded) controller.abort()
+      }
+      req.on('close', onClose)
       const response = await handleApi(
         {
           method: req.method ?? 'GET',
           url: req.url ?? '/',
           ...(body === undefined ? {} : { body }),
+          signal: controller.signal,
         },
         deps,
       )
+      if (response.sse !== undefined) {
+        await writeSse(req, res, response.sse, controller, onClose)
+        return
+      }
       writeJson(res, response.status, response.body)
+      req.off('close', onClose)
     } catch (error) {
       const payload =
         error instanceof ReaError
@@ -248,6 +284,99 @@ function writeJson(
     ...extraHeaders,
   })
   res.end(JSON.stringify(body))
+}
+
+/**
+ * Pump an SSE body to the socket.
+ *
+ * @param req - the request (kept for symmetry with the close hook).
+ * @param res - the response to write frames into.
+ * @param frames - pre-formatted `event:`/`data:` frames.
+ * @param controller - aborted when the client goes away.
+ */
+async function writeSse(
+  req: IncomingMessage,
+  res: ServerResponse,
+  frames: AsyncIterable<string>,
+  controller: AbortController,
+  onClose: () => void,
+): Promise<void> {
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-store, no-transform',
+    'x-accel-buffering': 'no',
+  })
+  try {
+    for await (const frame of frames) {
+      if (res.writableEnded || controller.signal.aborted) break
+      res.write(frame)
+    }
+  } finally {
+    if (!res.writableEnded) res.end()
+    req.off('close', onClose)
+  }
+}
+
+/**
+ * Read-only directory listing for the page's file picker.
+ *
+ * Directories are always listed; files are limited to the extensions REA can
+ * open, so a picker never advertises something the Host would reject.
+ *
+ * @param dir - absolute directory path from the query string.
+ * @returns the listing with a parent pointer for navigation.
+ */
+async function inspectDirectory(dir: string): Promise<DirView> {
+  const target = validateTargetInput(dir)
+  if (!target.ok) throw new ReaError(ERROR_CODES.INVALID_TARGET, target.reason)
+
+  let resolved: string
+  try {
+    resolved = await withTimeout(realpath(target.path), STAT_TIMEOUT_MS)
+  } catch {
+    throw new ReaError(ERROR_CODES.TARGET_NOT_FOUND, 'directory does not exist', { dir: target.path })
+  }
+  const info = await withTimeout(stat(resolved), STAT_TIMEOUT_MS)
+  if (!info.isDirectory()) {
+    throw new ReaError(ERROR_CODES.INVALID_TARGET, 'not a directory', { dir: resolved })
+  }
+
+  let rows: Array<{ name: string; isDirectory: boolean }>
+  try {
+    rows = await withTimeout(readdir(resolved, { withFileTypes: true }), STAT_TIMEOUT_MS)
+      .then(entries =>
+        entries.map(entry => ({ name: entry.name, isDirectory: entry.isDirectory() })),
+      )
+  } catch (error) {
+    throw new ReaError(ERROR_CODES.INVALID_TARGET, `cannot list directory: ${String((error as { code?: unknown }).code ?? 'unknown')}`, {
+      dir: resolved,
+    })
+  }
+
+  const entries = rows
+    .filter(row => (row.isDirectory ? !row.name.startsWith('$') : PICKER_EXTENSIONS.has(extensionOf(row.name))))
+    .sort((left, right) => {
+      if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1
+      return left.name.localeCompare(right.name, 'en')
+    })
+    .slice(0, MAX_DIR_ENTRIES)
+    .map(row => {
+      const path = join(resolved, row.name)
+      return { name: row.name, path, isDirectory: row.isDirectory }
+    })
+
+  const parent = dirname(resolved)
+  return {
+    dir: resolved,
+    parent: parent === resolved ? null : parent,
+    entries,
+    truncated: rows.length > entries.length,
+  }
+}
+
+function extensionOf(name: string): string {
+  const index = name.lastIndexOf('.')
+  return index < 0 ? '' : name.slice(index).toLowerCase()
 }
 
 async function inspectTarget(path: string): Promise<TargetInfo> {

@@ -5,7 +5,21 @@
  * server. Failures are thrown as {@link ApiError} with the Host's error code.
  */
 
-import type { CatalogView, ChatRequest, ChatResponse, JobRequest, JobView, StatusSnapshot } from '../shared/contract.js'
+import type {
+  CatalogView,
+  ChatHistoryView,
+  ChatRequest,
+  ChatResponse,
+  DirView,
+  JobRequest,
+  JobView,
+  StatusSnapshot,
+} from '../shared/contract.js'
+
+/** Minimal readable stream the SSE reader needs (DOM and Node share the shape). */
+export interface StreamReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>
+}
 
 /** Fetch-compatible function. */
 export type FetchLike = (
@@ -15,6 +29,7 @@ export type FetchLike = (
   ok: boolean
   status: number
   json(): Promise<unknown>
+  body?: { getReader(): StreamReader } | null
 }>
 
 /** Error carrying the Host's machine-readable code. */
@@ -82,6 +97,121 @@ export function getCatalog(fetchImpl: FetchLike): Promise<CatalogView> {
 /** One model turn: planning chat or result annotation. */
 export function chat(fetchImpl: FetchLike, request: ChatRequest): Promise<ChatResponse> {
   return call<ChatResponse>(fetchImpl, '/rea/api/chat', { method: 'POST', body: request })
+}
+
+/** Callbacks for a streamed turn. */
+export interface ChatStreamHandlers {
+  /** Decoded reply text, emitted while the model is still writing. */
+  onDelta: (text: string) => void
+}
+
+/**
+ * Stream one model turn over SSE.
+ *
+ * Falls back to the plain endpoint when the carrier does not expose a body
+ * (older Host, or a fetch mock in tests), so the page never loses the answer
+ * because streaming was unavailable.
+ *
+ * @param fetchImpl - fetch implementation.
+ * @param request - the turn to run.
+ * @param handlers - delta callback.
+ * @param signal - aborts the request and the model call behind it.
+ * @returns the settled answer.
+ */
+export async function chatStream(
+  fetchImpl: FetchLike,
+  request: ChatRequest,
+  handlers: ChatStreamHandlers,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  let response: Awaited<ReturnType<FetchLike>>
+  try {
+    response = await fetchImpl('/rea/api/chat/stream', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      ...(signal === undefined ? {} : { signal }),
+    })
+  } catch (error) {
+    if (isAbort(error)) throw new ApiError('CANCELED', 'request aborted', 0)
+    throw new ApiError('INTERNAL', error instanceof Error ? error.message : String(error), 0)
+  }
+  const body = response.body
+  if (!response.ok || body == null || typeof body.getReader !== 'function') {
+    return chat(fetchImpl, request)
+  }
+
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let settled: ChatResponse | null = null
+  let failure: ApiError | null = null
+
+  const handleFrame = (frame: string): void => {
+    let event = 'message'
+    const dataLines: string[] = []
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+    }
+    if (dataLines.length === 0) return
+    let payload: unknown
+    try {
+      payload = JSON.parse(dataLines.join('\n'))
+    } catch {
+      return
+    }
+    if (event === 'delta') {
+      const text = (payload as { text?: unknown }).text
+      if (typeof text === 'string') handlers.onDelta(text)
+      return
+    }
+    if (event === 'done') {
+      settled = payload as ChatResponse
+      return
+    }
+    if (event === 'error') {
+      const error = payload as { code?: unknown; message?: unknown }
+      failure = new ApiError(
+        typeof error.code === 'string' ? error.code : 'INTERNAL',
+        typeof error.message === 'string' ? error.message : 'stream failed',
+        response.status,
+      )
+    }
+  }
+
+  for (;;) {
+    const chunk = await reader.read()
+    if (chunk.done) break
+    if (chunk.value === undefined) continue
+    buffer += decoder.decode(chunk.value, { stream: true })
+    let split = buffer.indexOf('\n\n')
+    while (split >= 0) {
+      const frame = buffer.slice(0, split)
+      buffer = buffer.slice(split + 2)
+      if (frame.trim() !== '') handleFrame(frame)
+      split = buffer.indexOf('\n\n')
+    }
+  }
+  if (buffer.trim() !== '') handleFrame(buffer)
+  if (failure !== null) throw failure
+  if (settled === null) throw new ApiError('INTERNAL', 'stream ended without a result', response.status)
+  return settled
+}
+
+/** Read the durable conversation. */
+export function getHistory(fetchImpl: FetchLike): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, '/rea/api/chat/history')
+}
+
+/** Clear the durable conversation. */
+export function clearHistory(fetchImpl: FetchLike): Promise<{ cleared: boolean }> {
+  return call<{ cleared: boolean }>(fetchImpl, '/rea/api/chat/history', { method: 'DELETE' })
+}
+
+/** List one directory for the file picker. */
+export function listDirectory(fetchImpl: FetchLike, dir: string): Promise<DirView> {
+  return call<DirView>(fetchImpl, `/rea/api/tree?dir=${encodeURIComponent(dir)}`)
 }
 
 /** Start an analysis job. */

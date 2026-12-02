@@ -68,12 +68,14 @@ describe('client install', () => {
     const { ctx, register, inject } = fakeContext()
     plugin.apply(ctx)
 
-    // locale namespace, style tag, then the two slot injections
-    expect(ctx.locale.register).toHaveBeenCalledTimes(1)
-    const localeCall = (ctx.locale.register as unknown as { mock: { calls: Array<[string, unknown]> } })
-      .mock.calls[0]
-    expect(localeCall?.[0]).toMatch(/^dsh-rea-/)
-    expect(localeCall?.[1]).toMatchObject({ en: expect.any(Object), zh: expect.any(Object) })
+    // One namespace, both languages registered separately.
+    expect(ctx.locale.register).toHaveBeenCalledTimes(2)
+    const localeCalls = (ctx.locale.register as unknown as { mock: { calls: Array<[string, string, unknown]> } })
+      .mock.calls
+    const namespace = localeCalls[0]?.[0]
+    expect(namespace).toMatch(/^dsh-rea-/)
+    expect(localeCalls.map(call => call[1])).toEqual(['zh', 'en'])
+    expect(localeCalls[0]?.[2]).toEqual(expect.any(Object))
     expect(document.head.append).toHaveBeenCalledTimes(1)
     expect(inject.mock.calls.map(call => call[0])).toEqual(['main', 'sidebar.panellist'])
     expect(register).toHaveBeenCalledTimes(2)
@@ -83,7 +85,8 @@ describe('client install', () => {
     const panel = calls[1]?.[0] ?? {}
     expect(main).toMatchObject({ name: 'main', key: 'rea-workbench' })
     expect(panel).toMatchObject({ name: 'sidebar.panellist', id: 'rea-workbench', order: 6 })
-    expect(panel.locale).toBe(localeCall?.[0])
+    // Live label: no static `locale` field, matching dsh-media-desk.
+    expect(panel.locale).toBeUndefined()
     expect(typeof (panel.label as () => string)()).toBe('string')
   })
 

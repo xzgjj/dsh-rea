@@ -47,6 +47,7 @@ export interface JobManagerOptions {
 interface JobRecord {
   id: string
   kind: JobKind
+  target?: string
   state: JobState
   createdAt: number
   startedAt?: number
@@ -111,6 +112,7 @@ export class JobManager {
     const job: JobRecord = {
       id,
       kind: request.kind,
+      ...(request.target === undefined ? {} : { target: request.target }),
       state: 'running',
       createdAt: this.#now(),
       controller: new AbortController(),
@@ -232,6 +234,7 @@ function toView(job: JobRecord): JobView {
   return {
     id: job.id,
     kind: job.kind,
+    ...(job.target === undefined ? {} : { target: job.target }),
     state: job.state,
     createdAt: job.createdAt,
     ...(job.startedAt === undefined ? {} : { startedAt: job.startedAt }),

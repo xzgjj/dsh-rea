@@ -7,6 +7,12 @@
   "tab": {
     "label": "REA workbench"
   },
+  "tabs": {
+    "chat": "Conversation",
+    "jobs": "Recent jobs",
+    "engines": "Engines & runtime",
+    "catalog": "Tools"
+  },
   "status": {
     "title": "Status",
     "connected": "MCP connected",
@@ -35,6 +41,11 @@
     "title": "Analyze a target",
     "target": "Target path",
     "targetPlaceholder": "D:\\path\\to\\binary.exe",
+    "targetRequired": "Target path is required.",
+    "browse": "Browse",
+    "intentPlaceholder": "Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.",
+    "intentHint": "After you start, the target and a suggested operation are filled from this text automatically.",
+    "selectorRequired": "This operation needs a function name or address.",
     "operation": "Operation",
     "selector": "Function name or address",
     "selectorPlaceholder": "main or 0x1000",
@@ -59,11 +70,7 @@
       "decompile": "Decompile",
       "search": "Search",
       "instructions": "Instructions"
-    },
-    "intentPlaceholder": "Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.",
-    "intentHint": "After you start, the target and a suggested operation are filled from this text automatically.",
-    "selectorRequired": "This operation needs a function name or address.",
-    "targetRequired": "Target path is required."
+    }
   },
   "catalog": {
     "title": "Tool catalog",
@@ -72,25 +79,10 @@
     "empty": "No tools registered yet.",
     "callable": "These tools are also callable from any DSH conversation."
   },
-  "errors": {
-    "title": "Diagnostics",
-    "none": "No errors",
-    "requestFailed": "Request failed: {message}"
-  },
-  "diagnostics": {
-    "title": "Recent jobs",
-    "empty": "No jobs yet.",
-    "refresh": "Refresh"
-  },
-  "tabs": {
-    "chat": "Conversation",
-    "jobs": "Recent jobs",
-    "engines": "Engines & runtime",
-    "catalog": "Tools"
-  },
   "chat": {
     "title": "Conversation",
     "hint": "Say what you want to find out; the model picks the target and operation.",
+    "welcomeTitle": "What do you want to look into?",
     "thinking": "Understanding the goal…",
     "empty": "Ask a question to start, for example “decompile D:\\samples\\app.exe and look for the license check”.",
     "example1": "Decompile D:\\samples\\app.exe and find the license check",
@@ -98,16 +90,29 @@
     "example3": "Search strings for flag{",
     "you": "You",
     "assistant": "Assistant",
+    "placeholder": "Keep asking, e.g. “where is this function called from?”",
     "send": "Send",
     "keys": "Enter sends · Shift+Enter newline",
     "noReply": "(no reply)",
     "error": "Model call failed: {message}",
-    "placeholder": "Keep asking, e.g. “where is this function called from?”"
+    "stopped": "Stopped."
   },
-  "notes": {
-    "title": "Model notes",
-    "hint": "Generated from the last result",
-    "empty": "Run a job first; notes appear here."
+  "rail": {
+    "title": "Analysis settings",
+    "foot": "The model fills these fields from the conversation. Run starts a job with the values above."
+  },
+  "picker": {
+    "title": "Select a target file",
+    "path": "Current directory",
+    "up": "Up",
+    "close": "Close",
+    "loading": "Loading…",
+    "empty": "No folders or analyzable files here.",
+    "fileHint": "Use this file",
+    "failed": "Cannot open directory: {message}"
+  },
+  "history": {
+    "clear": "Clear conversation"
   },
   "menu": {
     "file": "File",
@@ -118,5 +123,15 @@
     "planDesc": "Only plan, do not run",
     "toolDesc": "Insert this REA operation",
     "planPreview": "Plan only: {kind} · {target} · selector {selector}"
+  },
+  "errors": {
+    "title": "Diagnostics",
+    "none": "No errors",
+    "requestFailed": "Request failed: {message}"
+  },
+  "diagnostics": {
+    "title": "Recent jobs",
+    "empty": "No jobs yet.",
+    "refresh": "Refresh"
   }
 }

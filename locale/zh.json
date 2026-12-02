@@ -7,6 +7,12 @@
   "tab": {
     "label": "REA 工作台"
   },
+  "tabs": {
+    "chat": "对话",
+    "jobs": "最近任务",
+    "engines": "引擎与运行时",
+    "catalog": "工具目录"
+  },
   "status": {
     "title": "状态",
     "connected": "MCP 已连接",
@@ -35,6 +41,11 @@
     "title": "分析目标",
     "target": "目标路径",
     "targetPlaceholder": "D:\\path\\to\\binary.exe",
+    "targetRequired": "需要目标路径。",
+    "browse": "选择",
+    "intentPlaceholder": "用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。",
+    "intentHint": "开始后会自动从这段话里识别目标路径，并给出建议操作。",
+    "selectorRequired": "这个操作需要函数名或地址。",
     "operation": "操作",
     "selector": "函数名或地址",
     "selectorPlaceholder": "main 或 0x1000",
@@ -59,11 +70,7 @@
       "decompile": "反编译",
       "search": "搜索",
       "instructions": "汇编"
-    },
-    "intentPlaceholder": "用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。",
-    "intentHint": "开始后会自动从这段话里识别目标路径，并给出建议操作。",
-    "selectorRequired": "这个操作需要函数名或地址。",
-    "targetRequired": "需要目标路径。"
+    }
   },
   "catalog": {
     "title": "工具目录",
@@ -72,25 +79,10 @@
     "empty": "暂无已注册工具。",
     "callable": "这些工具在任意 DSH 对话里也可以直接调用。"
   },
-  "errors": {
-    "title": "诊断",
-    "none": "没有错误",
-    "requestFailed": "请求失败：{message}"
-  },
-  "diagnostics": {
-    "title": "最近任务",
-    "empty": "暂无任务。",
-    "refresh": "刷新"
-  },
-  "tabs": {
-    "chat": "对话",
-    "jobs": "最近任务",
-    "engines": "引擎与运行时",
-    "catalog": "工具目录"
-  },
   "chat": {
     "title": "对话",
     "hint": "直接说你想查什么，模型会自动识别目标与操作。",
+    "welcomeTitle": "想查点什么？",
     "thinking": "正在理解目标…",
     "empty": "直接说你要查什么，例如“反编译 D:\\samples\\app.exe，找授权校验”。",
     "example1": "反编译 D:\\samples\\app.exe，找授权校验",
@@ -98,16 +90,29 @@
     "example3": "搜索字符串 flag{",
     "you": "你",
     "assistant": "助手",
+    "placeholder": "继续问，例如“这个函数从哪里被调用？”",
     "send": "发送",
     "keys": "Enter 发送 · Shift+Enter 换行",
     "noReply": "（没有回复）",
     "error": "模型调用失败：{message}",
-    "placeholder": "继续问，例如“这个函数从哪里被调用？”"
+    "stopped": "已停止。"
   },
-  "notes": {
-    "title": "模型注释",
-    "hint": "根据最近一次结果生成",
-    "empty": "先跑一个任务，注释会显示在这里。"
+  "rail": {
+    "title": "分析设置",
+    "foot": "模型会从对话里自动填好这些字段；「运行」按上面的值直接起任务。"
+  },
+  "picker": {
+    "title": "选择目标文件",
+    "path": "当前目录",
+    "up": "上一级",
+    "close": "关闭",
+    "loading": "加载中…",
+    "empty": "这个目录里没有可分析的文件夹或文件。",
+    "fileHint": "选它",
+    "failed": "打不开目录：{message}"
+  },
+  "history": {
+    "clear": "清空对话"
   },
   "menu": {
     "file": "文件",
@@ -118,5 +123,15 @@
     "planDesc": "只生成计划，不执行",
     "toolDesc": "插入该 REA 操作",
     "planPreview": "仅计划：{kind} · {target} · 选择器 {selector}"
+  },
+  "errors": {
+    "title": "诊断",
+    "none": "没有错误",
+    "requestFailed": "请求失败：{message}"
+  },
+  "diagnostics": {
+    "title": "最近任务",
+    "empty": "暂无任务。",
+    "refresh": "刷新"
   }
 }

@@ -7,7 +7,7 @@
 
 ## 0. 一句话现状
 
-`dsh-rea` 是 **DSH 桌面版（Electron）的插件 bundle**：Host 半提供 `/rea/api/*`、REA 任务执行、模型对话；Client 半在左栏注册「REA 工作台」入口并渲染整页工作台（对话 + 模型注释 + 任务/引擎/工具分页）。
+`dsh-rea` 是 **DSH 桌面版（Electron）的插件 bundle**：Host 半提供 `/rea/api/*`、REA 任务执行、模型对话与对话持久化；Client 半在左栏注册「REA 工作台」入口并渲染整页工作台（左侧整宽对话 + 右侧控件栏 + 任务/引擎/工具分页）。
 CI（typecheck + 147? tests + build + verify）当前全绿（以 `npm run ci` 实测为准）。最近一次实测：真实模型对话、规划、注释、斜杠菜单、HMR 重建后入口存活均通过。
 
 **最重要的现状事实（已实测，2026-12-02）：**
@@ -119,34 +119,40 @@ DSH 的 client 插件机制（桌面版）：
         maxOutputChars: 200000
 ```
 
-Host API（详见 `docs/CONTRACT.md`）：`GET /status?refresh=1`、`POST /restart`、`GET /catalog`、
-`GET/POST /jobs`、`GET/DELETE /jobs/:id`、`POST /chat`（`mode: chat|annotate`）。
-所有请求过浏览器信任栅栏（loopback Host、Origin 同源、cross-site 拒绝）。
+Host API（详见 `docs/CONTRACT.md` v2）：`GET /status?refresh=1`、`POST /restart`、`GET /catalog`、
+`GET/POST /jobs`、`GET/DELETE /jobs/:id`、`POST /chat`、`POST /chat/stream`（SSE）、
+`GET/DELETE /chat/history`、`GET /tree?dir=`。所有请求过浏览器信任栅栏（loopback Host、Origin 同源、cross-site 拒绝）。
 
-数据：v1 无数据库，任务历史在内存（20 条 + 运行中）；模型对话历史目前只在页面内存（未持久化，属未完成项）。
+数据：任务历史在内存（20 条 + 运行中）；对话持久化到 `$DSH_HOME/dsh-rea/state.json`（最多 200 轮，
+`.tmp` + rename、单写队列），页面重载与多标签共享。
 
 ---
 
 ## 5. 当前已实现 / 未实现（必须如实交接）
 
-**已实现并实测：**
+**已实现并实测（2026-12-02 v2）：**
 
 - 左栏入口 + 整页工作台；分页：对话 / 最近任务 / 引擎与运行时 / 工具目录。
-- 对话页：右上竖排四控件（目标/操作/引擎/运行），下方消息列表 + 输入框；Enter 发送、Shift+Enter 换行。
-- 模型对话：`POST /rea/api/chat` 复用 DSH `llm` + 默认模型；返回 `{reply, ops}`；`ops` 自动回填并执行任务；多轮带历史与上次结果。
-- 模型注释：任务结束后 `mode:'annotate'` 生成要点，显示在右列。
-- 斜杠菜单 `/`：文件、目标、计划 + 5 个 REA 操作（概览/函数/反编译/搜索/汇编）；计划模式只出计划不执行。
-- 任务执行：隔离 Node + REA CLI，超时/取消杀进程树，结果截断。
-- HMR 重建后入口存活、中文标签正常；插件停用/启用时 Host 路由即时生效、client 心跳 3s 内联动。
+- 对话页布局：左侧整宽多轮对话（历史/流式草稿/任务卡/输入区），右侧 296px 控件栏
+  （目标路径 + 选择、操作、引擎、运行、清空对话）；「模型注释」列已删除。
+- 模型对话：`POST /rea/api/chat`（兼容）+ `POST /rea/api/chat/stream`（SSE `delta/done/error`）；
+  复用 DSH `llm` + 默认模型；多轮带历史与上次结果；`ops` 自动回填并可执行任务。
+- 对话持久化：`ConversationStore` 写 `state.json`；刷新页面后历史仍在；`DELETE /chat/history` 清空。
+- 文件选择：`GET /rea/api/tree?dir=` 只读目录浏览（扩展名白名单、300 条上限、跳过 `$` 目录）；
+  弹窗路径框回车可跳转任意盘符。
+- 任务执行：隔离 Node + REA CLI，超时/取消杀进程树，结果截断；真实 `C:\msys64\usr\bin\ls.exe`
+  跑「概览」45s 成功（Ghidra 12.2 / JDK 25）。
+- 斜杠菜单 `/`：文件、目标、计划 + 5 个 REA 操作；计划模式只出计划不执行。
+- 官方启停：dshmarket 写 `- id: dsh-rea` + `disabled: true` 到 profile patch，HMR 重组 loader，
+  实测 8s 内 `/rea/api/status` 404、恢复后 200；客户端 3s 心跳同步入口注销/挂回。
 
-**未实现 / 下一步：**
+**未实现 / 边界：**
 
-1. **布局收尾（用户最新要求）**：去掉「模型注释」列；把四控件放到原注释列位置，左侧只留对话并占满宽度；整体更像 DSH 对话页（含切换/分页保留）。当前实现是"控件在对话卡右上、注释在右列"。
-2. **端到端验收**：用真实开源 exe 走一遍"对话→模型识别→运行→结果"，截图 + 结果留档；用户明确要求"没跑通不交付"。
-3. 对话历史持久化（JSON store 设计见 `WORKBENCH-DESIGN.md` §7）、SSE 流式、停止时中断模型流。
-4. 文件命令接文件选择（DSH 只暴露 `uiWorkspace.pickDirectory`，文件需目录浏览+文件名）。
-5. MCP 行落地（见 §3）与 CLI/契约文档与用户核对。
-6. 按用户流程：每阶段单测/集成/e2e、CI 绿、3 轮独立 review、文档同步、打 tag。
+1. 页面加载时插件处于停用 → 首次启用仍需刷新一次（DSH 客户端模块图 boot 固定）。
+2. MCP 仍由 Host 半内部 `ctx.plugin` 挂载（桌面 profile 的 mcp-client Loader 行被官方禁用），
+   不额外加 profile MCP 行；`mcp__rea__*` 工具由内部挂载提供。
+3. CLI/契约文档已按 v2 更新，仍需 owner 逐项确认后才算冻结。
+4. 三份文档（CONTRACT/testing/HANDOFF）已同步；WORKBENCH-CHAT-UX 保留为设计参考。
 
 ---
 
@@ -155,8 +161,9 @@ Host API（详见 `docs/CONTRACT.md`）：`GET /status?refresh=1`、`POST /resta
 ```
 src/host/
   index.ts        apply：注册 /rea/api、JobManager、runtime 缓存、restart 串行、chat 依赖注入
-  routes.ts       handleApi：路由/校验/错误映射（status/catalog/chat/jobs/restart）
-  chat.ts         runChat：llm.prepareCall + JSON 解析 + ops 校验（唯一模型入口）
+  routes.ts       handleApi：路由/校验/错误映射（status/catalog/chat/chat-stream/history/tree/jobs/restart）
+  chat.ts         runChat：llm.prepareCall + 流式 hooks + JSON 解析 + ops 校验（唯一模型入口）
+  history.ts      ConversationStore：state.json 原子写、串行队列、200 轮上限
   exec.ts         子进程执行：最小环境、taskkill、超时/取消、字节截断
   jobs.ts         JobManager：并发/超时/取消/历史裁剪
   mcp-mount.ts    兜底：从 profile/安装树解析 mcp-client 并 ctx.plugin，generation 防重复
@@ -165,12 +172,12 @@ src/host/
   rea-adapter.ts  REA 版本/命令/退出码/mcp 常量（升级只改这里）
 src/client/
   entry.ts        client 入口：locale 命名空间、样式、mount/unmount、3s 心跳
-  components.ts   页面：分页、对话、任务卡、引擎、工具目录、注释
-  api.ts          fetch 封装（含 chat）
+  components.ts   页面：分页、整宽对话 + 右侧控件栏、文件弹窗、任务卡、引擎、工具目录
+  api.ts          fetch 封装（含 chat/chatStream/history/tree）
   locale.ts/JSON  扁平词典（locale 服务只认扁平 key）
   styles.ts       drea-* 样式
-src/shared/       contract.ts（DTO/错误码/版本）、commands.ts（命令映射/selector 校验）、target.ts、result.ts
-test/http.integration.test.ts  真实 HTTP：403/413/405/400
+src/shared/       contract.ts（DTO/错误码/版本）、commands.ts、target.ts、result.ts、reply-stream.ts
+test/http.integration.test.ts  真实 HTTP：403/413/405/400/status
 ```
 
 ---

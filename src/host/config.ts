@@ -6,6 +6,7 @@
  */
 
 import { ERROR_CODES, ReaError } from '../shared/contract.js'
+import { defaultDataDir } from './history.js'
 
 /** Resolved configuration used by every Host component. */
 export interface ReaConfig {
@@ -18,6 +19,8 @@ export interface ReaConfig {
   jobTimeoutMs: number
   maxJobs: number
   maxOutputChars: number
+  /** Directory for durable plugin state (conversation history). */
+  dataDir: string
 }
 
 /** Defaults for a stock local install. */
@@ -31,6 +34,7 @@ export const DEFAULT_CONFIG: ReaConfig = {
   jobTimeoutMs: 330_000,
   maxJobs: 2,
   maxOutputChars: 200_000,
+  dataDir: defaultDataDir(),
 }
 
 const STRING_KEYS = [
@@ -40,6 +44,7 @@ const STRING_KEYS = [
   'ghidraHome',
   'javaHome',
   'mcpServerName',
+  'dataDir',
 ] as const
 
 const INTEGER_RULES = [

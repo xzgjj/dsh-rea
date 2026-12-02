@@ -21,7 +21,7 @@ describe('workbench render', () => {
     expect(html).toContain('drea-tabs')
     expect(html).toContain('tabs.chat')
     expect(html).toContain('tab.label')
-    expect(html).toContain('chat.title')
+    expect(html).toContain('chat.welcomeTitle')
     expect(html).toContain('chat.empty')
   })
 })

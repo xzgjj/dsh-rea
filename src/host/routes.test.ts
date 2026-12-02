@@ -46,6 +46,16 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
     catalog: () => catalog,
     targetInfo: async path => ({ path, exists: true, isDirectory: false, sizeBytes: 10, kind: 'binary' }),
     chat: vi.fn(async () => ({ reply: 'ok', ops: [] })),
+    chatStream: vi.fn(async (_request, hooks) => {
+      hooks.onDelta('ok')
+      return { reply: 'ok', ops: [] }
+    }),
+    history: {
+      read: vi.fn(async () => ({ turns: [], updatedAt: 0 })),
+      append: vi.fn(async () => []),
+      clear: vi.fn(async () => {}),
+    },
+    listDir: vi.fn(async (dir: string) => ({ dir, parent: null, entries: [], truncated: false })),
     maxJobs: 2,
     ...overrides,
   }
@@ -66,7 +76,7 @@ describe('handleApi', () => {
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
-    expect(body.data.contractVersion).toBe(1)
+    expect(body.data.contractVersion).toBe(2)
     expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })
@@ -217,6 +227,106 @@ describe('handleApi', () => {
       }),
     )
     expect(response.status).toBe(429)
+  })
+
+  it('persists a chat turn and returns the stored rows', async () => {
+    const routeDeps = deps()
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat', body: { message: 'hi' } },
+      routeDeps,
+    )
+    expect(response.status).toBe(200)
+    expect((response.body as { data: { reply: string } }).data.reply).toBe('ok')
+    expect(routeDeps.history.append).toHaveBeenCalledWith([
+      { role: 'user', text: 'hi' },
+      { role: 'assistant', text: 'ok' },
+    ])
+    expect((response.body as { data: { turns?: unknown } }).data.turns).toEqual([])
+  })
+
+  it('does not persist annotate turns', async () => {
+    const routeDeps = deps({
+      chat: vi.fn(async request => ({ reply: `note:${request.mode}`, ops: [] })),
+    })
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat', body: { message: 'x', mode: 'annotate' } },
+      routeDeps,
+    )
+    expect((response.body as { data: { reply: string } }).data.reply).toBe('note:annotate')
+    expect(routeDeps.history.append).not.toHaveBeenCalled()
+  })
+
+  it('streams chat deltas and the final answer as SSE frames', async () => {
+    const routeDeps = deps({
+      chatStream: vi.fn(async (_request, hooks) => {
+        hooks.onDelta('Hi ')
+        hooks.onDelta('there')
+        return { reply: 'Hi there', ops: [], turns: [] }
+      }),
+    })
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/stream', body: { message: 'hello' } },
+      routeDeps,
+    )
+    expect(response.status).toBe(200)
+    expect(response.sse).toBeDefined()
+
+    const frames: string[] = []
+    for await (const frame of response.sse as AsyncIterable<string>) frames.push(frame)
+    const joined = frames.join('')
+    expect(joined).toContain('event: delta')
+    expect(joined).toContain('{"text":"Hi "}')
+    expect(joined).toContain('{"text":"there"}')
+    expect(joined).toContain('event: done')
+    expect(joined).toContain('"reply":"Hi there"')
+    expect(routeDeps.history.append).toHaveBeenCalledTimes(1)
+  })
+
+  it('turns a mid-stream failure into an error frame', async () => {
+    const routeDeps = deps({
+      chatStream: vi.fn(async () => {
+        throw new ReaError(ERROR_CODES.MODEL_ERROR, 'provider down')
+      }),
+    })
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/stream', body: { message: 'hello' } },
+      routeDeps,
+    )
+    const frames: string[] = []
+    for await (const frame of response.sse as AsyncIterable<string>) frames.push(frame)
+    const joined = frames.join('')
+    expect(joined).toContain('event: error')
+    expect(joined).toContain(ERROR_CODES.MODEL_ERROR)
+    expect(joined).not.toContain('event: done')
+  })
+
+  it('serves and clears the durable conversation', async () => {
+    const routeDeps = deps()
+    ;(routeDeps.history.read as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      turns: [{ id: 't-1', role: 'user', text: 'earlier', at: 5 }],
+      updatedAt: 5,
+    })
+
+    const read = await handleApi({ method: 'GET', url: '/rea/api/chat/history' }, routeDeps)
+    expect((read.body as { data: { turns: unknown[] } }).data.turns).toHaveLength(1)
+
+    const cleared = await handleApi({ method: 'DELETE', url: '/rea/api/chat/history' }, routeDeps)
+    expect(cleared.status).toBe(200)
+    expect(routeDeps.history.clear).toHaveBeenCalledTimes(1)
+
+    const bad = await handleApi({ method: 'PUT', url: '/rea/api/chat/history' }, routeDeps)
+    expect(bad.status).toBe(405)
+  })
+
+  it('lists a directory and rejects an empty dir parameter', async () => {
+    const routeDeps = deps()
+    const listed = await handleApi({ method: 'GET', url: '/rea/api/tree?dir=C:%5CWindows' }, routeDeps)
+    expect(routeDeps.listDir).toHaveBeenCalledWith('C:\\Windows')
+    expect(listed.status).toBe(200)
+
+    const missing = await handleApi({ method: 'GET', url: '/rea/api/tree' }, deps())
+    expect(missing.status).toBe(400)
+    expect((missing.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_REQUEST)
   })
 })
 

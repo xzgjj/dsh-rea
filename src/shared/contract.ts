@@ -7,7 +7,7 @@
  */
 
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
-export const CONTRACT_VERSION = 1
+export const CONTRACT_VERSION = 2
 
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
@@ -58,6 +58,8 @@ export interface ReaErrorPayload {
 export interface JobView {
   id: string
   kind: JobKind
+  /** Absolute target the job was accepted with; absent for `doctor`. */
+  target?: string
   state: JobState
   createdAt: number
   startedAt?: number
@@ -148,6 +150,42 @@ export interface ChatResponse {
   model?: string
   ops: PlanOp[]
   notes?: string[]
+  /** Turns the Host appended to the durable conversation for this call. */
+  turns?: StoredTurn[]
+}
+
+/** One durable conversation turn owned by the Host. */
+export interface StoredTurn {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  at: number
+  model?: string
+  ops?: PlanOp[]
+  /** Job started from this turn, when the Host accepted one. */
+  jobId?: string
+}
+
+/** `GET /rea/api/chat/history` payload. */
+export interface ChatHistoryView {
+  turns: StoredTurn[]
+  updatedAt: number
+}
+
+/** One entry in a directory listing. */
+export interface DirEntry {
+  name: string
+  path: string
+  isDirectory: boolean
+  sizeBytes?: number
+}
+
+/** `GET /rea/api/tree?dir=...` payload. */
+export interface DirView {
+  dir: string
+  parent: string | null
+  entries: DirEntry[]
+  truncated: boolean
 }
 
 /** `GET /rea/api/status` payload. */

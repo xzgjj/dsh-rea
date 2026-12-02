@@ -24,7 +24,8 @@ interface ClientContext {
     register(options: Record<string, unknown>, component: unknown): () => void
   }
   locale: {
-    register(namespace: string, dicts: Record<string, unknown>): () => void
+    /** Host locale service; the 3-argument form is the documented one. */
+    register(namespace: string, lang: string, dict: Record<string, string>): () => void
     bind(namespace: string): (key: string, params?: Record<string, unknown>) => string
   }
   effect?(callback: () => () => void): () => void
@@ -56,7 +57,12 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
           // fiber's namespace may be disposed, and re-registering the same one
           // throws, which used to abort apply and hide the entry.
           const namespace = `${NAMESPACE}-${Math.random().toString(36).slice(2, 8)}`
-          ctx.locale.register(namespace, { en: EN_FLAT, zh: ZH_FLAT })
+          // One language per call, matching the locale service documented
+          // signature (`dsh-better-sidebar` uses the same form).
+          const localeDisposers: Array<() => void> = [
+            ctx.locale.register(namespace, 'zh', ZH_FLAT),
+            ctx.locale.register(namespace, 'en', EN_FLAT),
+          ]
           const t = ctx.locale.bind(namespace)
 
           const documentRef = options.document ?? globalThis.document
@@ -67,7 +73,16 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
 
           const effect: (callback: () => () => void) => () => void =
             ctx.effect ?? (callback => callback())
-          effect(() => () => style.remove())
+          effect(() => () => {
+            style.remove()
+            for (const dispose of localeDisposers) {
+              try {
+                dispose()
+              } catch {
+                /* already disposed */
+              }
+            }
+          })
 
           const fetchImpl = options.fetchImpl ?? (globalThis.fetch.bind(globalThis) as FetchLike)
           const Workbench = createWorkbench(React, { fetchImpl, t })
@@ -129,8 +144,10 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
                     name: 'sidebar.panellist',
                     id: PANEL_ID,
                     order: 6,
+                    // The label resolves through the bound translator, so the
+                    // row follows the host language without a `locale` field
+                    // (same shape as dsh-media-desk's entry).
                     label: () => t('tab.label'),
-                    locale: namespace,
                   },
                   SidebarIcon,
                 ),
