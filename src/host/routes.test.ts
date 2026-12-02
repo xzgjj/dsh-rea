@@ -10,6 +10,7 @@ const runtime: RuntimeInfo = {
   reaScript: 'D:/rea/scripts/rea.mjs',
   reaInstalled: true,
   reaVersion: '7.0.0',
+  reaSupported: true,
   ghidraPath: 'D:/ghidra',
   ghidraPresent: true,
   ghidraVersion: '12.2',
@@ -54,10 +55,11 @@ describe('handleApi', () => {
     expect(response.status).toBe(200)
     const body = response.body as {
       ok: boolean
-      data: { ok: boolean; jobs: { running: number; limit: number } }
+      data: { ok: boolean; contractVersion: number; jobs: { running: number; limit: number } }
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
+    expect(body.data.contractVersion).toBe(1)
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })
 

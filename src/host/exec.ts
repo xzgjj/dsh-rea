@@ -10,11 +10,11 @@
 import { spawn } from 'node:child_process'
 
 import { ERROR_CODES, ReaError, type JobResult } from '../shared/contract.js'
-import { buildReaArgs } from '../shared/commands.js'
 import { parseReaOutput } from '../shared/result.js'
 import type { AnalysisRequest } from '../shared/commands.js'
 import type { ReaConfig } from './config.js'
 import type { JobOutcome } from './jobs.js'
+import { buildReaCommandArgs } from './rea-adapter.js'
 
 /** Bounds and cancellation for one child run. */
 export interface ExecOptions {
@@ -76,7 +76,7 @@ export async function runReaJob(
   request: AnalysisRequest,
   options: ExecOptions,
 ): Promise<JobOutcome> {
-  const args = buildReaArgs(request)
+  const args = buildReaCommandArgs(request)
   const outcome = await runProcess(
     config.nodeExecutable,
     [config.reaScript, ...args],

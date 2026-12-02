@@ -7,6 +7,7 @@
  */
 
 import {
+  CONTRACT_VERSION,
   ERROR_CODES,
   ReaError,
   isJobKind,
@@ -100,7 +101,8 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   if (path === '/rea/api/status' && method === 'GET') {
     const [runtime, mcp] = await Promise.all([deps.runtime(), deps.mcp()])
     const snapshot: StatusSnapshot = {
-      ok: runtime.nodeCompatible && runtime.reaInstalled,
+      ok: runtime.nodeCompatible && runtime.reaInstalled && runtime.reaSupported,
+      contractVersion: CONTRACT_VERSION,
       runtime,
       mcp,
       jobs: { running: deps.jobs.runningCount, limit: deps.maxJobs },

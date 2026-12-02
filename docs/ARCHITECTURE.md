@@ -4,25 +4,30 @@
 
 | 层 | 目录 | 职责 | 依赖 |
 |---|---|---|---|
-| shared | `src/shared` | 纯函数与类型：契约、目标校验、任务状态机、命令参数构造 | 无（不依赖 Node/React） |
-| host | `src/host` | 配置解析、运行时探测、任务管理、`/rea/api/*` 路由、错误边界 | Node 内置 + shared |
-| client | `src/client` | Plugins 页标签页与工作台 UI（React 由宿主注入） | shared（打包内联） |
-| cli | `src/cli` | 运维 CLI（doctor/verify/plan/analyze/catalog） | Node 内置 + shared |
+| shared | `src/shared` | 纯函数与类型：契约、目标校验、任务状态机、CLI 参数构造、结果解析 | 无（不依赖 Node/React） |
+| adapter | `src/host/rea-adapter.ts` | 唯一知道 REA 版本范围与命令映射的边界 | shared |
+| host | `src/host` | 配置解析、运行时探测、任务管理、MCP 挂载、`/rea/api/*` 路由、错误边界 | Node 内置 + shared + adapter |
+| client | `src/client` | 左栏入口 + 整页工作台（React 由宿主注入） | shared（打包内联） |
+| cli | `src/cli` | 运维 CLI（doctor/verify/plan/analyze/catalog） | Node 内置 + shared + adapter |
 
 规则：
 - shared 不导入 host/client/cli；host 不导入 client；client 不直接执行进程。
 - 外部接口（HTTP 路由、CLI 命令、config schema）只在 `docs/CONTRACT.md` 定义，代码实现与文档同改。
+- REA CLI 的差异（命令、参数、退出码、输出形态）只允许出现在 `rea-adapter.ts`、`shared/commands.ts`、
+  `shared/result.ts`；版本与适配策略见 `docs/COMPAT.md`。
 - 错误：底层抛 `ReaError`，只在路由边界与 CLI 顶层转成输出；不吞错。
 
 ## 数据流
 
 ```
 Client 工作台 --fetch /rea/api/*--> Host 路由
-Host 路由 --> JobManager --> spawn(node, reaScript, args, env) --> stdout JSON
+Host 路由 --> JobManager --> rea-adapter（命令映射）
+                               └─ spawn(node, reaScript, args, env) --> stdout JSON
 Host 路由 --> mcpManager / 工具注册表 / 文件系统探测
 Host apply --> mountMcpClient(ctx)
-                └─ 动态 import <profile>/node_modules/@deepseek-ai/dsh-mcp-client
+                └─ 动态 import <profile 或安装目录>/@deepseek-ai/dsh-mcp-client
                    └─ ctx.plugin(...) 挂载 stdio MCP（工具名 mcp__rea__<tool>）
+Client apply --> sidebar.panellist（左栏入口） + main（整页工作台）
 ```
 
 为什么由插件挂载 MCP 客户端：桌面 profile 的 `dsh-mcp-client` Loader 行全部处于

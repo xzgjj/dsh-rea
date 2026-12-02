@@ -1,8 +1,10 @@
 /**
  * Client dictionaries.
  *
- * `locale/*.json` carries the Plugin Manager display metadata and is the
- * source of truth for the same strings; `locale.test.ts` keeps both in sync.
+ * `locale/*.json` carries the Plugin Manager display metadata and stays nested;
+ * the locale service looks up flat dotted keys, so the bundled dictionaries are
+ * flattened at module load. `locale.test.ts` keeps the JSON and the nested
+ * source in sync.
  */
 
 export const EN = {
@@ -33,6 +35,7 @@ export const EN = {
     node: 'Node runtime',
     rea: 'REA package',
     recheck: 'Re-check',
+    unsupported: 'unsupported version',
   },
   analyze: {
     title: 'Analyze a target',
@@ -104,6 +107,7 @@ export const ZH = {
     node: 'Node 运行时',
     rea: 'REA 包',
     recheck: '重新检查',
+    unsupported: '版本不支持',
   },
   analyze: {
     title: '分析目标',
@@ -146,3 +150,34 @@ export const ZH = {
     requestFailed: '请求失败：{message}',
   },
 } as const
+
+/**
+ * Flatten a nested dictionary into dotted keys.
+ *
+ * @param value - nested dictionary node.
+ * @param prefix - current key prefix.
+ * @param out - accumulator.
+ * @returns flat key → string map.
+ */
+export function flattenDict(
+  value: unknown,
+  prefix = '',
+  out: Record<string, string> = {},
+): Record<string, string> {
+  if (typeof value === 'string') {
+    if (prefix !== '') out[prefix] = value
+    return out
+  }
+  if (typeof value === 'object' && value !== null) {
+    for (const [key, child] of Object.entries(value)) {
+      flattenDict(child, prefix === '' ? key : `${prefix}.${key}`, out)
+    }
+  }
+  return out
+}
+
+/** Flat English dictionary for the locale service. */
+export const EN_FLAT = flattenDict(EN)
+
+/** Flat Chinese dictionary for the locale service. */
+export const ZH_FLAT = flattenDict(ZH)

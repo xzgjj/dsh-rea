@@ -48,6 +48,7 @@ describe('probeRuntime', () => {
     expect(info.nodeCompatible).toBe(true)
     expect(info.reaInstalled).toBe(true)
     expect(info.reaVersion).toBe('7.0.0')
+    expect(info.reaSupported).toBe(true)
     expect(info.ghidraPresent).toBe(true)
     expect(info.ghidraVersion).toBe('12.2')
     expect(info.javaPresent).toBe(true)
@@ -88,5 +89,16 @@ describe('probeRuntime', () => {
     const info = await probeRuntime(config, fakeDeps({ files }))
     expect(info.reaInstalled).toBe(true)
     expect(info.reaVersion).toBeUndefined()
+    expect(info.reaSupported).toBe(false)
+  })
+
+  it('rejects an unsupported REA major version', async () => {
+    const files = {
+      ...readyFiles,
+      [reaManifest]: JSON.stringify({ version: '6.1.0' }),
+    }
+    const info = await probeRuntime(config, fakeDeps({ files }))
+    expect(info.reaVersion).toBe('6.1.0')
+    expect(info.reaSupported).toBe(false)
   })
 })

@@ -32,6 +32,7 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
   write('docs/CONTRACT.md', '# c')
   write('docs/CLI.md', '# cli')
   write('docs/ROLLBACK.md', '# rollback')
+  write('docs/COMPAT.md', '# compat')
   write('bin/dsh-rea.mjs', '#!/usr/bin/env node\n')
   if (options.withIcon !== false) write('icon.svg', '<svg/>')
   if (options.withLib !== false) {

@@ -1,6 +1,6 @@
-/** dsh-rea client entry: registers the workbench tab of the Plugins page. */
+/** dsh-rea client entry: sidebar entry + full-page workbench. */
 import { createWorkbench, type ReactApi } from './components.js'
-import { EN, ZH } from './locale.js'
+import { EN_FLAT, ZH_FLAT } from './locale.js'
 import { WORKBENCH_CSS } from './styles.js'
 import type { FetchLike } from './api.js'
 
@@ -31,10 +31,15 @@ interface ClientContext {
 }
 
 const NAMESPACE = 'dsh-rea'
-const TAB_ID = 'rea-workbench'
+const PANEL_ID = 'rea-workbench'
 
 /**
  * Register the client plugin with a loader.
+ *
+ * The plugin mirrors the sidebar-entry contract of other workbench plugins
+ * (for example dsh-media-desk): a `sidebar.panellist` row selects the
+ * `main` panel with the same id, so clicking the left-rail entry opens the
+ * full-page workbench.
  *
  * @param loader - the page's module loader.
  * @param options - browser primitives (injectable for tests).
@@ -47,7 +52,7 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
       return {
         inject: ['slots', 'locale'],
         apply(ctx: ClientContext): void {
-          ctx.locale.register(NAMESPACE, { en: EN, zh: ZH })
+          ctx.locale.register(NAMESPACE, { en: EN_FLAT, zh: ZH_FLAT })
           const t = ctx.locale.bind(NAMESPACE)
 
           const documentRef = options.document ?? globalThis.document
@@ -55,22 +60,73 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
           style.dataset.dshRea = ''
           style.textContent = WORKBENCH_CSS
           documentRef.head.append(style)
-          ctx.effect?.(() => () => style.remove())
+
+          const effect: (callback: () => () => void) => () => void =
+            ctx.effect ?? (callback => {
+              callback()
+              return () => {}
+            })
+          effect(() => () => style.remove())
 
           const fetchImpl = options.fetchImpl ?? (globalThis.fetch.bind(globalThis) as FetchLike)
           const Workbench = createWorkbench(React, { fetchImpl, t })
 
-          ctx.slots.inject('plugins.tab', () =>
-            ctx.slots.register(
-              {
-                name: 'plugins.tab',
-                id: TAB_ID,
-                order: 20,
-                label: () => t('tab.label'),
-                locale: NAMESPACE,
-                inject: () => ({ t }),
-              },
-              Workbench,
+          function SidebarIcon(props: { size?: number }): unknown {
+            const size = props.size ?? 16
+            return React.createElement(
+              'svg',
+              { viewBox: '0 0 64 64', width: size, height: size, 'aria-hidden': true },
+              React.createElement('rect', { width: 64, height: 64, rx: 14, fill: '#0B1B2B' }),
+              React.createElement('path', {
+                d: 'M18 22l-4 10 4 10',
+                fill: 'none',
+                stroke: '#8AB4F8',
+                strokeWidth: 3,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+              }),
+              React.createElement('path', {
+                d: 'M46 22l4 10-4 10',
+                fill: 'none',
+                stroke: '#8AB4F8',
+                strokeWidth: 3,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+              }),
+              React.createElement('circle', {
+                cx: 32,
+                cy: 27,
+                r: 7.5,
+                fill: 'none',
+                stroke: '#FFFFFF',
+                strokeWidth: 3,
+              }),
+              React.createElement('path', {
+                d: 'M37.5 32.5L43 38',
+                stroke: '#FFFFFF',
+                strokeWidth: 3,
+                strokeLinecap: 'round',
+              }),
+            )
+          }
+
+          effect(() =>
+            ctx.slots.inject('main', () =>
+              ctx.slots.register({ name: 'main', key: PANEL_ID }, Workbench),
+            ),
+          )
+          effect(() =>
+            ctx.slots.inject('sidebar.panellist', () =>
+              ctx.slots.register(
+                {
+                  name: 'sidebar.panellist',
+                  id: PANEL_ID,
+                  order: 6,
+                  label: () => t('tab.label'),
+                  locale: NAMESPACE,
+                },
+                SidebarIcon,
+              ),
             ),
           )
         },

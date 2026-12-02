@@ -175,8 +175,13 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             }),
             h(EngineRow, {
               label: tr('engine.rea'),
-              ok: runtime.reaInstalled,
-              detail: `${runtime.reaVersion ?? '—'}`,
+              ok: runtime.reaInstalled && runtime.reaSupported,
+              detail:
+                runtime.reaVersion === undefined
+                  ? '—'
+                  : runtime.reaSupported
+                    ? runtime.reaVersion
+                    : `${runtime.reaVersion} (${tr('engine.unsupported')})`,
               path: runtime.reaScript,
             }),
             h(EngineRow, {

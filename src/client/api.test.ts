@@ -15,12 +15,14 @@ import {
 
 const status: StatusSnapshot = {
   ok: true,
+  contractVersion: 1,
   runtime: {
     nodePath: 'D:/n/node.exe',
     nodeVersion: 'v22.23.5',
     nodeCompatible: true,
     reaScript: 'D:/rea/rea.mjs',
     reaInstalled: true,
+    reaSupported: true,
     ghidraPath: 'D:/ghidra',
     ghidraPresent: true,
     javaPath: 'D:/jdk',

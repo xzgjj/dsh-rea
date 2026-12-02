@@ -6,6 +6,9 @@
  * `/rea/api/*`. Keep `docs/CONTRACT.md` in sync when it changes.
  */
 
+/** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
+export const CONTRACT_VERSION = 1
+
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
   'doctor',
@@ -90,6 +93,7 @@ export interface RuntimeInfo {
   reaScript: string
   reaInstalled: boolean
   reaVersion?: string
+  reaSupported: boolean
   ghidraPath: string
   ghidraPresent: boolean
   ghidraVersion?: string
@@ -109,6 +113,7 @@ export interface McpInfo {
 /** `GET /rea/api/status` payload. */
 export interface StatusSnapshot {
   ok: boolean
+  contractVersion: number
   runtime: RuntimeInfo
   mcp: McpInfo
   jobs: {

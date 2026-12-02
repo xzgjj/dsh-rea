@@ -8,7 +8,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { ReaConfig } from './config.js'
@@ -43,11 +43,33 @@ interface ServerView {
  */
 export function resolveClientPath(config: ReaConfig & { mcpClientPath?: string }): string | undefined {
   if (config.mcpClientPath !== undefined) return config.mcpClientPath
-  for (const profileDir of profileDirCandidates()) {
-    const clientPath = join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js')
+  for (const clientPath of clientPathCandidates()) {
     if (existsSync(clientPath)) return clientPath
   }
   return undefined
+}
+
+function clientPathCandidates(): string[] {
+  const candidates: string[] = []
+  for (const profileDir of profileDirCandidates()) {
+    candidates.push(join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'))
+  }
+  // Fall back to the installation that launched this process: the dsh package
+  // itself, or the desktop's bundled app.asar tree.
+  for (const argument of process.argv) {
+    if (!/[\\/]/.test(argument)) continue
+    let dir = dirname(argument)
+    for (let depth = 0; depth < 7; depth += 1) {
+      candidates.push(join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'))
+      candidates.push(
+        join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'),
+      )
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  }
+  return candidates
 }
 
 function profileDirCandidates(): string[] {
@@ -97,7 +119,11 @@ function hasExternalRow(ctx: MountContext, serverName: string): boolean {
  * @param config - resolved config.
  * @param state - mutable state this call fills in.
  */
-export function mountMcpClient(ctx: MountContext, config: ReaConfig, state: MountState): void {
+export function mountMcpClient(
+  ctx: MountContext,
+  config: ReaConfig & { mcpClientPath?: string },
+  state: MountState,
+): void {
   if (hasExternalRow(ctx, config.mcpServerName)) {
     state.status = 'mounted'
     return

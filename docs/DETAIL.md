@@ -4,7 +4,7 @@ Reverse-engineer local artifacts with [REA](https://github.com/morluto/rea) from
 
 ## What it adds
 
-- **Plugins page tab**: open **Plugins** in the left sidebar and switch to **REA workbench**. It shows MCP connection state, engine readiness (Ghidra, JDK, Node, REA), an analysis panel, the loaded tool catalog, and a starter-prompt builder.
+- **Sidebar entry**: open **REA workbench** from the left rail (same pattern as the other workbench plugins). The page shows MCP connection state, engine readiness (Ghidra, JDK, Node, REA), an analysis panel, the loaded tool catalog, and a starter-prompt builder.
 - **REA tools**: the workbench mounts the DSH MCP client for `rea` itself, so the agent gets `mcp__rea__*` tools (for example `mcp__rea__open_binary`, `mcp__rea__binary_session`, `mcp__rea__discover_tools`) without any extra profile row.
 - **Page-side analysis**: run overview, function dossier, decompile, string/identifier search, or instruction listing against a local target and read the result in the page. Long runs are jobs with cancel support.
 

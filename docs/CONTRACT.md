@@ -5,9 +5,11 @@
 
 ## 1. 入口与界面
 
-- 入口：DSH 左栏「插件」页内的标签页 **「REA 工作台」**（`plugins.tab`，`id=rea-workbench`，`order=20`）。
-- 不新增左栏常驻图标，不新增右上角按钮（用户定稿：非常用功能，入口统一在左上「插件」）。
+- 入口：DSH 左栏「**REA 工作台**」图标（`sidebar.panellist`，`id=rea-workbench`，`order=6`），点击打开同名整页工作台
+  （`main`，`key=rea-workbench`）。机制与 `dsh-media-desk` 等插件一致：sidebar 行选中 main 面板。
+- 不新增右上角按钮。
 - 页面是整页工作台；插件启用时注册，停用时注销。
+- 契约版本常量 `CONTRACT_VERSION`（当前 1）随 `/rea/api/status.contractVersion` 暴露，UI 只依赖本文档的 DTO。
 
 ## 2. 页面功能区（v2）
 
@@ -89,11 +91,12 @@
 ## 8. 插件管理方式
 
 - 安装：DSH 插件页 → 添加插件（本地目录 `D:\dsh\plugins\dsh-rea`），或 `plugin_manager install_bundle`。
-- 开关：插件页开关（bundle 启用/停用），Client 半随启用/停用注册/注销。
+- 开关：插件页开关（bundle 启用/停用）；左栏入口与整页随启用/停用注册/注销。
 - 卸载：插件页卸载；Host 行与它内部挂载的 MCP 客户端一起移除。
-- 升级：覆盖源码目录 → `npm run ci` → 重启 DSH（Host 半重载）。
+- 升级：覆盖源码目录 → `npm run ci` → 重启 DSH（Host 半重载）；客户端半需要刷新页面。
 - 回滚：`git checkout <tag>` + `npm install` + `npm run build`；详见 `docs/ROLLBACK.md`。
 - 工具命名：MCP 工具以 `mcp__rea__<tool>` 注册；hot-cold 目录初始只有 5 个工具 + `discover_tools`。
+- 版本适配：见 `docs/COMPAT.md`；REA CLI 差异只允许改 `src/host/rea-adapter.ts`。
 
 ## 9. 权限与安全
 

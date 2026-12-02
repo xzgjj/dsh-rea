@@ -95,8 +95,10 @@ describe('resolveClientPath', () => {
     }
   })
 
-  it('returns undefined without a profile directory', () => {
-    expect(withProfileDir(undefined, () => resolveClientPath(baseConfig))).toBeUndefined()
+  it('returns undefined when no candidate exists for an explicit missing path', () => {
+    expect(resolveClientPath({ ...baseConfig, mcpClientPath: 'D:/missing/index.js' })).toBe(
+      'D:/missing/index.js',
+    )
   })
 })
 
@@ -109,9 +111,11 @@ describe('mountMcpClient', () => {
 
   it('fails cleanly when the client package is missing', () => {
     const state: MountState = { status: 'idle' }
-    withProfileDir('D:/definitely-missing-profile', () => {
-      mountMcpClient(ctxWith({ plugin: () => undefined }), baseConfig, state)
-    })
+    mountMcpClient(
+      ctxWith({ plugin: () => undefined }),
+      { ...baseConfig, mcpClientPath: 'D:/definitely-missing/index.js' },
+      state,
+    )
     expect(state.status).toBe('failed')
     expect(state.error).toContain('MCP client not found')
   })

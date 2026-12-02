@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import type { RuntimeInfo } from '../shared/contract.js'
 import type { ReaConfig } from './config.js'
 import { isNodeSupported } from './node-version.js'
+import { isSupportedReaVersion } from './rea-adapter.js'
 
 /** Filesystem and process primitives the probe needs. */
 export interface RuntimeDeps {
@@ -116,6 +117,7 @@ export async function probeRuntime(
     reaScript: config.reaScript,
     reaInstalled,
     ...(reaVersion === undefined ? {} : { reaVersion }),
+    reaSupported: isSupportedReaVersion(reaVersion),
     ghidraPath: config.ghidraHome,
     ghidraPresent,
     ...(ghidraVersion === undefined ? {} : { ghidraVersion }),

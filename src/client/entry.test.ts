@@ -41,33 +41,56 @@ function fakeDocument() {
   }
 }
 
-describe('client install', () => {
-  it('registers the workbench tab and both locales', () => {
-    let definition: { id: string; factory: (require: (id: string) => unknown) => unknown } | undefined
-    const loader: ClientLoader = {
-      load: value => {
-        definition = value
-      },
-    }
-    const { document, style } = fakeDocument()
-    install(loader, { document: document as never, fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }) })
+function loadPlugin(document: ReturnType<typeof fakeDocument>['document']) {
+  let definition: { id: string; factory: (require: (id: string) => unknown) => unknown } | undefined
+  const loader: ClientLoader = {
+    load: value => {
+      definition = value
+    },
+  }
+  install(loader, {
+    document: document as never,
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+  })
+  expect(definition?.id).toBe('dsh-rea')
+  return definition?.factory(() => fakeReact) as {
+    inject: string[]
+    apply(ctx: unknown): void
+  }
+}
 
-    expect(definition?.id).toBe('dsh-rea')
-    const plugin = definition?.factory(() => fakeReact) as {
-      inject: string[]
-      apply(ctx: unknown): void
-    }
+describe('client install', () => {
+  it('registers the sidebar entry and the main panel', () => {
+    const { document } = fakeDocument()
+    const plugin = loadPlugin(document)
     expect(plugin.inject).toEqual(['slots', 'locale'])
 
-    const { ctx, register } = fakeContext()
+    const { ctx, register, inject } = fakeContext()
     plugin.apply(ctx)
 
-    expect(ctx.locale.register).toHaveBeenCalledWith('dsh-rea', expect.objectContaining({ en: expect.any(Object), zh: expect.any(Object) }))
+    // locale namespace, style tag, then the two slot injections
+    expect(ctx.locale.register).toHaveBeenCalledWith(
+      'dsh-rea',
+      expect.objectContaining({ en: expect.any(Object), zh: expect.any(Object) }),
+    )
     expect(document.head.append).toHaveBeenCalledTimes(1)
-    expect(register).toHaveBeenCalledTimes(1)
-    const [options] = register.mock.calls[0] as unknown as [Record<string, unknown>]
-    expect(options).toMatchObject({ name: 'plugins.tab', id: 'rea-workbench', order: 20 })
-    expect(typeof (options.label as () => string)()).toBe('string')
-    expect(style.dataset.dshRea).toBe('')
+    expect(inject.mock.calls.map(call => call[0])).toEqual(['main', 'sidebar.panellist'])
+    expect(register).toHaveBeenCalledTimes(2)
+
+    const calls = register.mock.calls as unknown as Array<[Record<string, unknown>]>
+    const main = calls[0]?.[0] ?? {}
+    const panel = calls[1]?.[0] ?? {}
+    expect(main).toMatchObject({ name: 'main', key: 'rea-workbench' })
+    expect(panel).toMatchObject({ name: 'sidebar.panellist', id: 'rea-workbench', order: 6 })
+    expect(typeof (panel.label as () => string)()).toBe('string')
+  })
+
+  it('never replaces a shipped slot key', () => {
+    const { document } = fakeDocument()
+    const plugin = loadPlugin(document)
+    const { ctx, register } = fakeContext()
+    plugin.apply(ctx)
+    const calls = register.mock.calls as unknown as Array<[Record<string, unknown>]>
+    expect(calls.map(call => call[0]?.key ?? call[0]?.id)).toEqual(['rea-workbench', 'rea-workbench'])
   })
 })

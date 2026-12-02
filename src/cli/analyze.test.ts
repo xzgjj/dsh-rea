@@ -15,6 +15,7 @@ const readyRuntime: RuntimeInfo = {
   nodeCompatible: true,
   reaScript: 'D:/rea/rea.mjs',
   reaInstalled: true,
+  reaSupported: true,
   ghidraPath: 'D:/ghidra',
   ghidraPresent: true,
   javaPath: 'D:/jdk',
