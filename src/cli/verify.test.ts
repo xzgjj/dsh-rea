@@ -26,7 +26,7 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
       dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
     }),
   )
-  write('cordis.patch.yml', "id: rea-mcp\nid: dsh-rea\nname: '@deepseek-ai/dsh-mcp-client'\n")
+  write('cordis.patch.yml', "id: dsh-rea\nname: 'dsh-rea'\nmcpServerName: rea\n")
   write('locale/en.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
   write('locale/zh.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
   write('docs/CONTRACT.md', '# c')

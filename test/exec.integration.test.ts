@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG } from '../src/host/config.js'
 import { runReaJob } from '../src/host/exec.js'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-rea.mjs', import.meta.url))
+const doctorFixture = fileURLToPath(new URL('./fixtures/fake-rea-doctor.mjs', import.meta.url))
 
 function config() {
   return {
@@ -36,6 +37,16 @@ describe('runReaJob (process integration)', () => {
     await expect(
       runReaJob(config(), { kind: 'analyze', target: 'fail' }, options()),
     ).rejects.toMatchObject({ code: 'PROVIDER_ERROR', message: 'boom from fake rea' })
+  })
+
+  it('accepts exit 1 from doctor as a report', async () => {
+    const outcome = await runReaJob(
+      { ...config(), reaScript: doctorFixture },
+      { kind: 'doctor' },
+      options(),
+    )
+    expect(outcome.exitCode).toBe(1)
+    expect(outcome.result.text).toContain('"healthy"')
   })
 
   it('enforces the timeout and kills the child', async () => {

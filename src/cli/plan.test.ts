@@ -4,15 +4,17 @@ import { DEFAULT_CONFIG } from '../host/config.js'
 import { planYaml } from './plan.js'
 
 describe('planYaml', () => {
-  it('renders both Loader rows with the resolved paths', () => {
+  it('renders the workbench row with the resolved paths', () => {
     const yaml = planYaml(DEFAULT_CONFIG)
-    expect(yaml).toContain('id: rea-mcp')
     expect(yaml).toContain('id: dsh-rea')
-    expect(yaml).toContain(`command: '${DEFAULT_CONFIG.nodeExecutable}'`)
-    expect(yaml).toContain(`- '${DEFAULT_CONFIG.reaScript}'`)
-    expect(yaml).toContain(`GHIDRA_INSTALL_DIR: '${DEFAULT_CONFIG.ghidraHome}'`)
-    expect(yaml).toContain("REA_MCP_TOOL_CATALOG_PROFILE: 'hot-cold'")
+    expect(yaml).toContain(`nodeExecutable: '${DEFAULT_CONFIG.nodeExecutable}'`)
+    expect(yaml).toContain(`reaScript: '${DEFAULT_CONFIG.reaScript}'`)
+    expect(yaml).toContain(`ghidraHome: '${DEFAULT_CONFIG.ghidraHome}'`)
     expect(yaml).toContain(`jobTimeoutMs: ${DEFAULT_CONFIG.jobTimeoutMs}`)
+  })
+
+  it('does not add a second mcp-client row', () => {
+    expect(planYaml(DEFAULT_CONFIG)).not.toContain('rea-mcp')
   })
 
   it('escapes single quotes in values', () => {

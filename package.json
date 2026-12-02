@@ -10,14 +10,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": [
-    "lib",
-    "bin",
-    "cordis.patch.yml",
-    "locale/*.json",
-    "docs",
-    "icon.svg"
-  ],
+  "files": ["lib", "bin", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg"],
   "bin": {
     "dsh-rea": "./bin/dsh-rea.mjs"
   },
@@ -30,20 +23,16 @@
     "ci": "npm run typecheck && npm run test && npm run build && npm run verify"
   },
   "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
+    "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
-      ]
+      "inject": ["@deepseek-ai/dsh-client-ui-plugin-manager"]
     }
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.2.7",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

@@ -77,9 +77,8 @@ export async function verifyBundle(root: string, requireBuild = true): Promise<B
   add('cordis.patch.yml exists', patch.exists)
   if (patch.exists) {
     const text = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
-    add('patch registers rea-mcp', text.includes('id: rea-mcp'))
     add('patch registers dsh-rea', text.includes('id: dsh-rea'))
-    add('patch uses mcp-client', text.includes('@deepseek-ai/dsh-mcp-client'))
+    add('patch configures mcpServerName', text.includes('mcpServerName:'))
   }
 
   for (const doc of REQUIRED_DOCS) {

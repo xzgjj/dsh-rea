@@ -1,20 +1,36 @@
 /**
  * Host half of the dsh-rea bundle.
  *
- * Mounts the `/rea/api/*` routes used by the workbench and the CLI. The MCP
- * server itself is a separate Loader row declared in `cordis.patch.yml`.
+ * Mounts the `/rea/api/*` routes used by the workbench and the CLI, and mounts
+ * the MCP client for the REA server from inside this plugin (desktop profiles
+ * keep mcp-client Loader rows disabled). The MCP server is stdio; its tools
+ * register as `mcp__rea__<tool>`.
+ *
+ * `webServer` is a hard dependency (the routes need it); `mcpManager` and
+ * `tools` are optional and are read through `ctx.get` so the workbench still
+ * loads in a profile without them.
  */
 
 import { stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-import { ERROR_CODES, ReaError, type CatalogView, type McpInfo, type TargetInfo } from '../shared/contract.js'
+import {
+  ERROR_CODES,
+  ReaError,
+  type CatalogView,
+  type McpInfo,
+  type TargetInfo,
+} from '../shared/contract.js'
 import { detectTargetKind } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
 import { runReaJob } from './exec.js'
 import { JobManager } from './jobs.js'
+import { countServerTools, mountMcpClient, type MountState } from './mcp-mount.js'
 import { probeRuntime } from './runtime.js'
 import { handleApi, type RouteDeps } from './routes.js'
+
+/** Services this plugin needs before `apply` runs. */
+export const inject = ['webServer']
 
 interface WebRoute {
   kind: 'prefix' | 'exact' | 'fallback'
@@ -22,18 +38,23 @@ interface WebRoute {
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
 }
 
+interface McpManagerLike {
+  list(): readonly unknown[]
+  restart(name: string): Promise<void>
+}
+
+interface ToolsLike {
+  schemas(): ReadonlyArray<{ name: string; description?: string }>
+}
+
 interface HostContext {
-  webServer?: {
+  webServer: {
     register(route: WebRoute): () => void
   }
-  mcpManager?: {
-    list(): readonly unknown[]
-    restart(name: string): Promise<void>
-  }
-  tools?: {
-    schemas(): ReadonlyArray<{ name: string; description?: string }>
-  }
-  effect?: (callback: () => () => void) => () => void
+  get(name: 'mcpManager'): McpManagerLike | undefined
+  get(name: 'tools'): ToolsLike | undefined
+  plugin?(plugin: unknown, config?: unknown): unknown
+  effect?(callback: () => () => void): () => void
 }
 
 interface McpView {
@@ -57,6 +78,7 @@ const MAX_BODY_BYTES = 1 << 20
  */
 export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): void {
   const config = resolveConfig(rawConfig)
+  const mount: MountState = { status: 'idle' }
 
   const jobs = new JobManager({
     timeoutMs: config.jobTimeoutMs,
@@ -72,24 +94,24 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
 
   const deps: RouteDeps = {
     runtime: () => probeRuntime(config),
-    mcp: async () => readMcp(ctx, config.mcpServerName),
+    mcp: async () => readMcp(ctx, config, mount),
     jobs,
     restart: async () => {
-      await restartServer(ctx, config.mcpServerName)
+      await restartServer(ctx, config, mount)
     },
     catalog: () => readCatalog(ctx, config.mcpServerName),
     targetInfo: inspectTarget,
     maxJobs: config.maxJobs,
   }
 
-  const server = ctx.webServer
-  if (server === undefined) return
-  const dispose = server.register({
+  const dispose = ctx.webServer.register({
     kind: 'prefix',
     path: '/rea/api',
     handler: createHandler(deps),
   })
   ctx.effect?.(() => () => dispose())
+
+  mountMcpClient(ctx, config, mount)
 }
 
 function createHandler(
@@ -111,7 +133,10 @@ function createHandler(
       const payload =
         error instanceof ReaError
           ? error.toPayload()
-          : { code: ERROR_CODES.INTERNAL, message: error instanceof Error ? error.message : String(error) }
+          : {
+              code: ERROR_CODES.INTERNAL,
+              message: error instanceof Error ? error.message : String(error),
+            }
       writeJson(res, error instanceof ReaError ? 400 : 500, { ok: false, error: payload })
     }
   }
@@ -154,23 +179,36 @@ function inspectTarget(path: string): Promise<TargetInfo> {
   )
 }
 
-function readMcp(ctx: HostContext, serverName: string): McpInfo {
-  const manager = ctx.mcpManager
-  if (manager === undefined) {
-    return { serverName, connected: false, toolCount: 0, error: 'mcpManager is not available' }
+function readMcp(ctx: HostContext, config: ReaConfig, mount: MountState): McpInfo {
+  const external = readExternalView(ctx, config.mcpServerName)
+  if (external !== undefined) return external
+
+  if (mount.status === 'failed') {
+    return { serverName: config.mcpServerName, connected: false, toolCount: 0, error: mount.error }
   }
+  const toolCount = countServerTools(ctx, config.mcpServerName)
+  if (toolCount > 0) {
+    return { serverName: config.mcpServerName, connected: true, toolCount }
+  }
+  return {
+    serverName: config.mcpServerName,
+    connected: false,
+    toolCount: 0,
+    error: mount.status === 'mounting' ? 'connecting' : 'no tools registered',
+  }
+}
+
+function readExternalView(ctx: HostContext, serverName: string): McpInfo | undefined {
+  const manager = ctx.get('mcpManager')
+  if (manager === undefined) return undefined
   let views: readonly unknown[]
   try {
     views = manager.list()
   } catch {
-    return { serverName, connected: false, toolCount: 0, error: 'mcpManager.list() failed' }
+    return undefined
   }
-  const view = views
-    .map(item => item as McpView)
-    .find(item => item.name === serverName)
-  if (view === undefined) {
-    return { serverName, connected: false, toolCount: 0, error: 'server is not registered' }
-  }
+  const view = views.map(item => item as McpView).find(item => item.name === serverName)
+  if (view === undefined) return undefined
   const status = view.status ?? {}
   if (status.state === 'connected') {
     const toolCount = typeof status.toolCount === 'number' ? status.toolCount : 0
@@ -185,17 +223,27 @@ function readMcp(ctx: HostContext, serverName: string): McpInfo {
   return { serverName, connected: false, toolCount: 0, error: reason }
 }
 
-async function restartServer(ctx: HostContext, serverName: string): Promise<void> {
-  const manager = ctx.mcpManager
-  if (manager === undefined) {
-    throw new ReaError(ERROR_CODES.ENGINE_MISSING, 'mcpManager is not available')
+async function restartServer(
+  ctx: HostContext,
+  config: ReaConfig,
+  mount: MountState,
+): Promise<void> {
+  const manager = ctx.get('mcpManager')
+  const hasRow = manager?.list().some(view => (view as McpView).name === config.mcpServerName)
+  if (manager !== undefined && hasRow === true) {
+    await manager.restart(config.mcpServerName)
+    return
   }
-  await manager.restart(serverName)
+  if (mount.status === 'failed' || mount.status === 'mounted') {
+    mountMcpClient(ctx, config, mount)
+    return
+  }
+  throw new ReaError(ERROR_CODES.ENGINE_MISSING, 'the REA MCP client is not mounted')
 }
 
 function readCatalog(ctx: HostContext, serverName: string): CatalogView {
   const prefix = `mcp__${serverName}__`
-  const tools = ctx.tools?.schemas?.() ?? []
+  const tools = ctx.get('tools')?.schemas() ?? []
   return {
     generatedFor: 'runtime',
     families: [

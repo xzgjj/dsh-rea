@@ -90,7 +90,10 @@ export async function runReaJob(
   if (outcome.canceled) {
     throw new ReaError(ERROR_CODES.CANCELED, 'analysis canceled')
   }
-  if (outcome.code !== 0) {
+  // `rea doctor` exits 1 when the environment is not fully healthy; that JSON
+  // report is the answer, not a command failure.
+  const acceptedExit = outcome.code === 0 || (request.kind === 'doctor' && outcome.code === 1)
+  if (!acceptedExit) {
     throw new ReaError(
       ERROR_CODES.PROVIDER_ERROR,
       outcome.stderr.trim() || `REA exited with code ${outcome.code ?? 'unknown'}`,

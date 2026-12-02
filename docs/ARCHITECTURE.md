@@ -19,8 +19,15 @@
 ```
 Client 工作台 --fetch /rea/api/*--> Host 路由
 Host 路由 --> JobManager --> spawn(node, reaScript, args, env) --> stdout JSON
-Host 路由 --> mcpManager.list()/restart() / 文件系统探测
+Host 路由 --> mcpManager / 工具注册表 / 文件系统探测
+Host apply --> mountMcpClient(ctx)
+                └─ 动态 import <profile>/node_modules/@deepseek-ai/dsh-mcp-client
+                   └─ ctx.plugin(...) 挂载 stdio MCP（工具名 mcp__rea__<tool>）
 ```
+
+为什么由插件挂载 MCP 客户端：桌面 profile 的 `dsh-mcp-client` Loader 行全部处于
+disabled（高优先级层覆盖），行方案无法生效；插件内部挂载复用官方客户端，同时保留
+`mcp__rea__*` 工具命名与 hot-cold 目录。
 
 ## 构建与运行
 

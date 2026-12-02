@@ -58,17 +58,19 @@
 | `maxJobs` | `2` | 并发任务上限 |
 | `maxOutputChars` | `200000` | 结果文本上限 |
 
-## 6. 环境变量（只写 MCP 行 `env`，绝不写全局）
+## 6. 环境变量（只注入插件挂载的 MCP client，绝不写全局）
+
+插件在 Host 半内部挂载 REA MCP client（`src/host/mcp-mount.ts`），下面三个变量只进入该子进程：
 
 | 变量 | 值 | 作用 |
 |---|---|---|
 | `GHIDRA_INSTALL_DIR` | `D:\rea-engines\ghidra_12.2_PUBLIC` | Ghidra provider |
 | `JAVA_HOME` | `D:\rea-engines\jdk-25` | Ghidra 启动用 JDK 25 |
 | `REA_MCP_TOOL_CATALOG_PROFILE` | `hot-cold` | 只先广告 5 个工具，省上下文 |
-| `REA_MCP_TOOL_FAMILIES` | 可选 | 按 family 限域 |
-| `REA_ANALYSIS_PROVIDER` | 可选 `ghidra` | 固定 provider |
 
-隔离原则：Node 只通过行内绝对路径使用；不改 PATH / 系统或用户环境变量，不 `nvm use`。
+可选：`REA_MCP_TOOL_FAMILIES`、`REA_ANALYSIS_PROVIDER`（通过挂载 config 扩展）。
+
+隔离原则：Node 只通过配置里的绝对路径使用；不改 PATH / 系统或用户环境变量，不 `nvm use`。
 
 ## 7. CLI（`dsh-rea`，bin/dsh-rea.mjs）
 
@@ -76,7 +78,7 @@
 |---|---|
 | `dsh-rea doctor [--json]` | 检查 Node/REA/Ghidra/JDK 路径与版本，退出码 0/1 |
 | `dsh-rea verify [--json]` | 校验 bundle 完整性（manifest、exports、patch、locale、icon） |
-| `dsh-rea plan [--json]` | 打印 MCP 行与 config 的 YAML 片段 |
+| `dsh-rea plan [--json]` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） |
 | `dsh-rea analyze <target> --kind <k> [--selector s] [--provider p] [--json]` | 直接调用隔离 Node + REA CLI，输出归一化结果 |
 | `dsh-rea catalog [--json]` | 打印工具目录 |
 
@@ -88,9 +90,10 @@
 
 - 安装：DSH 插件页 → 添加插件（本地目录 `D:\dsh\plugins\dsh-rea`），或 `plugin_manager install_bundle`。
 - 开关：插件页开关（bundle 启用/停用），Client 半随启用/停用注册/注销。
-- 卸载：插件页卸载；MCP 行与 Host 行随 bundle 一起移除。
+- 卸载：插件页卸载；Host 行与它内部挂载的 MCP 客户端一起移除。
 - 升级：覆盖源码目录 → `npm run ci` → 重启 DSH（Host 半重载）。
 - 回滚：`git checkout <tag>` + `npm install` + `npm run build`；详见 `docs/ROLLBACK.md`。
+- 工具命名：MCP 工具以 `mcp__rea__<tool>` 注册；hot-cold 目录初始只有 5 个工具 + `discover_tools`。
 
 ## 9. 权限与安全
 

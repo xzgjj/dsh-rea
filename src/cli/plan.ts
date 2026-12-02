@@ -1,12 +1,16 @@
 /**
  * Render the bundle's Loader rows from the resolved config, so users can paste
  * them into a profile patch without hand-editing paths.
+ *
+ * Only the workbench row is emitted: the Host half mounts the MCP client for
+ * the REA server itself (see src/host/mcp-mount.ts), so no `mcp-client` row is
+ * required and none should be added to avoid a duplicate server.
  */
 
 import type { ReaConfig } from '../host/config.js'
 
 /**
- * Produce the two-row YAML snippet for `dsh-rea plan`.
+ * Produce the snippet for `dsh-rea plan`.
  *
  * @param config - resolved config.
  * @returns YAML text.
@@ -14,24 +18,8 @@ import type { ReaConfig } from '../host/config.js'
 export function planYaml(config: ReaConfig): string {
   const q = (value: string): string => `'${value.replaceAll("'", "''")}'`
   return [
-    '# Paste into a profile patch, or use the bundle install path.',
+    '# dsh-rea mounts the MCP client itself; do not add a mcp-client row for "rea".',
     '- insert:',
-    '    - id: rea-mcp',
-    "      name: '@deepseek-ai/dsh-mcp-client'",
-    '      config:',
-    '        serverName: rea',
-    '        transport: stdio',
-    `        command: ${q(config.nodeExecutable)}`,
-    '        args:',
-    `          - ${q(config.reaScript)}`,
-    "          - 'mcp'",
-    '        lazy: true',
-    '        failOnStartupError: false',
-    '        toolCallTimeoutMs: 600000',
-    '        env:',
-    `          GHIDRA_INSTALL_DIR: ${q(config.ghidraHome)}`,
-    `          JAVA_HOME: ${q(config.javaHome)}`,
-    "          REA_MCP_TOOL_CATALOG_PROFILE: 'hot-cold'",
     '    - id: dsh-rea',
     "      name: 'dsh-rea'",
     '      config:',
