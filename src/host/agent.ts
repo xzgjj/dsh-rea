@@ -214,6 +214,9 @@ export function cancelAgentTurn(conversationId: string): boolean {
 
 /** Dispose every live handle; called when the plugin fiber unloads. */
 export async function disposeAgents(): Promise<void> {
+  const controllers = [...runAborts.values()]
+  runAborts.clear()
+  for (const controller of controllers) controller.abort()
   const handles = [...liveAgents.values()].map(entry => {
     entry.disposed = true
     return entry.handle
@@ -625,7 +628,10 @@ class RunAccumulator {
       }
       this.byCall.set(callId, entry)
       this.tools.push(entry)
-      if (this.tools.length > TRACE_LIMIT) this.tools.shift()
+      if (this.tools.length > TRACE_LIMIT) {
+        const evicted = this.tools.shift()
+        if (evicted !== undefined) this.byCall.delete(evicted.callId)
+      }
       this.publish({
         type: 'tool',
         callId,

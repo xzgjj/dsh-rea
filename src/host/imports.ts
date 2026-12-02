@@ -19,12 +19,20 @@ export async function saveDroppedFile(
   dataDir: string,
   name: unknown,
   base64: unknown,
+  maxBytes = MAX_DROP_FILE_BYTES,
 ): Promise<ImportedFileView> {
   if (typeof name !== 'string' || typeof base64 !== 'string') {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'name and data must be strings')
   }
   const safeName = sanitizeName(name)
-  const compact = base64.replace(/\s/g, '')
+  // Reject an obviously oversized payload before copying it a second time.
+  if (base64.length > Math.ceil(maxBytes * 4 / 3) + 16) {
+    throw new ReaError(
+      ERROR_CODES.PAYLOAD_TOO_LARGE,
+      `the dropped file exceeds ${String(maxBytes)} bytes`,
+    )
+  }
+  const compact = /\s/.test(base64) ? base64.replace(/\s/g, '') : base64
   if (compact === '' || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'file data is not valid base64')
   }
@@ -32,10 +40,10 @@ export async function saveDroppedFile(
   if (bytes.length === 0) {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'the dropped file is empty')
   }
-  if (bytes.length > MAX_DROP_FILE_BYTES) {
+  if (bytes.length > maxBytes) {
     throw new ReaError(
       ERROR_CODES.PAYLOAD_TOO_LARGE,
-      `the dropped file exceeds ${String(MAX_DROP_FILE_BYTES)} bytes`,
+      `the dropped file exceeds ${String(maxBytes)} bytes`,
     )
   }
 
@@ -62,9 +70,14 @@ function sanitizeName(name: string): string {
     .replace(/[\u0000-\u001f<>:"|?*]/g, '_')
     .replace(/\s+/g, ' ')
     .replace(/^\.+/, '')
+    // Windows drops trailing dots/spaces during normalization; strip them
+    // before write so the returned path is the path that actually exists.
+    .replace(/[. ]+$/, '')
   if (cleaned === '' || cleaned === '_') return 'file'
   const ext = extname(cleaned).slice(0, 24)
-  const stemBase = ext === '' ? cleaned : cleaned.slice(0, -ext.length)
+  let stemBase = ext === '' ? cleaned : cleaned.slice(0, -ext.length)
+  stemBase = stemBase.replace(/[. ]+$/, '')
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(stemBase)) stemBase = `_${stemBase}`
   const stem = stemBase.slice(0, Math.max(1, 180 - ext.length))
   return `${stem}${ext}`
 }

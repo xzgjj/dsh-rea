@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -43,5 +43,22 @@ describe('dropped file import', () => {
     await expect(saveDroppedFile(dir, 'a.exe', 'not base64!')).rejects.toMatchObject({
       code: ERROR_CODES.INVALID_REQUEST,
     })
+  })
+
+  it('rejects an oversized import before writing', async () => {
+    const dir = await makeDir()
+    await expect(saveDroppedFile(dir, 'a.exe', 'A'.repeat(32), 3)).rejects.toMatchObject({
+      code: ERROR_CODES.PAYLOAD_TOO_LARGE,
+    })
+    expect(await readdir(join(dir, 'imports')).catch(() => [])).toEqual([])
+  })
+
+  it('normalizes Windows trailing dots and reserved device names', async () => {
+    const dir = await makeDir()
+    const dotted = await saveDroppedFile(dir, 'report.exe.', 'AA==')
+    expect(dotted.name).toBe('report.exe')
+    expect(await readFile(dotted.path)).toBeInstanceOf(Buffer)
+    const device = await saveDroppedFile(dir, 'CON.txt', 'AA==')
+    expect(device.name).toBe('_CON.txt')
   })
 })

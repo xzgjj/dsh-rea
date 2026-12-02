@@ -163,12 +163,17 @@ function runProcess(
     let spawnFailed = false
     let truncated = false
     let killFallback: ReturnType<typeof setTimeout> | undefined
+    const stdoutDecoder = new TextDecoder()
+    const stderrDecoder = new TextDecoder()
 
     const child = spawn(executable, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
 
     const settle = (code: number | null): void => {
       if (settled) return
       settled = true
+      // Flush a multi-byte character whose bytes straddled the last chunk.
+      stdout += stdoutDecoder.decode()
+      stderr += stderrDecoder.decode()
       clearTimeout(timer)
       if (killFallback !== undefined) clearTimeout(killFallback)
       options.signal.removeEventListener('abort', onAbort)
@@ -235,14 +240,14 @@ function runProcess(
     child.stdout?.on('data', (chunk: Buffer) => {
       stdoutBytes += chunk.length
       if (stdoutBytes <= options.maxOutputBytes) {
-        stdout += chunk.toString('utf8')
+        stdout += stdoutDecoder.decode(chunk, { stream: true })
       } else {
         truncated = true
       }
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrBytes += chunk.length
-      const text = chunk.toString('utf8')
+      const text = stderrDecoder.decode(chunk, { stream: true })
       if (stderrBytes <= STDERR_TAIL_BYTES * 4) stderr += text
       else if (stderr.length < STDERR_TAIL_BYTES) stderr += text
       else stderr = (stderr + text).slice(-STDERR_TAIL_BYTES)
