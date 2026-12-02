@@ -3,7 +3,7 @@
 > 范围：`dsh-rea` v8 改造（独立轨迹页、控件回对话页、对话内流式与助手页脚、契约 v8、RunEvent
 > `context`/`thinking`/`at`）。时间：2026-12-02。执行方式：同一 agent 在实现过程中按规范自检，
 > 代码写完后**逐轮**做三轮独立 review，再核对一致性与漂移，最后更新主文档。
-> 证据：`npm run ci` 全绿（36 文件 / 247 例 + build + verify）；提交见文末。
+> 证据：`npm run ci` 全绿（36 文件 / 249 例 + build + verify）；提交见文末。
 
 ## 0. Review 口径
 
@@ -40,6 +40,7 @@
 | R2-1 | 轨迹时间轴分段的文本写死 `` `第${index}轮` ``，英文界面仍是中文，且与卡片标题用两套写法 | 中 | 分段与标题统一走 `tr('traj.round', { index })` |
 | R2-2 | `.drea-controls` 只设 `padding: 8px 0 0`，窄宽度下输入框/按钮贴边被裁 | 低 | 加 `box-sizing: border-box` 与左右 6px 内边距 |
 | R2-3 | `view.run` / `view.records` 在 v8 已无入口，却仍留在 `locale.ts` 与 `zh/en.json` | 低 | 删除两键，中英与 JSON 同步；`locale.test.ts` 仍通过 |
+| R2-4 | 「运行」按钮直接 `startJob/waitForJob` 并渲染 `JobCard`，分析不在对话里、结果也不是对话回答 | 高 | 改为把控件组合成一条用户消息走 `chat/stream`；Agent 调 REA 工具，助手回答即结果；`runJob` 仅保留旧 `ops` 兼容路径 |
 
 **逐项对照用户要求：**
 
@@ -59,7 +60,7 @@
 | 编号 | 发现 | 严重度 | 处理 |
 |---|---|---|---|
 | R3-1 | 在途轮次新增 `steps` 与“仅问题也要出现”后，原测试只测了有正文的场景，缺回归点 | 中 | `trajectory.test.ts` 增补 pending 轮次与 `steps` 断言（仍为 1 个用例内多断言，总计 6 例） |
-| R3-2 | `testing.md` 仍写 245 例、`trajectory` 5 例、契约 22 例，与实测漂移 | 中 | 改为 247 例、6 例、23 例；`CONTRACT.md` §11 同步 |
+| R3-2 | `testing.md` 仍写 245 例、`trajectory` 5 例、契约 22 例，与实测漂移 | 中 | 改为 247 例、6 例、23 例；随后补「运行」按钮 2 例，总 249 例；`CONTRACT.md` §11 同步 |
 | R3-3 | `components.ts` 仍约 2000 行，线程、控件、轨迹、统计、抽屉混在一个工厂里 | 低（债） | 本轮不拆，避免行为回归；登记为后续「按面板拆分」任务，纯函数已先行抽出 `activity.ts` / `trajectory.ts` |
 
 **质量核对：**
@@ -79,7 +80,7 @@
 | §11 `RunEvent` 六类 + `at` | `agent.ts` 发 `turn/step/tool/context/thinking/stats`，均带 `Date.now()` | 一致 |
 | `ContextItem` 五类 id | `agent.ts` 固定 `system/session/workspace/model/tools` | 一致 |
 | 助手页脚规则 | `TurnRow` 仅在非流式且有 `stats.durationMs` 时渲染 `chat.doneWithTime` | 一致 |
-| `docs/testing.md` 基线 | `npx vitest run` → 36 文件 / 247 例 | 一致（已改） |
+| `docs/testing.md` 基线 | `npx vitest run` → 36 文件 / 249 例 | 一致（已改） |
 | `docs/CLI.md` 命令与参数 | `src/cli/*` 与 `bin/dsh-rea.mjs`；`verify` 全过 | 一致（待 owner 确认措辞） |
 | `docs/AGENT-DESIGN.md` 输入/注意力/输出 | `agent.ts` 的 context、reasoning 隔离、事件投影 | 一致 |
 
@@ -102,4 +103,5 @@
 - `3549bc3` feat(agent)：上下文注入、思考事件、事件时间戳。
 - `4081ceb` feat(ui)：对话/轨迹/统计三页签，轨迹独立、控件回对话页。
 - 本轮 review 修正（轨迹在途轮次、本地化、死代码、文案键、文档计数）随后提交。
-- 每次提交前 `npm run ci` 全绿；最终一次：typecheck + 36 文件 / 247 例 + build + verify 全过。
+- 每次提交前 `npm run ci` 全绿；最终一次：typecheck + 36 文件 / 249 例 + build + verify 全过。
+

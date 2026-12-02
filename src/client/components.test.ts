@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   cachePercent,
+  composeAnalysisMessage,
   conversationRecords,
   formatTokens,
   groupByWorkspace,
@@ -19,6 +20,34 @@ describe('isFinalState', () => {
     expect(isFinalState('succeeded')).toBe(true)
     expect(isFinalState('failed')).toBe(true)
     expect(isFinalState('canceled')).toBe(true)
+  })
+})
+
+describe('composeAnalysisMessage', () => {
+  it('fills every slot from the analysis controls', () => {
+    const message = composeAnalysisMessage(
+      { kind: 'function', target: 'D:\\samples\\app.exe', selector: 'main' },
+      {
+        template: 'Analyze {target} / {kind} / {selector} / {provider}',
+        kind: 'Function dossier',
+        provider: 'default',
+        noSelector: 'none',
+      },
+    )
+    expect(message).toBe('Analyze D:\\samples\\app.exe / Function dossier / main / default')
+  })
+
+  it('falls back when the operation has no selector or provider', () => {
+    const message = composeAnalysisMessage(
+      { kind: 'analyze', target: 'D:\\samples\\app.exe' },
+      {
+        template: 'Analyze {target} / {kind} / {selector} / {provider}',
+        kind: 'Overview',
+        provider: 'default',
+        noSelector: 'none',
+      },
+    )
+    expect(message).toBe('Analyze D:\\samples\\app.exe / Overview / none / default')
   })
 })
 

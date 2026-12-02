@@ -61,6 +61,10 @@ export const EN = {
     selector: 'Function name or address',
     selectorPlaceholder: 'main or 0x1000',
     provider: 'Provider',
+    analysisPrompt:
+      'Analyze {target}. Operation: {kind}; selector: {selector}; engine: {provider}. Call the REA analysis tools (mcp__rea__*) and put the findings, key functions/strings and risks in your reply.',
+    providerFallback: 'default',
+    noSelector: 'none',
     run: 'Run',
     cancel: 'Cancel',
     running: 'Running…',
@@ -297,6 +301,10 @@ export const ZH = {
     selector: '函数名或地址',
     selectorPlaceholder: 'main 或 0x1000',
     provider: '分析引擎',
+    analysisPrompt:
+      '请分析目标 {target}，操作：{kind}，选择器：{selector}，引擎：{provider}。请调用 REA 分析工具（mcp__rea__*）完成分析，然后把结论、关键函数/字符串与风险写进回复。',
+    providerFallback: '默认',
+    noSelector: '无',
     run: '运行',
     cancel: '取消',
     running: '运行中…',

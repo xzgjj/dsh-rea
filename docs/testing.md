@@ -37,7 +37,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 36 文件 / 247 用例
+npm run test        # vitest run，当前 36 文件 / 249 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -62,6 +62,8 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 9. Agent 工具与轨迹：发一条需要 MCP 工具的任务，SSE 出现 `run` 的 `tool` call/result；「对话」页依次
    看到「上下文注入」「思考」「工具」与「深度求索中，用时 X」，完成后助手页脚「已完成，用时 X」，正文
    不含英文思考草稿；「轨迹」页有独立时间轴与 系统/用户/上下文/工具/助手 行。
+   **点「运行」同样必须走这条路径**：控件被组合成用户消息，分析过程与结论都落在当前对话，不新建 Job、
+   不弹独立任务卡；跑完后该轮进入轨迹页。
 10. Agent 失败恢复：发送中途点「停止」，按钮显示「正在停止…」；请求 settle 后解锁，显示「已停止。」；紧接着再发一条能正常进入新一轮；若 Host 返回失败，页面显示「运行失败」错误条与原因，输入框恢复原文。
 11. 页签切换：对话页顶部只有「对话 / 轨迹 / 统计」二级页签，当前项蓝色下划线；目标路径/操作/分析引擎/
     运行/清空对话只在对话页出现；切到「轨迹」或「统计」时内容从顶部开始，不继承对话滚动位置，也不
@@ -85,7 +87,7 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：36 文件 / 247 例（2026-12-02 v8）。**
+**全量 `npm run test`：36 文件 / 249 例（2026-12-02 v8）。**
 
 - 路由与错误映射：`routes.test.ts` 24 例；契约/结果/命令：`contract/result/commands` 共 23 例。
 - 持久化：`history.test.ts` 19 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化）。
@@ -97,10 +99,12 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 - 活动与轨迹：`activity.test.ts` 6 例、`trajectory.test.ts` 6 例（纯函数，不依赖 DOM；含在途轮次与空快照）。
 - 联网：`web-tools.test.ts` 12 例（搜索结果解析、HTML 清洗、公网校验、文本类型、限读、注册降级）。
 - 流式解析：`reply-stream.test.ts` 7 例。
-- Client：`components.test.ts` 16 例（显式空工作区、新会话工作区解析、formatTokens、缓存命中率、
+- Client：`components.test.ts` 18 例（显式空工作区、新会话工作区解析、formatTokens、缓存命中率、
   正文清洗、`@` 解析、分组、对话记录扁平化、空“新对话”收敛）。
 - 真实子进程：`exec.integration.test.ts` 5 例（含超时杀进程树、取消）。
 - MCP：`mcp-mount.test.ts` 8 例（含 generation 防重复挂载、卸载竞态）。
 - HTTP carrier：`http.integration.test.ts` 6 例（含 Origin/信任栅栏、drives、native pick seam）。
 
 新增用例后同步更新本节的数字与文件清单。
+
+

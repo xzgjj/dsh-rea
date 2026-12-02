@@ -105,6 +105,39 @@ const visuallyHidden: CSSProperties = {
 type InputEvent = { target: { value: string } }
 type KeyEvent = { key: string; shiftKey: boolean; preventDefault: () => void }
 
+/** Words a caller injects so the message follows the active locale. */
+export interface AnalysisWords {
+  /** Template with `{target}`, `{kind}`, `{selector}` and `{provider}` slots. */
+  template: string
+  /** Localized label for the selected operation. */
+  kind: string
+  /** Localized fallback when no provider is set. */
+  provider: string
+  /** Localized fallback when the operation has no selector. */
+  noSelector: string
+}
+
+/**
+ * Compose the chat message that replaces the old “run job” button.
+ *
+ * The analysis now happens in the conversation: this text goes through the
+ * normal SSE turn, the Agent calls the REA tools, and its reply is the answer.
+ *
+ * @param request - validated target/kind/selector/provider from the controls.
+ * @param words - localized template and fallbacks.
+ * @returns one user message with no template slots left.
+ */
+export function composeAnalysisMessage(
+  request: { kind: JobKind; target?: string; selector?: string; provider?: string },
+  words: AnalysisWords,
+): string {
+  return words.template
+    .replaceAll('{target}', request.target ?? '')
+    .replaceAll('{kind}', words.kind)
+    .replaceAll('{selector}', request.selector ?? words.noSelector)
+    .replaceAll('{provider}', request.provider ?? words.provider)
+}
+
 /**
  * Build the workbench component.
  *
@@ -656,10 +689,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       return job === null || job.result === undefined ? null : job
     }
 
-    async function send(): Promise<void> {
-      const text = input.trim()
+    async function send(override?: string): Promise<void> {
+      const text = (override ?? input).trim()
       if (text === '' || sending || stopping || busy) return
-      setInput('')
+      if (override === undefined) setInput('')
       setSending(true)
       setStopping(false)
       stopRequestedRef.current = false
@@ -1316,11 +1349,19 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             className: 'drea-btn drea-btn-primary drea-run',
             onClick: () => {
               const request = requestFromFields()
-              if (request !== null) void runJob(request)
+              if (request === null) return
+              void send(
+                composeAnalysisMessage(request, {
+                  template: tr('analyze.analysisPrompt'),
+                  kind: kindLabel(request.kind),
+                  provider: tr('analyze.providerFallback'),
+                  noSelector: tr('analyze.noSelector'),
+                }),
+              )
             },
-            disabled: busy,
+            disabled: busy || sending || stopping,
           },
-          busy ? tr('analyze.running') : tr('analyze.run'),
+          busy || sending ? tr('analyze.running') : tr('analyze.run'),
         ),
         h(
           'button',
@@ -1448,7 +1489,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                       'div',
                       { key: `tool-${round.index}-${tool.callId}`, className: 'drea-traj-row is-tool' },
                       h('span', { className: 'drea-traj-tag' }, tr('traj.tool')),
-                      h('span', { className: 'drea-traj-text' }, `${tool.name} · ${toolSummary(tool.name, tool.arguments || tool.result || '')}`),
+                      h('span', { className: 'drea-traj-text' }, oneLine(`${tool.name} · ${toolSummary(tool.name, tool.arguments || tool.result || '')}`, 200)),
                       h(
                         'span',
                         { className: tool.ok === false ? 'drea-hint is-err' : 'drea-hint' },

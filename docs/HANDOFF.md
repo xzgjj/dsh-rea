@@ -15,7 +15,7 @@ v8 形态：工作区五个一级页签不变；对话页顶部二级页签改�
 点「运行」后在当前对话内流式显示「上下文注入 / 思考 / 工具」与「深度求索中，用时 X」，结果作为
 对话回答写回同一轮；助手行不再显示模型名，完成后页脚为「已完成，用时 21分35秒」。
 
-`npm run ci`（typecheck + 36 文件 / 247 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`。
+`npm run ci`（typecheck + 36 文件 / 249 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`。
 
 **已实测的事实（2026-12-02）：**
 
@@ -207,7 +207,7 @@ samples/          README、pe-inventory.mjs、micro 样本（exe/zip 被 gitigno
 
 ```powershell
 cd D:\dsh\plugins\dsh-rea
-npm run ci          # ci:typecheck → ci:test（36 文件 / 247 例）→ ci:build → ci:verify
+npm run ci          # ci:typecheck → ci:test（36 文件 / 249 例）→ ci:build → ci:verify
 ```
 
 - 单测与集成分层、必配用例见 `docs/testing.md`；三轮 review 记录见 `docs/REVIEW-v8.md`。
@@ -256,3 +256,4 @@ npm run ci          # ci:typecheck → ci:test（36 文件 / 247 例）→ ci:bu
 5. 用 `samples/micro/micro-2.0.15/micro.exe` 从桌面实例跑一次「概览」，确认状态到 `succeeded`。
 6. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI；CLI 改动同步 `docs/CLI.md`
    并让 owner 确认。
+
