@@ -9,7 +9,7 @@
 |---|---|---|---|
 | 纯函数单测 | `src/shared/*.test.ts` | 契约校验、参数归一化、selector、结果截断、`ReplyExtractor` | 不碰文件系统与网络 |
 | Host 单测 | `src/host/*.test.ts` | 路由分发、错误码映射、任务状态机、配置解析、运行时探测、MCP 挂载生命周期、`ConversationStore` | 不启动真实 REA（除 exec 集成） |
-| Client 单测 | `src/client/*.test.ts` | 入口注册、locale、SSE 解析、渲染快照、意图解析 | 不依赖真实模型 |
+| Client 单测 | `src/client/*.test.ts` | 入口注册、locale、SSE 解析、渲染快照、意图解析、`@` 引用解析、会话分组 | 不依赖真实模型 |
 | 集成测试 | `test/*.integration.test.ts` | 真实 HTTP carrier（loopback + Origin 栅栏）、真实子进程超时/取消 | 不依赖 Ghidra 完成全量分析 |
 | 端到端 | 手工/`.e2e/*.py`（gitignore） | 真实模型对话（流式）、真实开源 exe、文件选择、任务状态、持久化重载 | 不进入 CI（依赖本机引擎与模型账号） |
 
@@ -17,8 +17,11 @@
 
 - 新增路由：`routes.test.ts` 覆盖成功、参数缺失 400、方法 405、错误码映射；涉及写状态时断言副作用。
 - 新增错误码/分支：至少一个用例直达该码；`ERROR_CODES` 每个值必须有可达路径。
-- 新增持久化/并发：`history.test.ts` 覆盖原子写、损坏文件恢复、容量上限、并发串行。
+- 新增持久化/并发：`history.test.ts` 覆盖原子写、损坏文件恢复、容量上限、并发串行、v1 迁移、
+  多会话分组与 workspace 推断、畸形轮次/超长 workspace 清洗。
 - 新增流式：`reply-stream.test.ts` 覆盖分块、转义、`\uXXXX`、字段不在首位、提前结束。
+- 新增模型路由：`routes.test.ts` 覆盖 `/models` 与 `model` 覆盖透传；`chat.test.ts` 断言覆盖实际进入
+  `prepareCall` 的 provider/model。
 - 修复 bug：先写能复现的回归用例（命名为现象，如“ignores a corrupt state file”），再修。
 - 配置新增键：`config.test.ts` + 所有构造 `ReaConfig` 的 fixture 同步补齐（tsc 会拦住遗漏）。
 
@@ -26,7 +29,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 31 文件 / 165 用例
+npm run test        # vitest run，当前 31 文件 / 175 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci          # 以上四步串联，提交前必跑
@@ -38,11 +41,14 @@ npm run ci          # 以上四步串联，提交前必跑
 
 1. `npm run ci` 全绿；`git status` 只含预期改动。
 2. 真实模型：在对话页发一条消息，观察到 `delta` 逐字出现、完成后草稿转为正式轮次。
-3. 持久化：刷新页面后同一对话仍在；`DELETE /rea/api/chat/history` 后清空。
+3. 持久化：刷新页面后同一对话仍在；切换工作区会话后内容独立；`DELETE /rea/api/chat/history` 后清空。
 4. 文件选择：`/` 菜单「文件」或右栏「选择」打开目录，可输入绝对路径回车跳转，选中文件回填目标。
-5. 真实 exe：对 `C:\msys64\usr\bin\ls.exe` 跑「概览」，状态到 `succeeded`，结果卡显示时长与文本。
-6. 官方启停：插件页开关停用后 8s 内 `/rea/api/status` 404、左栏入口消失；启用后恢复 200 并挂回。
-7. 截图留档到 `.e2e/`（gitignore），交付说明附路径。
+5. 工作区栏：默认折叠为 38px，点按钮展开约 236px，对话仍占主要宽度；会话按文件夹分组。
+6. `@` 引用：在 composer 输入 `@ls` 弹文件列表，点击后把 `@路径` 插入消息；「文件」按钮走同一选择器。
+7. 模型助手：在「当前目录」旁打开弹窗，提供方/模型列表来自 Host；选择后本轮对话使用该路由。
+8. 真实 exe：对 `C:\msys64\usr\bin\ls.exe` 跑「概览」，状态到 `succeeded`，结果卡显示时长与文本。
+9. 官方启停：插件页开关停用后 8s 内 `/rea/api/status` 404、左栏入口消失；启用后恢复 200 并挂回。
+10. 截图留档到 `.e2e/`（gitignore），交付说明附路径。
 
 已知环境约束：REA 的 Windows 原生自检要求调用进程拥有普通用户令牌。在受限/沙箱终端里
 `rea doctor` 会报 `windows-native-authority-unavailable`（protected DACL 拒绝访问），
@@ -50,8 +56,9 @@ npm run ci          # 以上四步串联，提交前必跑
 
 ## 5. 覆盖基线
 
-- 路由与错误映射：`routes.test.ts` 20 例；契约/结果/命令：`contract/result/commands` 共 22 例。
-- 持久化：`history.test.ts` 7 例；流式解析：`reply-stream.test.ts` 7 例。
+- 路由与错误映射：`routes.test.ts` 21 例；契约/结果/命令：`contract/result/commands` 共 22 例。
+- 持久化：`history.test.ts` 10 例；流式解析：`reply-stream.test.ts` 7 例。
+- Client：`components.test.ts` 6 例（终态、`@` 解析、workspace 推断、分组）。
 - 真实子进程：`exec.integration.test.ts` 5 例（含超时杀进程树、取消）。
 - MCP：`mcp-mount.test.ts` 8 例（含 generation 防重复挂载、卸载竞态）。
 - HTTP carrier：`http.integration.test.ts` 5 例（含 Origin/信任栅栏）。

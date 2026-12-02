@@ -95,11 +95,33 @@
     "keys": "Enter sends · Shift+Enter newline",
     "noReply": "(no reply)",
     "error": "Model call failed: {message}",
-    "stopped": "Stopped."
+    "stopped": "Stopped.",
+    "addFile": "File"
   },
   "rail": {
     "title": "Analysis settings",
     "foot": "The model fills these fields from the conversation. Run starts a job with the values above."
+  },
+  "workspace": {
+    "title": "Workspaces",
+    "toggle": "Show or hide workspaces",
+    "new": "New",
+    "current": "Current folder",
+    "ungrouped": "Ungrouped",
+    "empty": "No conversations yet."
+  },
+  "model": {
+    "title": "Model assistant",
+    "hint": "Choose the model route used for this page. Default follows the Harness selection.",
+    "provider": "Provider",
+    "model": "Model",
+    "save": "Use this model",
+    "useDefault": "Follow Harness default",
+    "default": "Default model"
+  },
+  "mention": {
+    "title": "Reference a file",
+    "empty": "No files in this folder. Type a path or browse."
   },
   "picker": {
     "title": "Select a target file",

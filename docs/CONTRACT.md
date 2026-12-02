@@ -1,12 +1,16 @@
-# dsh-rea 接口契约（v2，2026-12-02 定稿）
+# dsh-rea 接口契约（v3，2026-12-02 定稿）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
-契约版本常量 `CONTRACT_VERSION`（当前 2）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
+契约版本常量 `CONTRACT_VERSION`（当前 3）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
 字段定义在 `src/shared/contract.ts`，两处必须同步。
 
-v2 变更：新增 `POST /rea/api/chat/stream`（SSE）、`GET|DELETE /rea/api/chat/history`、
-`GET /rea/api/tree`；`ChatResponse.turns` 与 `JobView.target`；对话页改为「左对话占满宽 + 右控件栏」，
-删除「模型注释」列；配置新增 `dataDir`。
+v3 变更：新增 `GET /rea/api/models`；`POST /rea/api/chat/history` 新建会话；
+`GET|DELETE /rea/api/chat/history` 支持 `?conversation=`；`ChatRequest` 增加 `conversationId` 与
+`model`（单轮模型路由覆盖），`ChatHistoryView` 变成「当前会话 + 会话摘要列表」；布局改为
+「折叠工作区栏 + 对话 + 右侧控件栏」，新增 `@` 文件引用与「模型助手」设置。
+
+v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tree`、`ChatResponse.turns` 与
+`JobView.target`；右侧「模型注释」列删除；配置新增 `dataDir`。
 
 ## 1. 入口与界面
 
@@ -21,7 +25,7 @@ v2 变更：新增 `POST /rea/api/chat/stream`（SSE）、`GET|DELETE /rea/api/c
 
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| 对话（默认页） | 左侧整宽多轮对话（历史 + 流式草稿 + 任务卡），右侧 296px 控件栏（目标/操作/引擎/运行 + 清空对话） | `GET /rea/api/chat/history`、`POST /rea/api/chat/stream`、jobs |
+| 对话（默认页） | 左侧默认折叠的「工作区」栏（按文件夹分组会话，展开 236px，折叠 38px）+ 中间对话 + 右侧 296px 控件栏；composer 支持 `/` 菜单、`@` 文件引用与「文件」按钮；「当前目录」旁为「模型助手」入口 | `GET /rea/api/models`、chat history、tree、jobs |
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
 | 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索） | `GET /rea/api/catalog` |
@@ -40,8 +44,10 @@ v2 变更：新增 `POST /rea/api/chat/stream`（SSE）、`GET|DELETE /rea/api/c
 | GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
 | POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回） | 200 | 400 / 502 / 503 |
 | POST | `/rea/api/chat/stream` | 模型对话流式：SSE 帧 `delta` / `done` / `error` | 200 | 流内 `error` 帧 |
-| GET | `/rea/api/chat/history` | 持久化对话（`{turns,updatedAt}`，最多 200 条） | 200 | — |
-| DELETE | `/rea/api/chat/history` | 清空对话 | 200 | — |
+| GET | `/rea/api/chat/history?conversation=` | 当前/指定会话 `{conversationId,title,workspace,turns,updatedAt,conversations[]}`；每个会话最多 200 轮 | 200 | — |
+| POST | `/rea/api/chat/history` | 新建会话 `{workspace?}`，返回同样的视图 | 200 | 400 |
+| DELETE | `/rea/api/chat/history?conversation=` | 清空指定/当前会话（保留会话条目） | 200 | — |
+| GET | `/rea/api/models` | 模型路由目录 `{current,providers[{id,name,models[]}]}` | 200 | — |
 | GET | `/rea/api/tree?dir=` | 只读目录浏览（目录全部列出，文件按扩展名白名单） | 200 | 400 / 404 |
 | GET | `/rea/api/jobs` | 最近任务列表（新→旧） | 200 | — |
 | POST | `/rea/api/jobs` | 创建任务 `{kind,target?,selector?,provider?}` | 202 | 400 / 404 / 429 / 503 |
@@ -67,7 +73,11 @@ v2 变更：新增 `POST /rea/api/chat/stream`（SSE）、`GET|DELETE /rea/api/c
   （按字节预算判断，跨过预算即标记）。
 - 历史：内存保留 20 条已完成任务 + 最多 `maxJobs` 条运行中；重启清空。
 - 对话：Host 持久化到 `<dataDir>/state.json`（默认 `$DSH_HOME/dsh-rea`，`.tmp` + rename、单写队列、
-  最多 200 轮）；页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
+  最多 200 轮/会话、最多 50 个会话）；会话按 `workspace` 文件夹分组，创建时取当前目标所在目录，
+  未指定时归入 `未分组`；页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
+- 模型：默认路由取 Host 的 `agentDefaultModel.currentSelection()`；请求体带
+  `model:{provider,model}` 时覆盖本轮路由。`GET /rea/api/models` 只做目录发现，实际调用仍由
+  `llm.prepareCall` 校验，非法路由映射为 `MODEL_ERROR`。
 - 取消：DELETE 发送终止信号，状态置 `canceled`；子进程整树终止后释放并发槽位。
   若 `taskkill /T` 后 5s 内仍未收到 close，任务按 `TIMEOUT`/`CANCELED` 结束并释放槽位（记录该取舍）。
 

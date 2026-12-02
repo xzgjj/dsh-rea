@@ -18,10 +18,14 @@ import {
   JOB_KINDS,
   formatDuration,
   type CatalogView,
+  type ChatHistoryView,
+  type ConversationSummary,
   type DirView,
   type JobKind,
   type JobRequest,
   type JobView,
+  type ModelCatalogView,
+  type ModelChoice,
   type StatusSnapshot,
   type StoredTurn,
 } from '../shared/contract.js'
@@ -30,8 +34,10 @@ import {
   cancelJob,
   chatStream,
   clearHistory,
+  createConversation,
   getCatalog,
   getHistory,
+  getModels,
   getStatus,
   isFinished,
   listDirectory,
@@ -316,20 +322,45 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
     const [picker, setPicker] = React.useState<{ dir: string; view: DirView | null; loading: boolean } | null>(null)
+    const [conversations, setConversations] = React.useState<ConversationSummary[]>([])
+    const [conversationId, setConversationId] = React.useState('')
+    const [workspace, setWorkspace] = React.useState('')
+    const [railOpen, setRailOpen] = React.useState(false)
+    const [models, setModels] = React.useState<ModelCatalogView | null>(null)
+    const [model, setModel] = React.useState<ModelChoice | null>(null)
+    const [modelOpen, setModelOpen] = React.useState(false)
+    const [modelDraft, setModelDraft] = React.useState<ModelChoice>({ provider: '', model: '' })
+    const [mention, setMention] = React.useState<{ query: string; entries: Array<{ name: string; path: string }>; loading: boolean } | null>(null)
+    const [pickerMode, setPickerMode] = React.useState<'target' | 'mention'>('target')
     const abortRef = React.useRef<AbortController | null>(null)
     const scrollRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
+    const modelLabel =
+      model === null ? tr('model.default') : model.model
+    const groups = groupByWorkspace(conversations)
 
     React.useEffect(() => {
       let alive = true
       void getHistory(deps.fetchImpl)
         .then(view => {
-          if (alive) setTurns(view.turns)
+          if (!alive) return
+          applyHistory(view)
         })
         .catch(() => {
           /* empty conversation is a valid state */
+        })
+      void getModels(deps.fetchImpl)
+        .then(catalog => {
+          if (!alive) return
+          setModels(catalog)
+          const saved = readStoredModel(catalog)
+          setModel(saved)
+          setModelDraft(saved ?? catalog.current ?? { provider: '', model: '' })
+        })
+        .catch(() => {
+          /* the dialog simply stays unavailable */
         })
       return () => {
         alive = false
@@ -340,6 +371,89 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       const node = scrollRef.current
       if (node !== null) node.scrollTop = node.scrollHeight
     }, [turns.length, live, job?.state, busy])
+
+    function applyHistory(view: ChatHistoryView): void {
+      setTurns(view.turns)
+      setConversations(view.conversations)
+      setConversationId(view.conversationId)
+      setWorkspace(view.workspace)
+    }
+
+    async function switchConversation(id: string): Promise<void> {
+      if (id === conversationId || sending || busy) return
+      try {
+        const view = await getHistory(deps.fetchImpl, id)
+        applyHistory(view)
+        setJob(null)
+        setError(null)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+    }
+
+    async function newConversation(): Promise<void> {
+      if (sending || busy) return
+      try {
+        const view = await createConversation(deps.fetchImpl, workspaceFromTarget(target))
+        applyHistory(view)
+        setTurns([])
+        setJob(null)
+        setError(null)
+        setRailOpen(true)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+    }
+
+    function saveModel(): void {
+      const next = modelDraft
+      if (next.provider.trim() === '' || next.model.trim() === '') return
+      setModel(next)
+      writeStoredModel(next)
+      setModelOpen(false)
+    }
+
+    /** Open the picker for a message reference instead of the target field. */
+    async function addFileReference(): Promise<void> {
+      setPickerMode('mention')
+      await openPicker(target.trim())
+    }
+
+    function insertMention(path: string): void {
+      const text = input.replace(/(^|\s)@[^\s@]*$/, `$1@${path} `)
+      setInput(text.endsWith(' ') ? text : `${text} `)
+      if (target.trim() === '') setTarget(path)
+      setPickerMode('target')
+    }
+
+    React.useEffect(() => {
+      const token = mentionToken(input)
+      if (token === null) {
+        setMention(null)
+        return
+      }
+      let alive = true
+      const start = target.trim() === '' ? pickerRoot(props.status, target) : target.trim()
+      setMention({ query: token, entries: [], loading: true })
+      void listDirectory(deps.fetchImpl, start)
+        .catch(() => listDirectory(deps.fetchImpl, parentDir(start)))
+        .then(view => {
+          if (!alive) return
+          const needle = token.toLowerCase()
+          const entries = view.entries
+            .filter(entry => !entry.isDirectory)
+            .filter(entry => needle === '' || entry.name.toLowerCase().includes(needle))
+            .slice(0, 12)
+            .map(entry => ({ name: entry.name, path: entry.path }))
+          setMention({ query: token, entries, loading: false })
+        })
+        .catch(() => {
+          if (alive) setMention({ query: token, entries: [], loading: false })
+        })
+      return () => {
+        alive = false
+      }
+    }, [input, target, props.status])
 
     async function runJob(request: JobRequest): Promise<void> {
       const controller = new AbortController()
@@ -395,7 +509,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       try {
         const response = await chatStream(
           deps.fetchImpl,
-          { message: text, lastResult: summaryOf(lastResultSummary()) },
+          {
+            message: text,
+            lastResult: summaryOf(lastResultSummary()),
+            ...(conversationId === '' ? {} : { conversationId }),
+            ...(model === null ? {} : { model }),
+          },
           { onDelta: delta => setLive(previous => previous + delta) },
           controller.signal,
         )
@@ -416,6 +535,13 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         } else {
           setTurns(previous => [...previous, ...stored])
         }
+        if (response.conversationId !== undefined) setConversationId(response.conversationId)
+        void getHistory(deps.fetchImpl, response.conversationId)
+          .then(view => {
+            setConversations(view.conversations)
+            setWorkspace(view.workspace)
+          })
+          .catch(() => {})
 
         const op = response.ops[0]
         if (op === undefined) return
@@ -474,7 +600,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     async function clear(): Promise<void> {
       try {
-        await clearHistory(deps.fetchImpl)
+        const view = await clearHistory(deps.fetchImpl, conversationId === '' ? undefined : conversationId)
+        applyHistory(view)
         setTurns([])
         setJob(null)
         setError(null)
@@ -600,7 +727,37 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         h(
           'div',
           { className: 'drea-composer-box' },
-          slashOpen
+          mention !== null
+            ? h(
+                'div',
+                { className: 'drea-mention' },
+                h('div', { className: 'drea-mention-head' }, tr('mention.title')),
+                mention.loading
+                  ? h('p', { className: 'drea-empty' }, tr('picker.loading'))
+                  : mention.entries.length === 0
+                    ? h('p', { className: 'drea-empty' }, tr('mention.empty'))
+                    : h(
+                        'div',
+                        { className: 'drea-mention-list' },
+                        ...mention.entries.map(entry =>
+                          h(
+                            'button',
+                            {
+                              key: entry.path,
+                              type: 'button',
+                              className: 'drea-mention-item',
+                              onMouseDown: (event: { preventDefault: () => void }) => {
+                                event.preventDefault()
+                                insertMention(entry.path)
+                              },
+                            },
+                            h('span', { className: 'drea-picker-name' }, entry.name),
+                            h('span', { className: 'drea-hint' }, entry.path),
+                          ),
+                        ),
+                      ),
+              )
+            : slashOpen
             ? h(
                 'div',
                 { className: 'drea-slash' },
@@ -641,7 +798,15 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             h(
               'div',
               { className: 'drea-toolbar' },
-              h('span', { className: 'drea-hint' }, tr('chat.keys')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-btn',
+                  onClick: () => void addFileReference(),
+                },
+                tr('chat.addFile'),
+              ),
               h(
                 'button',
                 {
@@ -789,19 +954,205 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           ),
       h(
         'button',
-        { type: 'button', className: 'drea-btn drea-clear', onClick: () => void clear() },
+        {
+          type: 'button',
+          className: 'drea-btn drea-clear',
+          onClick: () => void clear(),
+          disabled: sending || busy,
+        },
         tr('history.clear'),
       ),
       h('p', { className: 'drea-hint drea-rail-foot' }, tr('rail.foot')),
     )
 
+    const workspaceRail = h(
+      'aside',
+      { className: railOpen ? 'drea-workspaces is-open' : 'drea-workspaces' },
+      h(
+        'div',
+        { className: 'drea-ws-head' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'drea-ws-toggle',
+            title: tr('workspace.toggle'),
+            'aria-expanded': railOpen ? 'true' : 'false',
+            onClick: () => setRailOpen(value => !value),
+          },
+          railOpen ? '‹' : '☰',
+        ),
+        railOpen ? h('span', { className: 'drea-ws-title' }, tr('workspace.title')) : null,
+        railOpen
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'drea-ws-new',
+                title: tr('workspace.new'),
+                onClick: () => void newConversation(),
+              },
+              '＋',
+            )
+          : null,
+      ),
+      railOpen
+        ? h(
+            'div',
+            { className: 'drea-ws-body' },
+            h(
+              'div',
+              { className: 'drea-ws-workspace' },
+              h(
+                'div',
+                { className: 'drea-ws-workspace-head' },
+                h('span', { className: 'drea-ws-workspace-label' }, tr('workspace.current')),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'drea-btn drea-ws-model',
+                    title: tr('model.title'),
+                    onClick: () => {
+                      setModelDraft(model ?? models?.current ?? { provider: '', model: '' })
+                      setModelOpen(true)
+                    },
+                  },
+                  `⚙ ${modelLabel}`,
+                ),
+              ),
+              h('span', { className: 'drea-ws-workspace-value' }, workspace === '' ? tr('workspace.ungrouped') : workspace),
+            ),
+            groups.length === 0
+              ? h('p', { className: 'drea-empty' }, tr('workspace.empty'))
+              : h(
+                  'div',
+                  { className: 'drea-ws-groups' },
+                  ...groups.map(group =>
+                    h(
+                      'div',
+                      { className: 'drea-ws-group', key: group.workspace },
+                      h('div', { className: 'drea-ws-group-title' }, `📁 ${group.workspace}`),
+                      ...group.items.map(item =>
+                        h(
+                          'button',
+                          {
+                            key: item.id,
+                            type: 'button',
+                            className:
+                              item.id === conversationId ? 'drea-ws-item is-active' : 'drea-ws-item',
+                            onClick: () => void switchConversation(item.id),
+                          },
+                          h('span', { className: 'drea-ws-item-title' }, item.title),
+                          h('span', { className: 'drea-hint' }, `${item.turnCount}`),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+          )
+        : null,
+    )
+
+    const modelModal = modelOpen
+      ? h(
+          'div',
+          {
+            className: 'drea-modal-mask',
+            onClick: (event: { target: unknown; currentTarget: unknown }) => {
+              if (event.target === event.currentTarget) setModelOpen(false)
+            },
+          },
+          h(
+            'div',
+            { className: 'drea-modal drea-model-modal' },
+            h(
+              'div',
+              { className: 'drea-modal-head' },
+              h('h3', { className: 'drea-modal-title' }, tr('model.title')),
+              h('button', { type: 'button', className: 'drea-btn', onClick: () => setModelOpen(false) }, tr('picker.close')),
+            ),
+            h('p', { className: 'drea-hint' }, tr('model.hint')),
+            h(
+              'div',
+              { className: 'drea-field' },
+              h('label', { className: 'drea-label' }, tr('model.provider')),
+              h(
+                'select',
+                {
+                  className: 'drea-select',
+                  value: modelDraft.provider,
+                  onChange: (event: InputEvent) => {
+                    const providerId = event.target.value
+                    const first = models?.providers.find(provider => provider.id === providerId)?.models[0]
+                    setModelDraft({ provider: providerId, model: first?.id ?? '' })
+                  },
+                },
+                ...(models?.providers ?? []).map(provider =>
+                  h('option', { key: provider.id, value: provider.id }, provider.name),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'drea-field' },
+              h('label', { className: 'drea-label' }, tr('model.model')),
+              h(
+                'select',
+                {
+                  className: 'drea-select',
+                  value: modelDraft.model,
+                  onChange: (event: InputEvent) => setModelDraft({ ...modelDraft, model: event.target.value }),
+                },
+                ...(models?.providers.find(provider => provider.id === modelDraft.provider)?.models ?? []).map(entry =>
+                  h('option', { key: entry.id, value: entry.id }, entry.name),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'drea-toolbar drea-model-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-btn',
+                  onClick: () => {
+                    setModel(null)
+                    clearStoredModel()
+                    setModelOpen(false)
+                  },
+                },
+                tr('model.useDefault'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-btn drea-btn-primary',
+                  onClick: saveModel,
+                  disabled: modelDraft.provider === '' || modelDraft.model === '',
+                },
+                tr('model.save'),
+              ),
+            ),
+          ),
+        )
+      : null
+
     return h(
       'div',
       { className: 'drea-chat-page' },
-      h('div', { className: 'drea-chat-body' }, thread, rail),
-      picker === null ? null : h(FilePicker, { state: picker, onBrowse: browse, onClose: () => setPicker(null), onPick: (path: string) => {
-        setTarget(path)
+      h('div', { className: 'drea-chat-body' }, workspaceRail, thread, rail),
+      modelModal,
+      picker === null ? null : h(FilePicker, { state: picker, onBrowse: browse, onClose: () => {
         setPicker(null)
+        setPickerMode('target')
+      }, onPick: (path: string) => {
+        if (pickerMode === 'mention') insertMention(path)
+        else setTarget(path)
+        setPicker(null)
+        setPickerMode('target')
       } }),
     )
   }
@@ -1013,15 +1364,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       h(
         'header',
         { className: 'drea-header' },
+        h('h1', { className: 'drea-title' }, tr('tab.label')),
         h(
           'div',
-          { className: 'drea-header-text' },
-          h('h1', { className: 'drea-title' }, tr('tab.label')),
-          h('p', { className: 'drea-sub' }, tr('meta.description')),
-        ),
-        h(
-          'div',
-          { className: 'drea-toolbar' },
+          { className: 'drea-toolbar drea-header-tools' },
           h(Pill, {
             tone: mcp?.connected === true ? 'ok' : status === null ? 'idle' : 'warn',
             label: mcp?.connected === true ? tr('status.connected') : tr('status.disconnected'),
@@ -1103,6 +1449,73 @@ function summaryOf(job: JobView | null): { kind: JobKind; state: JobView['state'
 
 function chatExamples(t: (key: string) => string): string[] {
   return [t('chat.example1'), t('chat.example2'), t('chat.example3')]
+}
+
+/** `@` token at the end of the composer, or null when there is none. */
+export function mentionToken(input: string): string | null {
+  const match = /(?:^|\s)@([^\s@]*)$/.exec(input)
+  return match === null ? null : (match[1] ?? '')
+}
+
+/** Folder to file a new conversation under, inferred from the target. */
+export function workspaceFromTarget(target: string): string {
+  const trimmed = target.trim()
+  if (trimmed === '') return '未分组'
+  const folder = parentDir(trimmed)
+  return folder === '' ? '未分组' : folder
+}
+
+/** Group conversations by their workspace folder, newest workspace first. */
+export function groupByWorkspace(
+  items: ConversationSummary[],
+): Array<{ workspace: string; items: ConversationSummary[] }> {
+  const order: string[] = []
+  const groups = new Map<string, ConversationSummary[]>()
+  for (const item of items) {
+    const key = item.workspace === '' ? '未分组' : item.workspace
+    if (!groups.has(key)) {
+      groups.set(key, [])
+      order.push(key)
+    }
+    groups.get(key)?.push(item)
+  }
+  return order.map(workspace => ({ workspace, items: groups.get(workspace) ?? [] }))
+}
+
+const MODEL_KEY = 'drea.model'
+
+/** Saved per-turn model route, validated against the catalog. */
+export function readStoredModel(catalog: ModelCatalogView): ModelChoice | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(MODEL_KEY)
+    if (raw === null || raw === undefined) return null
+    const parsed = JSON.parse(raw) as Partial<ModelChoice>
+    if (typeof parsed.provider !== 'string' || typeof parsed.model !== 'string') return null
+    const provider = catalog.providers.find(item => item.id === parsed.provider)
+    if (provider === undefined) return null
+    if (!provider.models.some(item => item.id === parsed.model)) return null
+    return { provider: parsed.provider, model: parsed.model }
+  } catch {
+    return null
+  }
+}
+
+/** Persist the model route for this browser profile. */
+export function writeStoredModel(choice: ModelChoice): void {
+  try {
+    globalThis.localStorage?.setItem(MODEL_KEY, JSON.stringify(choice))
+  } catch {
+    /* storage may be blocked; the in-memory choice still applies */
+  }
+}
+
+/** Forget the saved route so the Host default applies again. */
+export function clearStoredModel(): void {
+  try {
+    globalThis.localStorage?.removeItem(MODEL_KEY)
+  } catch {
+    /* ignore */
+  }
 }
 
 /**

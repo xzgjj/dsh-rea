@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { ConversationStore, MAX_TURNS } from './history.js'
+import { ConversationStore, MAX_TURNS, UNGROUPED } from './history.js'
 
 const dirs: string[] = []
 
@@ -22,26 +22,31 @@ afterEach(() => {
 })
 
 describe('ConversationStore', () => {
-  it('starts empty when no state file exists', async () => {
-    const store = new ConversationStore(makeDir())
-    await expect(store.read()).resolves.toEqual({ turns: [], updatedAt: 0 })
+  it('starts with one empty conversation', async () => {
+    const view = await new ConversationStore(makeDir()).read()
+    expect(view.turns).toEqual([])
+    expect(view.title).toBe('新对话')
+    expect(view.workspace).toBe(UNGROUPED)
+    expect(view.conversations).toHaveLength(1)
+    expect(view.conversations[0]?.id).toBe(view.conversationId)
   })
 
   it('round-trips turns through a fresh instance', async () => {
     const dir = makeDir()
     const first = new ConversationStore(dir)
-    const stored = await first.append([
+    const result = await first.append([
       { role: 'user', text: 'hello' },
       { role: 'assistant', text: 'hi', model: 'm1' },
     ])
 
-    expect(stored).toHaveLength(2)
-    expect(stored[0]?.id).toMatch(/^t-/)
-    expect(stored[1]).toMatchObject({ role: 'assistant', text: 'hi', model: 'm1' })
+    expect(result.turns).toHaveLength(2)
+    expect(result.turns[0]?.id).toMatch(/^t-/)
+    expect(result.turns[1]).toMatchObject({ role: 'assistant', text: 'hi', model: 'm1' })
 
     const second = new ConversationStore(dir)
-    const view = await second.read()
+    const view = await second.read(result.conversationId)
     expect(view.turns.map(turn => turn.text)).toEqual(['hello', 'hi'])
+    expect(view.title).toBe('hello')
     expect(view.updatedAt).toBeGreaterThan(0)
   })
 
@@ -58,15 +63,42 @@ describe('ConversationStore', () => {
     expect(view.turns.at(-1)?.text).toBe(`t${MAX_TURNS + 4}`)
   })
 
-  it('clears the transcript and persists the empty state', async () => {
+  it('clears the current transcript and persists the empty state', async () => {
     const dir = makeDir()
     const store = new ConversationStore(dir)
-    await store.append([{ role: 'user', text: 'gone' }])
-    await store.clear()
+    const result = await store.append([{ role: 'user', text: 'gone' }])
+    await store.clear(result.conversationId)
 
-    expect((await store.read()).turns).toEqual([])
+    expect((await store.read(result.conversationId)).turns).toEqual([])
     const reloaded = new ConversationStore(dir)
-    expect((await reloaded.read()).turns).toEqual([])
+    expect((await reloaded.read(result.conversationId)).turns).toEqual([])
+  })
+
+  it('groups conversations by workspace and switches between them', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\samples')
+    await store.append([{ role: 'user', text: 'first' }], first.conversationId)
+    const second = await store.create('D:\\tools')
+    await store.append([{ role: 'user', text: 'second' }], second.conversationId)
+
+    const view = await store.read(first.conversationId)
+    expect(view.conversationId).toBe(first.conversationId)
+    expect(view.turns.map(turn => turn.text)).toEqual(['first'])
+    expect(view.conversations.map(item => item.workspace).sort()).toEqual([
+      'D:\\samples',
+      'D:\\tools',
+      UNGROUPED,
+    ])
+    expect(view.conversations.find(item => item.id === second.conversationId)?.title).toBe('second')
+  })
+
+  it('files an ungrouped conversation under the first planned target folder', async () => {
+    const store = new ConversationStore(makeDir())
+    const result = await store.append([
+      { role: 'user', text: 'look at it' },
+      { role: 'assistant', text: 'ok', ops: [{ kind: 'analyze', target: 'D:\\samples\\app.exe' }] },
+    ])
+    expect(result.conversation.workspace).toBe('D:\\samples')
   })
 
   it('ignores a corrupt state file and recovers on the next write', async () => {
@@ -78,12 +110,12 @@ describe('ConversationStore', () => {
     await store.append([{ role: 'user', text: 'fresh' }])
 
     const parsed = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as {
-      turns: Array<{ text: string }>
+      conversations: Array<{ turns: Array<{ text: string }> }>
     }
-    expect(parsed.turns.map(turn => turn.text)).toEqual(['fresh'])
+    expect(parsed.conversations[0]?.turns.map(turn => turn.text)).toEqual(['fresh'])
   })
 
-  it('drops rows that do not look like turns', async () => {
+  it('migrates a v1 transcript into one conversation', async () => {
     const dir = makeDir()
     writeFileSync(
       join(dir, 'state.json'),
@@ -101,6 +133,36 @@ describe('ConversationStore', () => {
 
     const view = await new ConversationStore(dir).read()
     expect(view.turns.map(turn => turn.text)).toEqual(['keep'])
+    expect(view.title).toBe('历史对话')
+  })
+
+  it('drops malformed turns and clamps workspaces in a v2 file', async () => {
+    const dir = makeDir()
+    writeFileSync(
+      join(dir, 'state.json'),
+      JSON.stringify({
+        version: 2,
+        activeId: 'c-1',
+        conversations: [
+          {
+            id: 'c-1',
+            title: 't',
+            workspace: `D:\\${'x'.repeat(400)}`,
+            createdAt: 1,
+            updatedAt: 1,
+            turns: [
+              { id: 't-1', role: 'user', text: 'keep', at: 1 },
+              { id: 't-2', role: 'system', text: 'drop', at: 1 },
+            ],
+          },
+        ],
+      }),
+      'utf8',
+    )
+
+    const view = await new ConversationStore(dir).read()
+    expect(view.turns.map(turn => turn.text)).toEqual(['keep'])
+    expect(view.workspace.length).toBe(260)
   })
 
   it('serialises concurrent appends without losing rows', async () => {

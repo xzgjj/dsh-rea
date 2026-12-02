@@ -62,6 +62,25 @@ describe('runChat', () => {
     expect(response.notes).toEqual(['长度 16', '逐位异或 0x5A', '失败弹窗'])
   })
 
+  it('uses a per-turn model override when supplied', async () => {
+    const seen: Array<{ provider: string; model: string }> = []
+    const llm: LlmLike = {
+      async prepareCall(config) {
+        seen.push({ provider: config.provider, model: config.model })
+        return {
+          config: {},
+          stream() {
+            return (async function* () {
+              yield { type: 'text-delta', text: 'ok' }
+            })()
+          },
+        }
+      },
+    }
+    await runChat({ llm, selection }, { message: 'hi', model: { provider: 'p', model: 'm' } })
+    expect(seen).toEqual([{ provider: 'p', model: 'm' }])
+  })
+
   it('reports NO_MODEL when the Host has no llm service', async () => {
     await expect(runChat({}, { message: 'hi' })).rejects.toMatchObject({
       code: ERROR_CODES.NO_MODEL,

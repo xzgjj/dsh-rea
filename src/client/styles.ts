@@ -14,21 +14,28 @@ export const WORKBENCH_CSS = `
 .drea-root {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 4px;
   height: calc(100vh - 40px);
   min-height: 560px;
   box-sizing: border-box;
-  padding: 14px 24px 0;
+  padding: 8px 24px 0;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
   line-height: 1.5;
   overflow: hidden;
 }
-.drea-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex: none; }
-.drea-header-text { min-width: 0; }
-.drea-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.drea-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  flex: none;
+}
+.drea-header-tools { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+.drea-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; text-align: center; }
 .drea-sub { margin: 5px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; }
-.drea-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex: none; }
+.drea-tabs { display: flex; justify-content: center; gap: 2px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex: none; }
 .drea-tab {
   border: 0;
   background: none;
@@ -93,13 +100,91 @@ export const WORKBENCH_CSS = `
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 296px;
-  gap: 16px;
-  padding-bottom: 16px;
+  grid-template-columns: auto minmax(0, 1fr) 296px;
+  gap: 12px;
+  padding-bottom: 12px;
 }
 @media (max-width: 1080px) {
-  .drea-chat-body { grid-template-columns: minmax(0, 1fr) 260px; }
+  .drea-chat-body { grid-template-columns: auto minmax(0, 1fr) 260px; }
 }
+
+/* Collapsible workspace/conversation rail, collapsed by default. */
+.drea-workspaces {
+  width: 38px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.drea-workspaces.is-open {
+  width: 236px;
+  padding: 12px 10px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 14px;
+}
+.drea-ws-head { display: flex; align-items: center; gap: 6px; min-height: 34px; flex: none; }
+.drea-ws-toggle {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.drea-ws-toggle:hover { background: var(--dsw-alias-bg-layer-2); }
+.drea-ws-title { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.drea-ws-new {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.drea-ws-new:hover { background: var(--dsw-alias-bg-layer-2); }
+.drea-ws-model { height: 26px; max-width: 128px; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; font-size: 11.5px; }
+.drea-ws-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.drea-ws-workspace { display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 8px; }
+.drea-ws-workspace-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.drea-ws-workspace-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.drea-ws-workspace-value { font-size: 12px; word-break: break-all; line-height: 1.45; }
+.drea-ws-groups { display: flex; flex-direction: column; gap: 10px; }
+.drea-ws-group { display: flex; flex-direction: column; gap: 2px; }
+.drea-ws-group-title { font-size: 11.5px; color: var(--dsw-alias-label-secondary); padding: 2px 4px; word-break: break-all; line-height: 1.45; }
+.drea-ws-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.drea-ws-item:hover { background: var(--dsw-alias-bg-layer-2); }
+.drea-ws-item.is-active { background: var(--dsw-alias-bg-layer-2); font-weight: 600; }
+.drea-ws-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drea-thread {
   display: flex;
   flex-direction: column;
@@ -255,6 +340,43 @@ export const WORKBENCH_CSS = `
 .drea-slash-item:hover { background: var(--dsw-alias-bg-layer-2); }
 .drea-slash-label { font-weight: 600; }
 .drea-slash-desc { color: var(--dsw-alias-label-secondary); }
+.drea-mention {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  margin-bottom: 8px;
+  z-index: 10;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+}
+.drea-mention-head { font-size: 12px; font-weight: 600; padding: 2px 8px 4px; color: var(--dsw-alias-label-secondary); }
+.drea-mention-list { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.drea-mention-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 9px;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+}
+.drea-mention-item:hover { background: var(--dsw-alias-bg-layer-2); }
 
 /* Control rail. */
 .drea-rail {
@@ -364,4 +486,6 @@ export const WORKBENCH_CSS = `
 .drea-picker-row:hover { background: var(--dsw-alias-bg-layer-2); }
 .drea-picker-row.is-dir { font-weight: 600; }
 .drea-picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drea-model-modal { width: min(430px, 92vw); }
+.drea-model-actions { justify-content: flex-end; }
 `

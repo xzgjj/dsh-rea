@@ -44,6 +44,10 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
     },
     restart: vi.fn(async () => {}),
     catalog: () => catalog,
+    models: vi.fn(async () => ({
+      current: { provider: 'p', model: 'm' },
+      providers: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }] }],
+    })),
     targetInfo: async path => ({ path, exists: true, isDirectory: false, sizeBytes: 10, kind: 'binary' }),
     chat: vi.fn(async () => ({ reply: 'ok', ops: [] })),
     chatStream: vi.fn(async (_request, hooks) => {
@@ -51,9 +55,35 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
       return { reply: 'ok', ops: [] }
     }),
     history: {
-      read: vi.fn(async () => ({ turns: [], updatedAt: 0 })),
-      append: vi.fn(async () => []),
-      clear: vi.fn(async () => {}),
+      read: vi.fn(async () => ({
+        conversationId: 'c-1',
+        title: '新对话',
+        workspace: '未分组',
+        turns: [],
+        updatedAt: 0,
+        conversations: [],
+      })),
+      create: vi.fn(async () => ({
+        conversationId: 'c-1',
+        title: '新对话',
+        workspace: '未分组',
+        turns: [],
+        updatedAt: 0,
+        conversations: [],
+      })),
+      append: vi.fn(async () => ({
+        conversationId: 'c-1',
+        turns: [],
+        conversation: { id: 'c-1', title: '新对话', workspace: '未分组', updatedAt: 0, turnCount: 0 },
+      })),
+      clear: vi.fn(async () => ({
+        conversationId: 'c-1',
+        title: '新对话',
+        workspace: '未分组',
+        turns: [],
+        updatedAt: 0,
+        conversations: [],
+      })),
     },
     listDir: vi.fn(async (dir: string) => ({ dir, parent: null, entries: [], truncated: false })),
     maxJobs: 2,
@@ -76,7 +106,7 @@ describe('handleApi', () => {
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
-    expect(body.data.contractVersion).toBe(2)
+    expect(body.data.contractVersion).toBe(3)
     expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })
@@ -237,10 +267,13 @@ describe('handleApi', () => {
     )
     expect(response.status).toBe(200)
     expect((response.body as { data: { reply: string } }).data.reply).toBe('ok')
-    expect(routeDeps.history.append).toHaveBeenCalledWith([
-      { role: 'user', text: 'hi' },
-      { role: 'assistant', text: 'ok' },
-    ])
+    expect(routeDeps.history.append).toHaveBeenCalledWith(
+      [
+        { role: 'user', text: 'hi' },
+        { role: 'assistant', text: 'ok' },
+      ],
+      undefined,
+    )
     expect((response.body as { data: { turns?: unknown } }).data.turns).toEqual([])
   })
 
@@ -300,15 +333,26 @@ describe('handleApi', () => {
     expect(joined).not.toContain('event: done')
   })
 
-  it('serves and clears the durable conversation', async () => {
+  it('serves, creates and clears durable conversations', async () => {
     const routeDeps = deps()
     ;(routeDeps.history.read as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      conversationId: 'c-1',
+      title: 'earlier',
+      workspace: 'D:\\samples',
       turns: [{ id: 't-1', role: 'user', text: 'earlier', at: 5 }],
       updatedAt: 5,
+      conversations: [{ id: 'c-1', title: 'earlier', workspace: 'D:\\samples', updatedAt: 5, turnCount: 1 }],
     })
 
     const read = await handleApi({ method: 'GET', url: '/rea/api/chat/history' }, routeDeps)
     expect((read.body as { data: { turns: unknown[] } }).data.turns).toHaveLength(1)
+
+    const created = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/history', body: { workspace: 'D:\\samples' } },
+      routeDeps,
+    )
+    expect(created.status).toBe(200)
+    expect(routeDeps.history.create).toHaveBeenCalledWith('D:\\samples')
 
     const cleared = await handleApi({ method: 'DELETE', url: '/rea/api/chat/history' }, routeDeps)
     expect(cleared.status).toBe(200)
@@ -316,6 +360,29 @@ describe('handleApi', () => {
 
     const bad = await handleApi({ method: 'PUT', url: '/rea/api/chat/history' }, routeDeps)
     expect(bad.status).toBe(405)
+  })
+
+  it('lists model routes and passes a per-turn model override', async () => {
+    const routeDeps = deps()
+    const read = await handleApi({ method: 'GET', url: '/rea/api/models' }, routeDeps)
+    expect(read.status).toBe(200)
+    const payload = (read.body as { data: { providers: Array<{ id: string }> } }).data
+    expect(payload.providers[0]?.id).toBe('p')
+
+    await handleApi(
+      {
+        method: 'POST',
+        url: '/rea/api/chat',
+        body: { message: 'hello', model: { provider: 'p', model: 'm' }, conversationId: 'c-9' },
+      },
+      routeDeps,
+    )
+    expect(routeDeps.chat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: { provider: 'p', model: 'm' },
+        conversationId: 'c-9',
+      }),
+    )
   })
 
   it('lists a directory and rejects an empty dir parameter', async () => {

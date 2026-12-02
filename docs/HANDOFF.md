@@ -71,7 +71,7 @@ DSH 的 client 插件机制（桌面版）：
 | main slot 注册 | `name:'main'` + `key:'rea-workbench'` | 与左栏 id 绑定，改任一边即断链 |
 | 左栏注册 | `id:'rea-workbench'`、`order:6` | 用户已接受的位置；order 影响排序 |
 | 路由前缀 | `/rea/api` | UI/CLI/测试共用；改前缀必须同步 contractVersion |
-| HTTP 契约版本 | `CONTRACT_VERSION = 1` | 页面与 Host 的兼容判断 |
+| HTTP 契约版本 | `CONTRACT_VERSION = 3` | 页面与 Host 的兼容判断 |
 | 配置键 | `engineRoot/nodeExecutable/reaScript/ghidraHome/javaHome/mcpServerName/jobTimeoutMs/maxJobs/maxOutputChars` | `cordis.patch.yml` 与 CLI 共用 |
 | MCP serverName | `rea` | 工具名 `mcp__rea__*`，与其它 MCP 一致 |
 | 错误码 | `src/shared/contract.ts` 的 `ERROR_CODES` | 文档 §10 与测试按它对齐 |
@@ -119,25 +119,31 @@ DSH 的 client 插件机制（桌面版）：
         maxOutputChars: 200000
 ```
 
-Host API（详见 `docs/CONTRACT.md` v2）：`GET /status?refresh=1`、`POST /restart`、`GET /catalog`、
-`GET/POST /jobs`、`GET/DELETE /jobs/:id`、`POST /chat`、`POST /chat/stream`（SSE）、
-`GET/DELETE /chat/history`、`GET /tree?dir=`。所有请求过浏览器信任栅栏（loopback Host、Origin 同源、cross-site 拒绝）。
+Host API（详见 `docs/CONTRACT.md` v3）：`GET /status?refresh=1`、`POST /restart`、`GET /catalog`、
+`GET /models`、`GET/POST /jobs`、`GET/DELETE /jobs/:id`、`POST /chat`、`POST /chat/stream`（SSE）、
+`GET/POST /chat/history`、`DELETE /chat/history`（均支持 `?conversation=`）、`GET /tree?dir=`。
+所有请求过浏览器信任栅栏（loopback Host、Origin 同源、cross-site 拒绝）。
 
-数据：任务历史在内存（20 条 + 运行中）；对话持久化到 `$DSH_HOME/dsh-rea/state.json`（最多 200 轮，
-`.tmp` + rename、单写队列），页面重载与多标签共享。
+数据：任务历史在内存（20 条 + 运行中）；对话持久化到 `$DSH_HOME/dsh-rea/state.json`
+（最多 50 个会话、每会话 200 轮，`.tmp` + rename、单写队列），会话按 workspace 文件夹分组，
+页面重载与多标签共享。
 
 ---
 
 ## 5. 当前已实现 / 未实现（必须如实交接）
 
-**已实现并实测（2026-12-02 v2）：**
+**已实现并实测（2026-12-02 v3）：**
 
-- 左栏入口 + 整页工作台；分页：对话 / 最近任务 / 引擎与运行时 / 工具目录。
-- 对话页布局：左侧整宽多轮对话（历史/流式草稿/任务卡/输入区），右侧 296px 控件栏
-  （目标路径 + 选择、操作、引擎、运行、清空对话）；「模型注释」列已删除。
+- 左栏入口 + 整页工作台；分页：对话 / 最近任务 / 引擎与运行时 / 工具目录；标题居中、说明文案已删。
+- 对话页布局：默认折叠（38px）的「工作区」栏（展开 236px，按文件夹分组会话、可新建/切换）+
+  中间整宽对话 + 右侧 296px 控件栏；对话栏仍占主要宽度（实测 72%）。
 - 模型对话：`POST /rea/api/chat`（兼容）+ `POST /rea/api/chat/stream`（SSE `delta/done/error`）；
-  复用 DSH `llm` + 默认模型；多轮带历史与上次结果；`ops` 自动回填并可执行任务。
-- 对话持久化：`ConversationStore` 写 `state.json`；刷新页面后历史仍在；`DELETE /chat/history` 清空。
+  默认复用 DSH `llm` 当前选择，也支持单轮 `model` 覆盖。
+- 模型助手：`GET /rea/api/models` 返回提供方/模型目录；「当前目录」旁的弹窗可选择并保存在本机，
+  之后每轮请求携带该路由。
+- 对话持久化：`ConversationStore` 写 `state.json`；多会话、workspace 分组；刷新后历史仍在；
+  `DELETE /chat/history` 清空当前会话。
+- `@` 文件引用：输入 `@` 弹出当前目标目录文件列表，选中插入 `@路径`；「文件」按钮复用同一目录选择器。
 - 文件选择：`GET /rea/api/tree?dir=` 只读目录浏览（扩展名白名单、300 条上限、跳过 `$` 目录）；
   弹窗路径框回车可跳转任意盘符。
 - 任务执行：隔离 Node + REA CLI，超时/取消杀进程树，结果截断；真实 `C:\msys64\usr\bin\ls.exe`
@@ -151,7 +157,7 @@ Host API（详见 `docs/CONTRACT.md` v2）：`GET /status?refresh=1`、`POST /re
 1. 页面加载时插件处于停用 → 首次启用仍需刷新一次（DSH 客户端模块图 boot 固定）。
 2. MCP 仍由 Host 半内部 `ctx.plugin` 挂载（桌面 profile 的 mcp-client Loader 行被官方禁用），
    不额外加 profile MCP 行；`mcp__rea__*` 工具由内部挂载提供。
-3. CLI/契约文档已按 v2 更新，仍需 owner 逐项确认后才算冻结。
+3. CLI/契约文档已按 v3 更新，仍需 owner 逐项确认后才算冻结。
 4. 三份文档（CONTRACT/testing/HANDOFF）已同步；WORKBENCH-CHAT-UX 保留为设计参考。
 
 ---

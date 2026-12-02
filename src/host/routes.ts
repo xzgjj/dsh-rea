@@ -20,6 +20,7 @@ import {
   type DirView,
   type JobRequest,
   type McpInfo,
+  type ModelCatalogView,
   type RuntimeInfo,
   type StatusSnapshot,
   type StoredTurn,
@@ -28,7 +29,7 @@ import {
 import { validateTargetInput } from '../shared/target.js'
 import { buildReaCommandArgs, REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
 import type { JobManager } from './jobs.js'
-import type { TurnInput } from './history.js'
+import type { AppendResult, TurnInput } from './history.js'
 
 /** Carrier-neutral request. */
 export interface ApiRequest {
@@ -48,9 +49,10 @@ export interface ApiResponse {
 
 /** Durable conversation surface the routes need. */
 export interface HistoryLike {
-  read(): Promise<ChatHistoryView>
-  append(inputs: TurnInput[]): Promise<StoredTurn[]>
-  clear(): Promise<void>
+  read(conversationId?: string): Promise<ChatHistoryView>
+  create(workspace?: string): Promise<ChatHistoryView>
+  append(inputs: TurnInput[], conversationId?: string): Promise<AppendResult>
+  clear(conversationId?: string): Promise<ChatHistoryView>
 }
 
 /** Everything the routes read or mutate. */
@@ -60,6 +62,7 @@ export interface RouteDeps {
   jobs: Pick<JobManager, 'start' | 'get' | 'cancel' | 'list' | 'runningCount'>
   restart: () => Promise<void>
   catalog: () => CatalogView
+  models: () => Promise<ModelCatalogView>
   targetInfo: (path: string) => Promise<TargetInfo>
   chat: (request: ChatRequest) => Promise<ChatResponse>
   chatStream: (request: ChatRequest, hooks: { onDelta: (text: string) => void; signal: AbortSignal }) => Promise<ChatResponse>
@@ -165,12 +168,29 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   }
 
   if (path === '/rea/api/chat/history') {
-    if (method === 'GET') return ok(await deps.history.read())
+    if (method === 'GET') {
+      const id = url.searchParams.get('conversation') ?? undefined
+      return ok(await deps.history.read(id))
+    }
+    if (method === 'POST') {
+      const body = request.body
+      const workspace =
+        typeof body === 'object' && body !== null && !Array.isArray(body) &&
+        typeof (body as Record<string, unknown>).workspace === 'string'
+          ? String((body as Record<string, unknown>).workspace)
+          : undefined
+      return ok(await deps.history.create(workspace))
+    }
     if (method === 'DELETE') {
-      await deps.history.clear()
-      return ok({ cleared: true })
+      const id = url.searchParams.get('conversation') ?? undefined
+      return ok(await deps.history.clear(id))
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+  }
+
+  if (path === '/rea/api/models') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    return ok(await deps.models())
   }
 
   if (path === '/rea/api/tree') {
@@ -272,21 +292,24 @@ async function answerTurn(
         )
   if (request.mode === 'annotate') return response
 
-  const stored = await deps.history.append([
-    { role: 'user', text: request.message },
-    {
-      role: 'assistant',
-      text: response.reply,
-      ...(response.model === undefined ? {} : { model: response.model }),
-      ...(response.ops.length === 0 ? {} : { ops: response.ops }),
-    },
-  ])
-  return { ...response, turns: stored }
+  const stored = await deps.history.append(
+    [
+      { role: 'user', text: request.message },
+      {
+        role: 'assistant',
+        text: response.reply,
+        ...(response.model === undefined ? {} : { model: response.model }),
+        ...(response.ops.length === 0 ? {} : { ops: response.ops }),
+      },
+    ],
+    request.conversationId,
+  )
+  return { ...response, turns: stored.turns, conversationId: stored.conversationId }
 }
 
 async function completedHistory(deps: RouteDeps, request: ChatRequest): Promise<ChatTurn[]> {
   if (request.history !== undefined) return request.history
-  const view = await deps.history.read()
+  const view = await deps.history.read(request.conversationId)
   return view.turns.slice(-12).map(turn => ({
     role: turn.role,
     text: turn.text,
@@ -369,6 +392,21 @@ function parseChatRequest(body: unknown): ChatRequest {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'message is required')
   }
   const request: ChatRequest = { message: source.message.trim().slice(0, 8000) }
+  if (typeof source.conversationId === 'string' && source.conversationId.trim() !== '') {
+    request.conversationId = source.conversationId.trim().slice(0, 80)
+  }
+  if (typeof source.model === 'object' && source.model !== null && !Array.isArray(source.model)) {
+    const model = source.model as Record<string, unknown>
+    if (typeof model.provider === 'string' && typeof model.model === 'string') {
+      request.model = {
+        provider: model.provider.trim().slice(0, 80),
+        model: model.model.trim().slice(0, 120),
+      }
+      if (request.model.provider === '' || request.model.model === '') {
+        throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'model route is incomplete')
+      }
+    }
+  }
   if (Array.isArray(source.history)) {
     request.history = source.history
       .flatMap(item => {

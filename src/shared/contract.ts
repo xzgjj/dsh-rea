@@ -7,7 +7,7 @@
  */
 
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
-export const CONTRACT_VERSION = 2
+export const CONTRACT_VERSION = 3
 
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
@@ -143,6 +143,29 @@ export interface ChatRequest {
   /** `annotate` turns a finished result into short notes instead of planning. */
   mode?: 'chat' | 'annotate'
   resultText?: string
+  /** Conversation to append to; omitted means the Host's active one. */
+  conversationId?: string
+  /** Per-turn model override; omitted means the Host default selection. */
+  model?: ModelChoice
+}
+
+/** Provider/model route chosen for one call or in the settings dialog. */
+export interface ModelChoice {
+  provider: string
+  model: string
+}
+
+/** One provider with its advertised models. */
+export interface ModelProviderView {
+  id: string
+  name: string
+  models: Array<{ id: string; name: string }>
+}
+
+/** `GET /rea/api/models` payload. */
+export interface ModelCatalogView {
+  current: ModelChoice | null
+  providers: ModelProviderView[]
 }
 
 export interface ChatResponse {
@@ -152,6 +175,8 @@ export interface ChatResponse {
   notes?: string[]
   /** Turns the Host appended to the durable conversation for this call. */
   turns?: StoredTurn[]
+  /** Conversation the turns belong to. */
+  conversationId?: string
 }
 
 /** One durable conversation turn owned by the Host. */
@@ -166,10 +191,24 @@ export interface StoredTurn {
   jobId?: string
 }
 
+/** One conversation in the workspace rail. */
+export interface ConversationSummary {
+  id: string
+  title: string
+  /** Folder the conversation is filed under; `未分组` when unknown. */
+  workspace: string
+  updatedAt: number
+  turnCount: number
+}
+
 /** `GET /rea/api/chat/history` payload. */
 export interface ChatHistoryView {
+  conversationId: string
+  title: string
+  workspace: string
   turns: StoredTurn[]
   updatedAt: number
+  conversations: ConversationSummary[]
 }
 
 /** One entry in a directory listing. */

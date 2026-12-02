@@ -127,8 +127,13 @@ export async function runChat(
   if (deps.llm === undefined || deps.selection === undefined) {
     throw new ReaError(ERROR_CODES.NO_MODEL, 'no model is available in this Host')
   }
-  const route = deps.selection()
-  if (route === null) throw new ReaError(ERROR_CODES.NO_MODEL, 'no default model is selected')
+  const route = request.model ?? deps.selection()
+  if (route === null || route === undefined) {
+    throw new ReaError(ERROR_CODES.NO_MODEL, 'no default model is selected')
+  }
+  if (route.provider.trim() === '' || route.model.trim() === '') {
+    throw new ReaError(ERROR_CODES.NO_MODEL, 'model route is incomplete')
+  }
 
   const timeout = AbortSignal.timeout(120_000)
   const signal = hooks.signal === undefined ? timeout : anySignal(timeout, hooks.signal)

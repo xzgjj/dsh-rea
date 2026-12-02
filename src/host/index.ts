@@ -21,6 +21,7 @@ import {
   type CatalogView,
   type DirView,
   type McpInfo,
+  type ModelCatalogView,
   type RuntimeInfo,
   type TargetInfo,
 } from '../shared/contract.js'
@@ -161,8 +162,9 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
   }
 
   const store = new ConversationStore(config.dataDir)
+  const llm = ctx.get('llm') as LlmCatalogLike | undefined
   const llmDeps = {
-    llm: ctx.get('llm'),
+    llm: llm as LlmLike | undefined,
     selection: () => ctx.get('agentDefaultModel')?.currentSelection() ?? null,
   }
 
@@ -172,6 +174,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     jobs,
     restart: enqueueRestart,
     catalog: () => readCatalog(ctx, config.mcpServerName),
+    models: () => readModels(llm, llmDeps.selection),
     targetInfo: inspectTarget,
     chat: request => runChat(llmDeps, request),
     chatStream: (request, hooks) => runChat(llmDeps, request, hooks),
@@ -480,8 +483,68 @@ async function restartServer(
   mountMcpClient(ctx, config, mount)
 }
 
-function readCatalog(ctx: HostContext, serverName: string): CatalogView {
-  const prefix = `mcp__${serverName}__`
+/** Shape of the `llm` service this plugin reads; extra members are ignored. */
+interface LlmCatalogLike {
+  listProviders?: () => Array<{ id: string; name?: string }>
+  listModels?: (provider: string) => Promise<Array<{ id: string; name?: string }>>
+}
+
+/**
+ * Model routes offered by the Host, for the settings dialog.
+ *
+ * Provider discovery is advisory: an adapter that cannot enumerate models still
+ * shows its provider with the default selection's model, so the dialog never
+ * presents an empty list on a Host that can chat.
+ */
+async function readModels(
+  llm: LlmCatalogLike | undefined,
+  selection: () => { provider: string; model: string } | null,
+): Promise<ModelCatalogView> {
+  const current = selection()
+  const providers = (() => {
+    try {
+      return llm?.listProviders?.() ?? []
+    } catch {
+      return []
+    }
+  })()
+
+  const rows = await Promise.all(
+    providers.map(async provider => {
+      let models: Array<{ id: string; name: string }> = []
+      try {
+        models = ((await llm?.listModels?.(provider.id)) ?? []).map(model => ({
+          id: model.id,
+          name: model.name ?? model.id,
+        }))
+      } catch {
+        // A provider that cannot enumerate still keeps its row; the user can
+        // type nothing here, so fall back to the current route below.
+        models = []
+      }
+      return {
+        id: provider.id,
+        name: provider.name ?? provider.id,
+        models,
+      }
+    }),
+  )
+
+  if (current !== null) {
+    let row = rows.find(provider => provider.id === current.provider)
+    if (row === undefined) {
+      row = { id: current.provider, name: current.provider, models: [] }
+      rows.push(row)
+    }
+    if (!row.models.some(model => model.id === current.model)) {
+      row.models.unshift({ id: current.model, name: current.model })
+    }
+  }
+
+  return { current, providers: rows }
+}
+
+function readCatalog(ctx: HostContext, serverName: string): CatalogView {  const prefix = `mcp__${serverName}__`
   let tools: ReadonlyArray<{ name: string; description?: string }> = []
   try {
     tools = ctx.get('tools')?.schemas() ?? []

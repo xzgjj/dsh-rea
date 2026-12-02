@@ -13,6 +13,7 @@ import type {
   DirView,
   JobRequest,
   JobView,
+  ModelCatalogView,
   StatusSnapshot,
 } from '../shared/contract.js'
 
@@ -199,14 +200,41 @@ export async function chatStream(
   return settled
 }
 
-/** Read the durable conversation. */
-export function getHistory(fetchImpl: FetchLike): Promise<ChatHistoryView> {
-  return call<ChatHistoryView>(fetchImpl, '/rea/api/chat/history')
+/** Read one conversation (active by default) plus the rail summaries. */
+export function getHistory(fetchImpl: FetchLike, conversationId?: string): Promise<ChatHistoryView> {
+  const suffix =
+    conversationId === undefined || conversationId === ''
+      ? ''
+      : `?conversation=${encodeURIComponent(conversationId)}`
+  return call<ChatHistoryView>(fetchImpl, `/rea/api/chat/history${suffix}`)
 }
 
-/** Clear the durable conversation. */
-export function clearHistory(fetchImpl: FetchLike): Promise<{ cleared: boolean }> {
-  return call<{ cleared: boolean }>(fetchImpl, '/rea/api/chat/history', { method: 'DELETE' })
+/** Start a new conversation, optionally filed under a workspace folder. */
+export function createConversation(
+  fetchImpl: FetchLike,
+  workspace?: string,
+): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, '/rea/api/chat/history', {
+    method: 'POST',
+    body: workspace === undefined ? {} : { workspace },
+  })
+}
+
+/** Clear one conversation (active by default); the transcript stays as a thread. */
+export function clearHistory(
+  fetchImpl: FetchLike,
+  conversationId?: string,
+): Promise<ChatHistoryView> {
+  const suffix =
+    conversationId === undefined || conversationId === ''
+      ? ''
+      : `?conversation=${encodeURIComponent(conversationId)}`
+  return call<ChatHistoryView>(fetchImpl, `/rea/api/chat/history${suffix}`, { method: 'DELETE' })
+}
+
+/** Read the model routes the Host can use. */
+export function getModels(fetchImpl: FetchLike): Promise<ModelCatalogView> {
+  return call<ModelCatalogView>(fetchImpl, '/rea/api/models')
 }
 
 /** List one directory for the file picker. */

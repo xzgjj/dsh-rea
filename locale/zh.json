@@ -95,11 +95,33 @@
     "keys": "Enter 发送 · Shift+Enter 换行",
     "noReply": "（没有回复）",
     "error": "模型调用失败：{message}",
-    "stopped": "已停止。"
+    "stopped": "已停止。",
+    "addFile": "文件"
   },
   "rail": {
     "title": "分析设置",
     "foot": "模型会从对话里自动填好这些字段；「运行」按上面的值直接起任务。"
+  },
+  "workspace": {
+    "title": "工作区",
+    "toggle": "展开或折叠工作区",
+    "new": "新建",
+    "current": "当前目录",
+    "ungrouped": "未分组",
+    "empty": "还没有对话。"
+  },
+  "model": {
+    "title": "模型助手",
+    "hint": "选择本页对话使用的模型路由；默认跟随 Harness 的当前选择。",
+    "provider": "提供方",
+    "model": "模型",
+    "save": "使用该模型",
+    "useDefault": "跟随 Harness 默认",
+    "default": "默认模型"
+  },
+  "mention": {
+    "title": "引用文件",
+    "empty": "这个目录没有可选文件，可直接输入路径或浏览。"
   },
   "picker": {
     "title": "选择目标文件",
