@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  checkPublicDestination,
   checkPublicUrl,
   extractSearchResults,
   isTextual,
@@ -65,11 +66,27 @@ describe('checkPublicUrl', () => {
       '192.168.1.1',
       '169.254.169.254',
       '[::1]',
+      '[::ffff:127.0.0.1]',
+      '[::ffff:7f00:1]',
+      '[::]',
+      '[fc00::1]',
+      '[fe80::1]',
+      '[ff02::1]',
+      '100.64.0.1',
+      '0.0.0.0',
+      '192.0.2.1',
+      '198.18.0.1',
     ]) {
       expect(checkPublicUrl(`http://${host}/`)).toBe(
         'loopback and private-network URLs are not allowed',
       )
     }
+  })
+
+  it('refuses an IPv4-mapped loopback even when the literal is hex-normalized', async () => {
+    expect(await checkPublicDestination('http://[::ffff:7f00:1]:3000/')).toBe(
+      'loopback and private-network URLs are not allowed',
+    )
   })
 })
 
@@ -136,5 +153,24 @@ describe('registerWebTools', () => {  it('registers both tools when the scope ex
     const search = definitions[0] as { execute(args: unknown, exec: unknown): Promise<string> }
     const output = await search.execute({}, {})
     expect(JSON.parse(output)).toEqual({ error: 'query is required' })
+  })
+
+  it('fetch tool rejects an IPv4-mapped loopback before any request', async () => {
+    const definitions: unknown[] = []
+    registerWebTools({
+      tools: {
+        register: (definition) => {
+          definitions.push(definition)
+        },
+      },
+    })
+    const fetchTool = definitions[1] as { execute(args: unknown, exec: unknown): Promise<string> }
+    const output = await fetchTool.execute(
+      { url: 'http://[::ffff:127.0.0.1]:3000/secret' },
+      {},
+    )
+    expect(JSON.parse(output)).toEqual({
+      error: 'loopback and private-network URLs are not allowed',
+    })
   })
 })

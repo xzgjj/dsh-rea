@@ -13,6 +13,8 @@
  *   private-network hosts to avoid turning the plugin into an SSRF primitive.
  */
 
+import { lookup } from 'node:dns/promises'
+
 const SEARCH_ENDPOINT = 'https://www.so.com/s?q='
 const SEARCH_TIMEOUT_MS = 12_000
 const FETCH_TIMEOUT_MS = 15_000
@@ -122,7 +124,7 @@ function fetchTool(): WebToolDefinition {
     },
     async execute(args, exec) {
       const url = stringArg(args, 'url')
-      const checked = checkPublicUrl(url)
+      const checked = await checkPublicDestination(url)
       if (checked !== null) return JSON.stringify({ error: checked })
       try {
         let current = url
@@ -138,7 +140,7 @@ function fetchTool(): WebToolDefinition {
               return JSON.stringify({ error: 'too many redirects' })
             }
             const next = new URL(location, current).href
-            const redirectCheck = checkPublicUrl(next)
+            const redirectCheck = await checkPublicDestination(next)
             if (redirectCheck !== null) {
               return JSON.stringify({ error: `redirect blocked: ${redirectCheck}` })
             }
@@ -244,9 +246,10 @@ export function stripHtml(html: string): string {
 /**
  * Return an error message for a non-public URL, or null when it may be fetched.
  *
- * IP literals and obvious private hostnames are refused; DNS names that resolve
- * privately are not rechecked here, which keeps the check deterministic and
- * dependency-free.
+ * IP literals and obvious private hostnames are refused. IPv4-mapped IPv6
+ * (`::ffff:127.0.0.1`), IPv6 loopback/unique-local/link-local, CGNAT and
+ * documentation ranges are covered as well; DNS names are resolved separately
+ * by {@link checkPublicDestination} before the request leaves the Host.
  */
 export function checkPublicUrl(raw: string): string | null {
   let parsed: URL
@@ -258,22 +261,138 @@ export function checkPublicUrl(raw: string): string | null {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return 'only http and https URLs are allowed'
   }
-  const host = parsed.hostname.toLowerCase()
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '::1' ||
-    host === '[::1]' ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    host === '0.0.0.0'
-  ) {
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+  if (isPrivateHostname(host)) {
     return 'loopback and private-network URLs are not allowed'
   }
   return null
+}
+
+/**
+ * Check a URL before every fetch hop: literal ranges synchronously, DNS names
+ * by resolving every address. This closes the `localhost`-alias and
+ * private-DNS-record bypass that a string check alone cannot see.
+ *
+ * @param raw - absolute HTTP(S) URL.
+ * @returns an error message, or null when the destination is public.
+ */
+export async function checkPublicDestination(raw: string): Promise<string | null> {
+  const literal = checkPublicUrl(raw)
+  if (literal !== null) return literal
+  const parsed = new URL(raw)
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+  if (isIpLiteral(host)) return null
+  try {
+    const addresses = await lookup(host, { all: true, verbatim: true })
+    if (addresses.length === 0) return 'host did not resolve to an address'
+    for (const entry of addresses) {
+      if (isPrivateAddress(entry.address)) {
+        return 'loopback and private-network URLs are not allowed'
+      }
+    }
+    return null
+  } catch {
+    return 'host could not be resolved'
+  }
+}
+
+function isPrivateHostname(host: string): boolean {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  if (
+    bare === 'localhost' ||
+    bare.endsWith('.localhost') ||
+    bare === 'metadata.google.internal' ||
+    bare === 'metadata' ||
+    bare === 'instance-data'
+  ) {
+    return true
+  }
+  if (isIpLiteral(host)) return isPrivateAddress(bare)
+  return false
+}
+
+function isIpLiteral(host: string): boolean {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(bare) || bare.includes(':')
+}
+
+/** True for IPv4/IPv6 literals that must never be fetched by a web tool. */
+export function isPrivateAddress(address: string): boolean {
+  const bare = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address
+  if (bare.includes(':')) return isPrivateIpv6(bare)
+  return isPrivateIpv4(bare)
+}
+
+function isPrivateIpv4(address: string): boolean {
+  const parts = address.split('.').map(part => Number(part))
+  if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return true
+  }
+  const [a = 0, b = 0, c = 0] = parts
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  )
+}
+
+function isPrivateIpv6(address: string): boolean {
+  const groups = ipv6Groups(address.replace(/%.*$/, ''))
+  if (groups === null) return true
+  const [g0 = 0, g1 = 0, , , , g5 = 0, g6 = 0, g7 = 0] = groups
+  if (groups.every(group => group === 0)) return true
+  if (groups.slice(0, 7).every(group => group === 0) && g7 === 1) return true
+  // IPv4-mapped (`::ffff:7f00:1`) and IPv4-compatible (`::7f00:1`).
+  if (groups.slice(0, 5).every(group => group === 0) && (g5 === 0xffff || g5 === 0)) {
+    const mapped = `${String(g6 >> 8)}.${String(g6 & 0xff)}.${String(g7 >> 8)}.${String(g7 & 0xff)}`
+    return isPrivateIpv4(mapped)
+  }
+  // NAT64 well-known prefix, unique-local, link-local, multicast and docs.
+  if (g0 === 0x64 && g1 === 0xff9b) return true
+  if ((g0 & 0xfe00) === 0xfc00) return true
+  if ((g0 & 0xffc0) === 0xfe80) return true
+  if ((g0 & 0xff00) === 0xff00) return true
+  if (g0 === 0x2001 && g1 === 0x0db8) return true
+  if (g0 === 0x2002) return true
+  return false
+}
+
+/** Expand an IPv6 literal to eight 16-bit groups, or null when malformed. */
+function ipv6Groups(address: string): number[] | null {
+  const halves = address.split('::')
+  if (halves.length > 2) return null
+  const parse = (part: string): number[] | null => {
+    if (part === '') return []
+    const groups: number[] = []
+    const tokens = part.split(':')
+    for (const token of tokens) {
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(token)) {
+        const octets = token.split('.').map(value => Number(value))
+        if (octets.some(octet => octet < 0 || octet > 255)) return null
+        groups.push(((octets[0] ?? 0) << 8) | (octets[1] ?? 0), ((octets[2] ?? 0) << 8) | (octets[3] ?? 0))
+        continue
+      }
+      if (!/^[0-9a-f]{1,4}$/i.test(token)) return null
+      groups.push(Number.parseInt(token, 16))
+    }
+    return groups
+  }
+  const left = parse(halves[0] ?? '')
+  const right = halves.length === 2 ? parse(halves[1] ?? '') : []
+  if (left === null || right === null) return null
+  const missing = 8 - left.length - right.length
+  if (halves.length === 1) return left.length === 8 ? left : null
+  if (missing < 1) return null
+  return [...left, ...Array<number>(missing).fill(0), ...right]
 }
 
 function textOfFirst(source: string, pattern: RegExp): string {
