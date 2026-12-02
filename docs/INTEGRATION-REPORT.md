@@ -160,6 +160,8 @@ Host 路由前缀、MCP `serverName`、`CONTRACT_VERSION`。Harness 侧看到的
 10. `fix(host): abort the run when the SSE consumer detaches`（ERROR-08 补充）
 11. `fix(security): block Teredo tunnels in rea_web_fetch`（R1 评审补强）
 12. `fix(cli): ignore test files in bundle freshness`（R3 评审修正）
+13. `docs: record stage-14 three-pass review and sync counts`
+14. `docs: keep stage-14 review records in the repository`
 
 实际提交列表以 `git log --oneline main..HEAD` 为准；每个提交只含一个意图，均未 push。
 
