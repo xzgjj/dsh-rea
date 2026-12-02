@@ -95,13 +95,21 @@
     "send": "Send",
     "keys": "Enter sends · Shift+Enter newline",
     "noReply": "(no reply)",
-    "error": "Model call failed: {message}",
+    "error": "Run failed: {message}",
     "stopped": "Stopped.",
+    "busy": "The previous turn is still stopping. Try again in a moment.",
+    "stopping": "Stopping…",
+    "failed": "Run failed",
     "addFile": "File"
   },
+  "view": {
+    "chat": "Conversation",
+    "run": "Run",
+    "records": "Records"
+  },
   "rail": {
-    "title": "Chat & runs",
-    "foot": "Runs shows turns, steps, tool calls and token usage. The target path starts an analysis from chat."
+    "title": "Run",
+    "foot": "Runs shows turns, steps, tool calls and token usage. The target path starts an analysis from this tab."
   },
   "workspace": {
     "title": "Workspaces",

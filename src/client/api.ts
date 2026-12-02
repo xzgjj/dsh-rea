@@ -340,6 +340,17 @@ export function cancelJob(fetchImpl: FetchLike, id: string): Promise<JobView> {
   return call<JobView>(fetchImpl, `/rea/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+/** Ask the Host to stop one in-flight agent turn without dropping the SSE stream. */
+export function cancelChatTurn(
+  fetchImpl: FetchLike,
+  conversationId: string,
+): Promise<{ canceled: boolean }> {
+  return call<{ canceled: boolean }>(fetchImpl, '/rea/api/chat/cancel', {
+    method: 'POST',
+    body: { conversationId },
+  })
+}
+
 /** Restart the MCP server. */
 export function restartServer(fetchImpl: FetchLike): Promise<{ restarted: boolean }> {
   return call<{ restarted: boolean }>(fetchImpl, '/rea/api/restart', { method: 'POST' })

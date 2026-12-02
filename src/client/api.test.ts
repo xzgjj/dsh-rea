@@ -4,6 +4,7 @@ import type { JobView, StatusSnapshot } from '../shared/contract.js'
 import {
   addWorkspace,
   ApiError,
+  cancelChatTurn,
   cancelJob,
   getStatus,
   isFinished,
@@ -103,6 +104,19 @@ describe('client api', () => {
   it('detects finished job states', () => {
     expect(isFinished({ id: 'a', kind: 'doctor', state: 'running', createdAt: 1 })).toBe(false)
     expect(isFinished({ id: 'a', kind: 'doctor', state: 'canceled', createdAt: 1 })).toBe(true)
+  })
+
+  it('asks the Host to cancel an agent turn without closing the stream', async () => {
+    const paths: string[] = []
+    const bodies: string[] = []
+    const fetchImpl = fakeFetch((path, init) => {
+      paths.push(path)
+      bodies.push(init?.body ?? '')
+      return { ok: true, data: { canceled: true } }
+    })
+    await expect(cancelChatTurn(fetchImpl, 'c-1')).resolves.toEqual({ canceled: true })
+    expect(paths).toEqual(['/rea/api/chat/cancel'])
+    expect(JSON.parse(bodies[0] ?? '{}')).toEqual({ conversationId: 'c-1' })
   })
 
   it('polls until a job finishes', async () => {

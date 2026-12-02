@@ -92,6 +92,8 @@ export interface RouteDeps {
   targetInfo: (path: string) => Promise<TargetInfo>
   chat: (request: ChatRequest) => Promise<ChatResponse>
   chatStream: (request: ChatRequest, hooks: ChatHooks) => Promise<ChatResponse>
+  /** Stops one in-flight agent turn without dropping the SSE connection. */
+  cancelChat: (conversationId: string) => boolean
   history: HistoryLike
   listDir: (dir: string) => Promise<DirView>
   listDrives: () => Promise<DriveListView>
@@ -187,6 +189,16 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   if (path === '/rea/api/chat') {
     if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     return ok(await answerTurn(deps, parseChatRequest(request.body)))
+  }
+
+  if (path === '/rea/api/chat/cancel') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const body = asRecord(request.body)
+    const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : ''
+    if (conversationId === '') {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'conversationId is required')
+    }
+    return ok({ canceled: deps.cancelChat(conversationId) })
   }
 
   if (path === '/rea/api/chat/stream') {

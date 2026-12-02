@@ -107,15 +107,26 @@ export class ConversationStore {
     })
   }
 
-  /** Create a conversation and make it active. */
+  /** Create a conversation and make it active, reusing an untouched draft. */
   create(workspace: string = UNGROUPED): Promise<ChatHistoryView> {
     return this.serialize(async () => {
       await this.load()
       const now = Date.now()
+      const target = normalizeWorkspace(workspace) === '' ? UNGROUPED : normalizeWorkspace(workspace)
+      const active = this.conversations.find(record => record.id === this.activeId)
+      // A click on "New chat" while the active draft is still untouched must
+      // move that draft, not mint another empty twin in the rail.
+      if (active !== undefined && active.turns.length === 0 && active.title === '新对话') {
+        active.workspace = target
+        active.updatedAt = now
+        this.prune()
+        await this.persist()
+        return this.view(active)
+      }
       const record: ConversationRecord = {
         id: `c-${randomUUID()}`,
         title: '新对话',
-        workspace: normalizeWorkspace(workspace) === '' ? UNGROUPED : normalizeWorkspace(workspace),
+        workspace: target,
         createdAt: now,
         updatedAt: now,
         pinned: false,

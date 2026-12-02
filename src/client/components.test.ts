@@ -5,6 +5,7 @@ import {
   conversationRecords,
   formatTokens,
   groupByWorkspace,
+  collapseEmptyConversations,
   isFinalState,
   mentionToken,
   newConversationWorkspace,
@@ -142,6 +143,26 @@ describe('conversationRecords', () => {
 
     expect(records[0]?.summary.startsWith('first second xxx')).toBe(true)
     expect(records[0]?.summary.length).toBeLessThanOrEqual(93)
+  })
+})
+
+describe('collapseEmptyConversations', () => {
+  it('keeps only the active untouched draft', () => {
+    const items = [
+      { id: 'a', title: '新对话', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 3, turnCount: 0, pinned: false, archived: false },
+      { id: 'b', title: '新对话', workspace: '未分组', workspaceName: '未分组', updatedAt: 2, turnCount: 0, pinned: false, archived: false },
+      { id: 'c', title: 'real chat', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 1, turnCount: 2, pinned: false, archived: false },
+    ]
+    expect(collapseEmptyConversations(items, 'b').map(item => item.id)).toEqual(['b', 'c'])
+  })
+
+  it('keeps the newest draft when another conversation is active', () => {
+    const items = [
+      { id: 'a', title: '新对话', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 1, turnCount: 0, pinned: false, archived: false },
+      { id: 'b', title: '新对话', workspace: '未分组', workspaceName: '未分组', updatedAt: 5, turnCount: 0, pinned: false, archived: false },
+      { id: 'c', title: 'real chat', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 2, turnCount: 2, pinned: false, archived: false },
+    ]
+    expect(collapseEmptyConversations(items, 'c').map(item => item.id)).toEqual(['b', 'c'])
   })
 })
 

@@ -74,6 +74,22 @@ describe('ConversationStore', () => {
     expect((await reloaded.read(result.conversationId)).turns).toEqual([])
   })
 
+  it('reuses one untouched draft instead of stacking empty new chats', async () => {
+    const store = new ConversationStore(makeDir())
+    const initial = await store.read()
+    const first = await store.create('D:\\samples')
+    expect(first.conversationId).toBe(initial.conversationId)
+    const again = await store.create('D:\\tools')
+    expect(again.conversationId).toBe(initial.conversationId)
+    expect(again.conversations).toHaveLength(1)
+    expect(again.workspace).toBe('D:\\tools')
+
+    await store.append([{ role: 'user', text: 'used' }], again.conversationId)
+    const fresh = await store.create('D:\\tools')
+    expect(fresh.conversationId).not.toBe(initial.conversationId)
+    expect(fresh.conversations).toHaveLength(2)
+  })
+
   it('groups conversations by workspace and switches between them', async () => {
     const store = new ConversationStore(makeDir())
     const first = await store.create('D:\\samples')
@@ -87,7 +103,6 @@ describe('ConversationStore', () => {
     expect(view.conversations.map(item => item.workspace).sort()).toEqual([
       'D:\\samples',
       'D:\\tools',
-      UNGROUPED,
     ])
     expect(view.conversations.find(item => item.id === second.conversationId)?.title).toBe('second')
   })

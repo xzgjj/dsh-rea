@@ -22,7 +22,8 @@ docs         契约、架构、CLI、版本适配、回滚、插件详情
 
 ```bash
 npm install        # 仅开发依赖（typescript / vitest / esbuild / @types/node / react）
-npm run ci         # typecheck + test + build + verify
+npm run ci:fast    # typecheck + test（日常快速门禁）
+npm run ci         # ci:fast + build + verify（提交前必跑）
 ```
 
 ## 安装到 DSH

@@ -70,6 +70,7 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
       hooks.onDelta('ok')
       return { reply: 'ok', ops: [] }
     }),
+    cancelChat: vi.fn(() => true),
     history: {
       read: vi.fn(async () => historyView()),
       create: vi.fn(async () => historyView()),
@@ -425,6 +426,16 @@ describe('handleApi', () => {
     expect(joined).toContain('event: error')
     expect(joined).toContain(ERROR_CODES.MODEL_ERROR)
     expect(joined).not.toContain('event: done')
+  })
+
+  it('cancels an in-flight chat turn by conversation id', async () => {
+    const routeDeps = deps()
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/cancel', body: { conversationId: 'c-1' } },
+      routeDeps,
+    )
+    expect(response.status).toBe(200)
+    expect(routeDeps.cancelChat).toHaveBeenCalledWith('c-1')
   })
 
   it('serves, creates and clears durable conversations', async () => {

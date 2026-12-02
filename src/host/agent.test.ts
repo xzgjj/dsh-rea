@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ERROR_CODES, ReaError, type RunEvent } from '../shared/contract.js'
 import {
+  cancelAgentTurn,
   disposeAgents,
   runAgentTurn,
   type AgentFactoryLike,
@@ -23,20 +24,34 @@ interface Harness {
   readonly release: () => void
 }
 
-function makeHarness(options: { resumeFails?: boolean; holdIdle?: boolean; exposeEvents?: boolean; omitResultCallId?: boolean } = {}): Harness {
+interface HarnessOptions {
+  resumeFails?: boolean
+  holdIdle?: boolean
+  holdTurn?: boolean
+  exposeEvents?: boolean
+  omitResultCallId?: boolean
+  turnReason?: 'completed' | 'error' | 'blocked'
+  turnReasonAt?: { turn: number; reason: 'completed' | 'error' | 'blocked' }
+  agentError?: unknown
+  agentErrorWithoutTurnEnd?: boolean
+}
+
+function makeHarness(options: HarnessOptions = {}): Harness {
   const deltas: string[] = []
   const messages: AgentMessageLike[] = []
   const injected: AgentMessageLike[] = []
   const sessionLog: unknown[] = []
   const session = options.exposeEvents === false ? ({} as { readonly events: readonly unknown[] }) : { events: sessionLog }
   let listener: ((session: unknown, event: unknown) => void) | null = null
+  let errorListener: ((payload: { error?: unknown }) => void) | null = null
   let releaseIdle: (() => void) | null = null
+  let pendingTurn: (() => void) | null = null
   let created = 0
   let resumed = 0
   let cancelled = 0
   const idle = new Promise<void>(resolve => {
-    if (!options.holdIdle) resolve()
-    else releaseIdle = resolve
+    if (options.holdIdle || options.holdTurn) releaseIdle = resolve
+    else resolve()
   })
 
   const push = (event: unknown): void => {
@@ -44,47 +59,64 @@ function makeHarness(options: { resumeFails?: boolean; holdIdle?: boolean; expos
     listener?.(null, event)
   }
 
+  const endTurn = (turn: number): void => {
+    if (options.agentError !== undefined) errorListener?.({ error: options.agentError })
+    if (options.agentErrorWithoutTurnEnd === true) return
+    const configured =
+      options.turnReasonAt?.turn === turn ? options.turnReasonAt.reason : options.turnReason
+    if (configured === 'error') {
+      push({ type: 'turn/end', data: { turn, reason: { kind: 'error', error: { message: 'provider exploded', code: 'AUTH' } } } })
+      return
+    }
+    push({ type: 'turn/end', data: { turn, reason: { kind: configured ?? 'completed' } } })
+  }
+
+  const runTurn = (): void => {
+    const turn = messages.length
+    push({ type: 'turn/start', data: { turn } })
+    push({ type: 'step/start', data: { turn, step: 1 } })
+    push({ type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text: 'hel' } } })
+    push({ type: 'tool/call', data: { callId: 'c1', name: 'mcp__rea__strings', arguments: '{"limit":2}' } })
+    push({
+      type: 'tool/result',
+      data: {
+        message: {
+          content: [
+            {
+              type: 'tool-result',
+              ...(options.omitResultCallId === true ? {} : { toolCallId: 'c1' }),
+              isError: false,
+              content: [{ type: 'text', text: 'two strings' }],
+            },
+          ],
+        },
+      },
+    })
+    push({ type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text: 'lo' } } })
+    push({
+      type: 'assistant/message',
+      data: {
+        message: {
+          content: [
+            { type: 'reasoning', text: 'internal plan must not leak' },
+            { type: 'text', text: 'hello' },
+          ],
+        },
+        usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 90 },
+      },
+    })
+    push({ type: 'request/context', data: { contextWindow: 1000 } })
+    push({ type: 'step/end', data: { turn, step: 1 } })
+    endTurn(turn)
+  }
+
   const agent: AgentLike = {
     status: 'idle',
     session,
     followup(message) {
       messages.push(message)
-      const turn = messages.length
-      push({ type: 'turn/start', data: { turn } })
-      push({ type: 'step/start', data: { turn, step: 1 } })
-      push({ type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text: 'hel' } } })
-      push({ type: 'tool/call', data: { callId: 'c1', name: 'mcp__rea__strings', arguments: '{"limit":2}' } })
-      push({
-        type: 'tool/result',
-        data: {
-          message: {
-            content: [
-              {
-                type: 'tool-result',
-                ...(options.omitResultCallId === true ? {} : { toolCallId: 'c1' }),
-                isError: false,
-                content: [{ type: 'text', text: 'two strings' }],
-              },
-            ],
-          },
-        },
-      })
-      push({ type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text: 'lo' } } })
-      push({
-        type: 'assistant/message',
-        data: {
-          message: {
-            content: [
-              { type: 'reasoning', text: 'internal plan must not leak' },
-              { type: 'text', text: 'hello' },
-            ],
-          },
-          usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 90 },
-        },
-      })
-      push({ type: 'request/context', data: { contextWindow: 1000 } })
-      push({ type: 'step/end', data: { turn, step: 1 } })
-      push({ type: 'turn/end', data: { turn } })
+      if (options.holdTurn === true) pendingTurn = runTurn
+      else runTurn()
     },
     inject(message) {
       injected.push(message)
@@ -101,11 +133,13 @@ function makeHarness(options: { resumeFails?: boolean; holdIdle?: boolean; expos
 
   /** Simulates the Harness calling setup with a real scoped context. */
   const install = (setup: ((ctx: AgentSetupContext) => void) | undefined): void => {
+    const on = ((name: string, fn: unknown) => {
+      if (name === 'session/event') listener = fn as (session: unknown, event: unknown) => void
+      if (name === 'agent/error') errorListener = fn as (payload: { error?: unknown }) => void
+      return () => {}
+    }) as unknown as AgentSetupContext['on']
     setup?.({
-      on: (_name, fn) => {
-        listener = fn
-        return () => {}
-      },
+      on,
       systemPrompt: { section: () => () => {} },
     })
   }
@@ -139,7 +173,11 @@ function makeHarness(options: { resumeFails?: boolean; holdIdle?: boolean; expos
     get cancelled() {
       return cancelled
     },
-    release: () => releaseIdle?.(),
+    release: () => {
+      pendingTurn?.()
+      pendingTurn = null
+      releaseIdle?.()
+    },
   }
 }
 
@@ -273,7 +311,7 @@ describe('runAgentTurn', () => {
   })
 
   it('rejects a second concurrent turn and a missing factory', async () => {
-    const harness = makeHarness({ holdIdle: true })
+    const harness = makeHarness({ holdIdle: true, holdTurn: true })
     const first = runAgentTurn(harness.factory, {
       conversationId: 'c-busy',
       message: 'one',
@@ -299,7 +337,7 @@ describe('runAgentTurn', () => {
   })
 
   it('cancels the agent and surfaces CANCELED when the stream aborts', async () => {
-    const harness = makeHarness({ holdIdle: true })
+    const harness = makeHarness({ holdIdle: true, holdTurn: true })
     const controller = new AbortController()
     const run = runAgentTurn(harness.factory, {
       conversationId: 'c-abort',
@@ -313,6 +351,27 @@ describe('runAgentTurn', () => {
     expect(harness.cancelled).toBe(1)
   })
 
+  it('cancels one turn through the cancel endpoint and releases the conversation', async () => {
+    const harness = makeHarness({ holdTurn: true })
+    const first = runAgentTurn(harness.factory, {
+      conversationId: 'c-remote-cancel',
+      message: 'long',
+      model: { provider: 'p', model: 'm' },
+    })
+    expect(cancelAgentTurn('c-remote-cancel')).toBe(true)
+    await expect(first).rejects.toMatchObject({ code: ERROR_CODES.CANCELED })
+    expect(harness.cancelled).toBe(1)
+    expect(cancelAgentTurn('c-remote-cancel')).toBe(false)
+
+    const secondHarness = makeHarness()
+    const second = await runAgentTurn(secondHarness.factory, {
+      conversationId: 'c-remote-cancel',
+      message: 'again',
+      model: { provider: 'p', model: 'm' },
+    })
+    expect(second.reply).toBe('hello')
+  })
+
   it('disposes live handles', async () => {
     const harness = makeHarness()
     await runAgentTurn(harness.factory, {
@@ -322,5 +381,60 @@ describe('runAgentTurn', () => {
     })
     await disposeAgents()
     expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces turn/end error, quarantines the handle, and lets the next turn run', async () => {
+    const harness = makeHarness({ turnReasonAt: { turn: 1, reason: 'error' } })
+    await expect(
+      runAgentTurn(harness.factory, {
+        conversationId: 'c-turn-error',
+        message: 'one',
+        model: { provider: 'p', model: 'm' },
+      }),
+    ).rejects.toMatchObject({ code: ERROR_CODES.PROVIDER_ERROR, message: 'provider exploded（AUTH）' })
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+
+    const second = await runAgentTurn(harness.factory, {
+      conversationId: 'c-turn-error',
+      message: 'two',
+      model: { provider: 'p', model: 'm' },
+    })
+    expect(second.reply).toBe('hello')
+    expect(harness.resumed).toBe(2)
+  })
+
+  it('fails fast on agent/error without waiting for a turn boundary', async () => {
+    const harness = makeHarness({ agentError: new Error('tool bridge died'), agentErrorWithoutTurnEnd: true })
+    await expect(
+      runAgentTurn(harness.factory, {
+        conversationId: 'c-agent-error',
+        message: 'one',
+        model: { provider: 'p', model: 'm' },
+        turnTimeoutMs: 10_000,
+      }),
+    ).rejects.toMatchObject({ code: ERROR_CODES.PROVIDER_ERROR, message: 'tool bridge died' })
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('times out a silent turn, releases the conversation, and accepts the next turn', async () => {
+    const harness = makeHarness({ holdIdle: true, holdTurn: true })
+    const first = runAgentTurn(harness.factory, {
+      conversationId: 'c-timeout',
+      message: 'one',
+      model: { provider: 'p', model: 'm' },
+      turnTimeoutMs: 25,
+    })
+    await expect(first).rejects.toMatchObject({ code: ERROR_CODES.TIMEOUT })
+    expect(harness.cancelled).toBe(1)
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+
+    const second = runAgentTurn(harness.factory, {
+      conversationId: 'c-timeout',
+      message: 'two',
+      model: { provider: 'p', model: 'm' },
+      turnTimeoutMs: 10_000,
+    })
+    setTimeout(() => harness.release(), 20)
+    await expect(second).resolves.toMatchObject({ reply: 'hello' })
   })
 })

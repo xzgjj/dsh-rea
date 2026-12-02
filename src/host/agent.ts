@@ -9,10 +9,18 @@
  * projection, and the run-level accounting the page displays.
  *
  * Failure surfaces:
- * - `PROVIDER_ERROR` — no agent factory, no model route, or the Harness refuses
- *   to create/resume the session.
+ * - `PROVIDER_ERROR` — no agent factory, no model route, the Harness refuses
+ *   to create/resume the session, or the turn ends with an error reason.
+ * - `TIMEOUT` — no `turn/end` arrived before the turn watchdog expired.
  * - `CANCELED` — the browser aborted the stream or another turn already owns
  *   the conversation.
+ *
+ * Completion is keyed to the durable `turn/end` boundary (plus `agent/error`
+ * and a watchdog), never to a bare `whenIdle()`. The Harness README is explicit
+ * that `whenIdle()` observes whole-agent quiescence and does not settle any
+ * particular message; waiting on it alone can strand a conversation when a
+ * tool never settles. Any failed, timed-out or canceled turn quarantines the
+ * live handle so the next message starts from a clean agent.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -46,9 +54,18 @@ interface AgentResumeOptions {
   setup?: (agentCtx: AgentSetupContext) => void
 }
 
+/** Payload of the Harness `agent/error` notification. */
+export interface AgentErrorPayload {
+  agent?: unknown
+  turn?: number
+  step?: number
+  error?: unknown
+}
+
 /** Scoped context exposed during setup; only the fields used here are typed. */
 export interface AgentSetupContext {
   on(event: 'session/event', listener: (session: unknown, event: unknown) => void): () => void
+  on(event: 'agent/error', listener: (payload: AgentErrorPayload) => void): () => void
   systemPrompt: {
     section(section: { name: string; order: number; text: string }): () => void
   }
@@ -90,12 +107,15 @@ export interface AgentRunInput {
   onDelta?: (text: string) => void
   onEvent?: (event: RunEvent) => void
   signal?: AbortSignal
+  /** Watchdog bound for one turn; tests shorten it, production uses 20 minutes. */
+  turnTimeoutMs?: number
 }
 
 const MAX_TOKENS = 4096
 const TRACE_LIMIT = 50
 const PREVIEW_LIMIT = 1200
 const CONTEXT_WINDOW_FALLBACK = 128_000
+const TURN_TIMEOUT_MS = 20 * 60 * 1000
 
 const REA_PROMPT = [
   '你在 DSH-REA 工作台内运行，面向逆向工程分析。',
@@ -115,6 +135,10 @@ interface LiveAgent {
   handle: AgentHandleLike
   /** Accumulator for the turn that is currently streaming. */
   current?: RunAccumulator
+  /** Failure signal for the current turn, fed by `agent/error`. */
+  failure?: TurnFailure
+  /** True once the handle was quarantined; never reuse it afterwards. */
+  disposed?: boolean
   /** Counters from finished turns, used when the Host exposes no session log. */
   totals: RunTotals
 }
@@ -132,6 +156,9 @@ const liveAgents = new Map<string, LiveAgent>()
 
 /** Active runs by conversation; one SSE turn at a time. */
 const activeRuns = new Map<string, Promise<ChatResponse>>()
+
+/** Per-run abort handles; the cancel endpoint aborts these instead of dropping the SSE. */
+const runAborts = new Map<string, AbortController>()
 
 /**
  * Run one user turn through the Harness agent loop.
@@ -152,16 +179,42 @@ export function runAgentTurn(factory: AgentFactoryLike | undefined, input: Agent
   if (running !== undefined) {
     return Promise.reject(new ReaError(ERROR_CODES.CANCELED, 'another turn is already running'))
   }
-  const run = executeTurn(factory, input).finally(() => {
+  const controller = new AbortController()
+  const relay = (): void => controller.abort()
+  if (input.signal?.aborted === true) controller.abort()
+  input.signal?.addEventListener('abort', relay, { once: true })
+  runAborts.set(input.conversationId, controller)
+  const run = executeTurn(factory, { ...input, signal: controller.signal }).finally(() => {
+    input.signal?.removeEventListener('abort', relay)
     activeRuns.delete(input.conversationId)
+    runAborts.delete(input.conversationId)
   })
   activeRuns.set(input.conversationId, run)
   return run
 }
 
+/**
+ * Cancel one in-flight turn without closing the SSE stream.
+ *
+ * The page uses this for its own stop button so the Host can finish the turn,
+ * emit a terminal `CANCELED`, and release `activeRuns` before the UI unlocks.
+ *
+ * @param conversationId - conversation whose turn should stop.
+ * @returns true when a run was found and aborted.
+ */
+export function cancelAgentTurn(conversationId: string): boolean {
+  const controller = runAborts.get(conversationId)
+  if (controller === undefined) return false
+  controller.abort()
+  return true
+}
+
 /** Dispose every live handle; called when the plugin fiber unloads. */
 export async function disposeAgents(): Promise<void> {
-  const handles = [...liveAgents.values()].map(entry => entry.handle)
+  const handles = [...liveAgents.values()].map(entry => {
+    entry.disposed = true
+    return entry.handle
+  })
   liveAgents.clear()
   await Promise.allSettled(handles.map(handle => handle.dispose()))
 }
@@ -172,17 +225,28 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   }
   const accumulator = new RunAccumulator(input.onDelta, input.onEvent)
   const live = await ensureAgent(factory, input, accumulator)
+  const failure = new TurnFailure()
+  live.failure = failure
   const abort = () => live.handle.agent.cancel({ kind: 'user' })
   if (aborted(input.signal)) {
     abort()
+    quarantine(input.conversationId)
     throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
   }
   input.signal?.addEventListener('abort', abort, { once: true })
   const startedAt = Date.now()
+  let reason: TurnReason
   try {
     live.handle.agent.followup(userMessage(input.message))
-    await live.handle.agent.whenIdle()
+    reason = await waitForTurn(
+      live.handle.agent,
+      accumulator,
+      failure,
+      input.signal,
+      input.turnTimeoutMs ?? TURN_TIMEOUT_MS,
+    )
   } catch (caught) {
+    quarantine(input.conversationId)
     if (aborted(input.signal)) {
       throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
     }
@@ -190,8 +254,22 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   } finally {
     input.signal?.removeEventListener('abort', abort)
   }
-  if (aborted(input.signal)) {
+  if (reason.kind === 'aborted' || aborted(input.signal)) {
+    quarantine(input.conversationId)
     throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
+  }
+  if (reason.kind === 'error') {
+    quarantine(input.conversationId)
+    throw new ReaError(ERROR_CODES.PROVIDER_ERROR, failureText(reason.error))
+  }
+  if (reason.kind === 'blocked' || reason.kind === 'interrupted') {
+    quarantine(input.conversationId)
+    throw new ReaError(
+      ERROR_CODES.PROVIDER_ERROR,
+      reason.kind === 'blocked'
+        ? 'the agent rejected this turn before entering a model step'
+        : 'the previous turn was interrupted before it finished',
+    )
   }
   const stats = accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals)
   live.totals = addTotals(live.totals, accumulator.turnTotals())
@@ -199,7 +277,11 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   input.onEvent?.({ type: 'stats', stats })
   const reply = accumulator.reply()
   if (reply === '') {
-    throw new ReaError(ERROR_CODES.PROVIDER_ERROR, 'the agent finished without a text reply')
+    quarantine(input.conversationId)
+    throw new ReaError(
+      ERROR_CODES.PROVIDER_ERROR,
+      'the turn ended without assistant text; the model or a tool may have failed silently',
+    )
   }
   return {
     reply,
@@ -210,14 +292,117 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   }
 }
 
+/** Why one durable turn ended, reduced to the fields the page needs. */
+interface TurnReason {
+  kind: 'completed' | 'max-tokens' | 'blocked' | 'interrupted' | 'aborted' | 'error' | 'timeout'
+  error?: unknown
+}
+
+/** Minimal deferred; the tsconfig lib does not include `Promise.withResolvers`. */
+function makeDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+/** Resolves with the `agent/error` payload of the current turn. */
+class TurnFailure {
+  private settled = false
+  private readonly deferred = makeDeferred<unknown>()
+  readonly promise = this.deferred.promise
+
+  record(error: unknown): void {
+    if (this.settled) return
+    this.settled = true
+    this.deferred.resolve(error)
+  }
+}
+
+/**
+ * Wait for one turn to close, not for the whole agent to become quiescent.
+ *
+ * @param agent - live Harness agent.
+ * @param accumulator - per-turn event projector carrying the `turn/end` latch.
+ * @param failure - per-turn `agent/error` latch.
+ * @param signal - browser request signal.
+ * @param timeoutMs - watchdog bound; a silent tool cannot pin the page forever.
+ * @returns the turn reason, or throws `TIMEOUT` after canceling the agent.
+ */
+async function waitForTurn(
+  agent: AgentLike,
+  accumulator: RunAccumulator,
+  failure: TurnFailure,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<TurnReason> {
+  const timeout = makeDeferred<TurnReason>()
+  const timer = setTimeout(() => timeout.resolve({ kind: 'timeout' }), timeoutMs)
+  const canceled = new Promise<TurnReason>(resolve => {
+    if (signal === undefined) return
+    if (signal.aborted) {
+      resolve({ kind: 'aborted' })
+      return
+    }
+    signal.addEventListener('abort', () => resolve({ kind: 'aborted' }), { once: true })
+  })
+  const failed: Promise<TurnReason> = failure.promise.then(error => ({ kind: 'error' as const, error }))
+  try {
+    const winner = await Promise.race([accumulator.ended, failed, canceled, timeout.promise])
+    if (winner.kind === 'timeout') {
+      agent.cancel({ kind: 'user' })
+      throw new ReaError(ERROR_CODES.TIMEOUT, `no turn boundary arrived within ${Math.round(timeoutMs / 1000)}s`)
+    }
+    return winner
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Drop a live handle after a failed turn so the next message starts clean. */
+function quarantine(conversationId: string): void {
+  const live = liveAgents.get(conversationId)
+  if (live === undefined) return
+  live.disposed = true
+  liveAgents.delete(conversationId)
+  void live.handle.dispose().catch(() => {
+    /* a stuck tool must not keep the page locked */
+  })
+}
+
+/** Human-readable failure from an `agent/error` payload or `turn/end.error`. */
+function failureText(error: unknown): string {
+  if (error instanceof Error && error.message.trim() !== '') return error.message
+  if (isRecord(error)) {
+    const message = stringField(error, 'message')
+    const code = stringField(error, 'code')
+    const status = numberField(error, 'status')
+    if (message !== null && message.trim() !== '') {
+      const suffix = [
+        code === null || code === 'UNKNOWN' ? null : code,
+        status === null ? null : `HTTP ${status}`,
+      ].filter((item): item is string => item !== null)
+      return suffix.length === 0 ? message : `${message}（${suffix.join(' · ')}）`
+    }
+  }
+  const text = String(error)
+  return text === '[object Object]' ? 'unknown agent failure' : text
+}
+
 async function ensureAgent(
   factory: AgentFactoryLike,
   input: AgentRunInput,
   accumulator: RunAccumulator,
 ): Promise<LiveAgent> {
   const cached = liveAgents.get(input.conversationId)
-  if (cached !== undefined && cached.handle.agent.status !== 'disposed') {
+  if (
+    cached !== undefined &&
+    cached.disposed !== true &&
+    cached.handle.agent.status !== 'disposed'
+  ) {
     cached.current = accumulator
+    cached.failure = undefined
     return cached
   }
 
@@ -230,6 +415,9 @@ async function ensureAgent(
       registerWebTools(agentCtx)
       agentCtx.on('session/event', (_session, event) => {
         liveAgents.get(input.conversationId)?.current?.observe(event)
+      })
+      agentCtx.on('agent/error', payload => {
+        liveAgents.get(input.conversationId)?.failure?.record(payload.error)
       })
     },
   }
@@ -283,6 +471,9 @@ class RunAccumulator {
   private liveCacheRead = 0
   private latestInput = 0
   private contextWindow: number | null = null
+  private readonly endDeferred = makeDeferred<TurnReason>()
+  /** Durable `turn/end` latch for the current turn. */
+  readonly ended = this.endDeferred.promise
 
   constructor(
     private readonly onDelta?: (text: string) => void,
@@ -299,6 +490,7 @@ class RunAccumulator {
     if (type === 'turn/start' || type === 'turn/end') {
       const turn = numberField(data, 'turn') ?? 0
       if (type === 'turn/start') this.liveTurns += 1
+      if (type === 'turn/end') this.endDeferred.resolve(turnReason(data))
       this.emit?.({ type: 'turn', turn, phase: type === 'turn/start' ? 'start' : 'end' })
       return
     }
@@ -460,6 +652,26 @@ class RunAccumulator {
       durationMs,
       tokensPerSecond: Math.round(outputTokens / seconds),
     }
+  }
+}
+
+/** Read a durable `turn/end.reason` without importing the Harness type. */
+function turnReason(data: Record<string, unknown>): TurnReason {
+  const reason = recordField(data, 'reason')
+  const kind = reason === null ? null : stringField(reason, 'kind')
+  switch (kind) {
+    case 'error':
+      return { kind: 'error', error: reason === null ? undefined : reason.error }
+    case 'aborted':
+      return { kind: 'aborted' }
+    case 'blocked':
+      return { kind: 'blocked' }
+    case 'interrupted':
+      return { kind: 'interrupted' }
+    case 'max-tokens':
+      return { kind: 'max-tokens' }
+    default:
+      return { kind: 'completed' }
   }
 }
 

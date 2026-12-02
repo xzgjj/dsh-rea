@@ -27,7 +27,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "verify": "node lib/cli.js verify",
-    "ci": "npm run typecheck && npm run test && npm run build && npm run verify"
+    "ci:typecheck": "npm run typecheck",
+    "ci:test": "npm run test",
+    "ci:build": "npm run build",
+    "ci:verify": "npm run verify",
+    "ci:fast": "npm run ci:typecheck && npm run ci:test",
+    "ci": "npm run ci:fast && npm run ci:build && npm run ci:verify"
   },
   "dsh": {
     "bundle": {

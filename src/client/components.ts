@@ -36,6 +36,7 @@ import {
 import {
   ApiError,
   addWorkspace,
+  cancelChatTurn,
   cancelJob,
   chatStream,
   clearHistory,
@@ -330,6 +331,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [input, setInput] = React.useState('')
     const [live, setLive] = React.useState('')
     const [sending, setSending] = React.useState(false)
+    const [stopping, setStopping] = React.useState(false)
+    const [view, setView] = React.useState<'chat' | 'run' | 'records'>('chat')
     const [runStats, setRunStats] = React.useState<RunStats | null>(null)
     const [trace, setTrace] = React.useState<ToolTrace[]>([])
     const [planOnly, setPlanOnly] = React.useState(false)
@@ -340,6 +343,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [job, setJob] = React.useState<JobView | null>(null)
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
+    const [notice, setNotice] = React.useState<string | null>(null)
     const [picker, setPicker] = React.useState<{ dir: string; view: DirView | null; drives: DriveListView | null; loading: boolean } | null>(null)
     const [conversations, setConversations] = React.useState<ConversationSummary[]>([])
     const [conversationId, setConversationId] = React.useState('')
@@ -364,11 +368,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [searching, setSearching] = React.useState(false)
     const [recordId, setRecordId] = React.useState('')
     const abortRef = React.useRef<AbortController | null>(null)
+    const stopRequestedRef = React.useRef(false)
     const scrollRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
-    const groups = groupByWorkspace(conversations, workspaces)
+    const groups = groupByWorkspace(collapseEmptyConversations(conversations, conversationId), workspaces)
     const records = conversationRecords(turns)
     const selectedRecord = records.find(record => record.id === recordId) ?? null
 
@@ -403,12 +408,18 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       if (node !== null) node.scrollTop = node.scrollHeight
     }, [turns.length, live, job?.state, busy])
 
+    React.useEffect(() => {
+      const node = scrollRef.current
+      if (node !== null) node.scrollTop = view === 'chat' ? node.scrollHeight : 0
+    }, [view])
+
     function applyHistory(view: ChatHistoryView): void {
       setTurns(view.turns)
       setConversations(view.conversations)
       setConversationId(view.conversationId)
       setWorkspace(view.workspace)
       setWorkspaces(view.workspaces)
+      setNotice(null)
       const last = [...view.turns].reverse().find(turn => turn.role === 'assistant')
       setRunStats(last?.stats ?? null)
       setTrace(last?.trace ?? [])
@@ -622,13 +633,21 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     async function send(): Promise<void> {
       const text = input.trim()
-      if (text === '' || sending || busy) return
+      if (text === '' || sending || stopping || busy) return
       setInput('')
       setSending(true)
+      setStopping(false)
+      stopRequestedRef.current = false
       setError(null)
+      setNotice(null)
       setLive('')
       setRunStats(null)
       setTrace([])
+      const pendingId = `pending-${Date.now()}`
+      setTurns(previous => [
+        ...previous,
+        { id: pendingId, role: 'user', text, at: Date.now() },
+      ])
       const controller = new AbortController()
       abortRef.current = controller
       try {
@@ -669,7 +688,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         const stored = response.turns
         if (stored === undefined) {
           setTurns(previous => [
-            ...previous,
+            ...previous.filter(turn => turn.id !== pendingId),
             { id: `local-${previous.length}`, role: 'user', text, at: Date.now() },
             {
               id: `local-${previous.length + 1}`,
@@ -680,7 +699,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             },
           ])
         } else {
-          setTurns(previous => [...previous, ...stored])
+          setTurns(stored)
         }
         if (response.conversationId !== undefined) setConversationId(response.conversationId)
         void getHistory(deps.fetchImpl, response.conversationId)
@@ -722,27 +741,48 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         if (nextProvider.trim() !== '') request.provider = nextProvider.trim()
         await runJob(request)
       } catch (caught) {
-        if (caught instanceof ApiError && caught.code === 'CANCELED') {
-          setError(tr('chat.stopped'))
+        const canceled =
+          (caught instanceof ApiError && caught.code === 'CANCELED') || controller.signal.aborted
+        if (canceled) {
+          setError(null)
+          setNotice(stopRequestedRef.current ? tr('chat.stopped') : tr('chat.busy'))
         } else {
           setError(tr('chat.error', { message: messageOf(caught) }))
         }
+        setInput(current => (current.trim() === '' ? text : current))
       } finally {
         abortRef.current = null
+        stopRequestedRef.current = false
+        setStopping(false)
         setLive('')
         setSending(false)
       }
     }
 
     function stop(): void {
-      abortRef.current?.abort()
+      if (sending) {
+        stopRequestedRef.current = true
+        setStopping(true)
+      }
+      if (sending && !busy) {
+        // Keep the SSE open so the Host can settle the turn and emit CANCELED.
+        if (conversationId === '') abortRef.current?.abort()
+        else {
+          void cancelChatTurn(deps.fetchImpl, conversationId)
+            .then(result => {
+              if (!result.canceled) abortRef.current?.abort()
+            })
+            .catch(() => abortRef.current?.abort())
+        }
+      } else {
+        abortRef.current?.abort()
+      }
       const current = job
       if (current !== null && !isFinished(current)) {
         void cancelJob(deps.fetchImpl, current.id)
           .then(done => setJob(done))
           .catch(() => {})
       }
-      setSending(false)
     }
 
     async function clear(): Promise<void> {
@@ -818,17 +858,14 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const active = busy || sending
     const result = job?.result
 
-    const thread = h(
-      'section',
-      { className: 'drea-thread' },
-        h(
-        'div',
-        {
-          className: 'drea-thread-scroll',
-          ref: (node: HTMLElement | null) => {
-            scrollRef.current = node
-          },
+    const chatScroll = h(
+      'div',
+      {
+        className: 'drea-thread-scroll',
+        ref: (node: HTMLElement | null) => {
+          scrollRef.current = node
         },
+      },
         turns.length === 0 && live === ''
           ? h(
               'div',
@@ -873,11 +910,27 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 ? null
                 : h(JobCard, { job, result, onCancel: stop }),
             ),
-      ),
-      error === null ? null : h('p', { className: 'drea-error drea-thread-error' }, error),
-      h(
-        'div',
-        { className: 'drea-composer' },
+      )
+    const noticeBanner =
+      notice === null
+        ? null
+        : h(
+            'div',
+            { className: 'drea-notice drea-thread-notice', role: 'status' },
+            h('span', { className: 'drea-notice-text' }, notice),
+          )
+    const errorBanner =
+      error === null
+        ? null
+        : h(
+            'div',
+            { className: 'drea-error drea-thread-error', role: 'alert' },
+            h('span', { className: 'drea-error-title' }, tr('chat.failed')),
+            h('span', { className: 'drea-error-text' }, error),
+          )
+    const composer = h(
+      'div',
+      { className: 'drea-composer' },
         h(
           'div',
           { className: 'drea-composer-box' },
@@ -951,29 +1004,43 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             { className: 'drea-composer-bar' },
             h(
               'div',
-              { className: 'drea-toolbar' },
-              sending ? h('span', { className: 'drea-hint' }, tr('chat.thinking')) : null,
+              { className: 'drea-composer-hint' },
+              sending
+                ? stopping
+                  ? tr('chat.stopping')
+                  : tr('chat.thinking')
+                : busy
+                  ? tr('analyze.running')
+                  : null,
+            ),
+            h(
+              'div',
+              { className: 'drea-composer-actions' },
               active
                 ? h('button', { type: 'button', className: 'drea-btn', onClick: stop }, tr('analyze.cancel'))
                 : h(
                     'button',
                     {
                       type: 'button',
-                      className: 'drea-btn drea-btn-primary',
+                      className: 'drea-btn drea-btn-primary drea-send',
                       onClick: () => void send(),
-                      disabled: input.trim() === '' || busy,
+                      disabled: input.trim() === '' || busy || stopping,
                     },
                     tr('chat.send'),
                   ),
             ),
           ),
         ),
-      ),
-    )
+      )
 
-    const rail = h(
-      'aside',
-      { className: 'drea-rail' },
+    const runPanel = h(
+      'div',
+      {
+        className: `drea-run-panel is-${view}`,
+        ref: (node: HTMLElement | null) => {
+          scrollRef.current = node
+        },
+      },
       h(
         'div',
         { className: 'drea-rail-head' },
@@ -1205,11 +1272,43 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           type: 'button',
           className: 'drea-btn drea-clear',
           onClick: () => void clear(),
-          disabled: sending || busy,
+          disabled: sending || busy || stopping,
         },
         tr('history.clear'),
       ),
       h('p', { className: 'drea-hint drea-rail-foot' }, tr('rail.foot')),
+    )
+
+    const viewTabs: Array<{ id: 'chat' | 'run' | 'records'; label: string }> = [
+      { id: 'chat', label: tr('view.chat') },
+      { id: 'run', label: tr('view.run') },
+      { id: 'records', label: tr('view.records') },
+    ]
+    const thread = h(
+      'section',
+      { className: `drea-thread is-view-${view}` },
+      h(
+        'div',
+        { className: 'drea-view-tabs', role: 'tablist' },
+        ...viewTabs.map(tab =>
+          h(
+            'button',
+            {
+              key: tab.id,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': view === tab.id,
+              className: view === tab.id ? 'drea-view-tab is-active' : 'drea-view-tab',
+              onClick: () => setView(tab.id),
+            },
+            tab.label,
+          ),
+        ),
+      ),
+      view === 'chat' ? chatScroll : runPanel,
+      noticeBanner,
+      errorBanner,
+      composer,
     )
 
     const workspaceDrawer = props.workspaceOpen
@@ -1259,6 +1358,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 ),
               ),
               h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-ws-newchat',
+                  onClick: () => void newConversation(),
+                  disabled: sending || busy || stopping,
+                },
+                `＋ ${tr('workspace.newChat')}`,
+              ),
+              h(
                 'div',
                 { className: 'drea-ws-search' },
                 h('input', {
@@ -1291,16 +1400,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                           ),
                         ),
                   ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'drea-ws-newchat',
-                  onClick: () => void newConversation(),
-                  disabled: sending || busy,
-                },
-                `＋ ${tr('workspace.newChat')}`,
-              ),
               h('div', { className: 'drea-ws-sep', role: 'separator' }),
               groups.length === 0
                 ? h('p', { className: 'drea-empty' }, tr('workspace.empty'))
@@ -1340,7 +1439,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                               title: tr('workspace.newChatHere'),
                               'aria-label': `${tr('workspace.newChatHere')}: ${group.name}`,
                               onClick: () => void newConversation(group.workspace),
-                              disabled: sending || busy,
+                              disabled: sending || busy || stopping,
                             },
                             '＋',
                           ),
@@ -1549,7 +1648,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     return h(
       'div',
       { className: 'drea-chat-page' },
-      h('div', { className: 'drea-chat-body' }, thread, rail),
+      h('div', { className: 'drea-chat-body' }, thread),
       workspaceDrawer,
       contextMenu,
       dialogModal,
@@ -2200,6 +2299,34 @@ function oneLine(text: string, limit = 92): string {
 }
 
 /** Group conversations by workspace, preserving explicit empty workspaces. */
+/**
+ * Keep at most one untouched “新对话” entry in the workspace list.
+ *
+ * A draft is an empty conversation still carrying the default title. Only the
+ * active draft (or the newest one) stays visible; older empty twins created by
+ * repeated clicks must not stack under the groups.
+ *
+ * @param items - rail summaries.
+ * @param activeId - currently open conversation.
+ * @returns the same list with surplus empty drafts removed.
+ */
+export function collapseEmptyConversations(
+  items: ConversationSummary[],
+  activeId = '',
+): ConversationSummary[] {
+  const drafts = items.filter(
+    item => item.turnCount === 0 && item.title === '新对话' && !item.archived,
+  )
+  if (drafts.length <= 1) return items
+  const keep =
+    drafts.find(item => item.id === activeId) ??
+    [...drafts].sort((left, right) => right.updatedAt - left.updatedAt)[0]
+  if (keep === undefined) return items
+  return items.filter(
+    item => !(item.turnCount === 0 && item.title === '新对话' && !item.archived) || item.id === keep.id,
+  )
+}
+
 export function groupByWorkspace(
   items: ConversationSummary[],
   workspaces: string[] = [],

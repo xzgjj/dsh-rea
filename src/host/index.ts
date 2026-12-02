@@ -32,7 +32,7 @@ import {
 } from '../shared/contract.js'
 import { detectTargetKind, validateTargetInput } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
-import { disposeAgents, runAgentTurn, type AgentFactoryLike } from './agent.js'
+import { cancelAgentTurn, disposeAgents, runAgentTurn, type AgentFactoryLike } from './agent.js'
 import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
 import { pickFolder, type NativeDirectoryPicker } from './folder-picker.js'
@@ -207,6 +207,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
         signal: hooks.signal,
       })
     },
+    cancelChat: conversationId => cancelAgentTurn(conversationId),
     history: store,
     listDir: inspectDirectory,
     listDrives: inspectDrives,
