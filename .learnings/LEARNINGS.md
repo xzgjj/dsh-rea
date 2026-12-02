@@ -59,3 +59,25 @@
 
 - 桌面重启后 GUI URL 从 63790 变为 59736 之类；验证时先看运行时给的 URL，不要假定端口。
 
+## LRN-20261202-010 /rea/api 必须自带浏览器信任栅栏
+
+- DSH webserver 本身无认证，只对 `/api` 加了 Host/Origin 栅栏；插件路由不继承。
+- 做法：`src/host/request-trust.ts` 复刻 loopback Host + sec-fetch-site + Origin 同源校验；
+  实测外域 Host / cross-site / Origin:null 均 403，loopback 200。前提是 DSH 只绑 loopback。
+
+## LRN-20261202-011 413 不能先 destroy 请求
+
+- 超限先 `req.destroy()` 再回包 → 客户端只会看到 ECONNRESET，413 送不到。
+- 做法：先写 413（`connection: close`）再 `req.resume()` 排水；HTTP 集成测试覆盖。
+
+## LRN-20261202-012 MCP 挂载要按 generation 串行
+
+- 重启与在途 import 竞态会造成重复挂载、旧句柄丢失、状态被迟到结果覆盖。
+- 做法：MountState 带 generation，mount/unmount 递增；迟到的 import 发现代次不符即丢弃；
+  重启在 Host 侧排队；UI 重启按钮 disabled。
+
+## LRN-20261202-013 运行时缓存与“重新检查”
+
+- 30s 运行时缓存让“重新检查”名不副实；`GET /status?refresh=1` 强制刷新，restart 在 finally 清缓存。
+
+
