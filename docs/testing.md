@@ -45,7 +45,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 42 文件 / 295 用例
+npm run test        # vitest run，当前 43 文件 / 305 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -116,7 +116,7 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：42 文件 / 295 例（2026-12-03 stage-14）。**
+**全量 `npm run test`：43 文件 / 305 例（2026-12-03 stage-15）。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；
@@ -124,7 +124,8 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
   `plan.test.ts` 4 例（含自定义 `mcpServerName`）；`verify.test.ts` 6 例（完整 bundle、缺 icon/lib、
   `requireBuild=false`、产物过期、locale 键不一致）；`version.test.ts` 1 例。
 - 路由与错误映射：`routes.test.ts` 26 例（含 `ENGINE_MISSING` 显式 Ghidra 缺失 503）；
-  契约/结果/命令/目标：`contract 10 + result 9 + commands 7 + target 8 = 34 例`。
+  `analysis.test.ts` 10 例（目标归一/缺失/目录、selector、probe 失败、Node 不兼容、显式 Ghidra、
+  成功执行与准备失败不执行）；契约/结果/命令/目标：`contract 10 + result 9 + commands 7 + target 8 = 34 例`。
 - 持久化：`history.test.ts` 19 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化、损坏文件
   隔离副本）。
 - 原生目录：`folder-picker.test.ts` 8 例（Harness native 优先、取消、capability 抛错回退、Electron、

@@ -137,6 +137,7 @@ See [docs/CLI.md](docs/CLI.md) for all flags.
 ```
 src/shared    Pure functions and contracts: contract version, DTOs, commands, target resolution, activity projection
 src/host      Host half: config, runtime probe, jobs, history, MCP mount, /rea/api routes
+src/host/analysis.ts  Analysis orchestration shared by HTTP and CLI
 src/host/rea-adapter.ts   REA CLI adapter boundary (version range, command mapping)
 src/client    Sidebar entry + full-page workbench (chat / trajectory / stats)
 src/cli       Operations CLI (doctor / verify / plan / analyze / catalog)

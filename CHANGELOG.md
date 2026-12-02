@@ -17,6 +17,12 @@ changes that do not alter the plugin protocol.
 
 ### Changed
 
+- Analysis preparation (target, selector, runtime and explicit-engine checks) is
+  now owned by `src/host/analysis.ts`; both `POST /rea/api/jobs` and
+  `dsh-rea analyze` call `prepareJob`, so the two paths share one error order.
+- CLI contract is frozen in `docs/CLI.md` §9: entry mode, exit codes 0–5,
+  `--json` as a boolean flag, package-rooted `verify`, missing `Content-Type`
+  compatibility and config precedence.
 - Bundle verification is anchored to the installed package root, requires build
   outputs, checks source/build freshness, locale key parity and `files` entries.
 - Build writes to `.lib-staging/` and swaps `lib/` only after all three esbuild

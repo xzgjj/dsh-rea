@@ -138,6 +138,7 @@ node lib/cli.js catalog    # 列出可用工具/命令
 ```
 src/shared    纯函数与契约：契约版本、DTO、命令、目标解析、活动投影
 src/host      Host 半：配置、运行时探测、任务、历史、MCP 挂载、/rea/api 路由
+src/host/analysis.ts 分析编排：目标/参数/运行时校验，HTTP 与 CLI 共用
 src/host/rea-adapter.ts   REA CLI 适配边界（版本范围、命令映射）
 src/client    左栏入口 + 整页工作台（对话 / 轨迹 / 统计）
 src/cli       运维 CLI（doctor / verify / plan / analyze / catalog）

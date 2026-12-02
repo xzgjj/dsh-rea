@@ -192,3 +192,19 @@ node bin/dsh-rea.mjs verify
 | 3 | 运行时就绪检查失败（Node/REA/引擎） |
 | 4 | 目标路径非法或不存在 |
 | 5 | 分析失败（REA 返回错误或超时） |
+
+## 9. 冻结口径（stage-15）
+
+本节是 CLI 对外契约的冻结基线；改动需同时改 `CONTRACT.md`、本文件与测试。
+
+| 项目 | 冻结值 | 说明 |
+|---|---|---|
+| 入口 | `node bin/dsh-rea.mjs <cmd>` | `lib/cli.js` 只是构建产物，不作为文档入口 |
+| 全局开关 | `--help` / `--version` | 布尔开关，退出 0，不消费后一个参数 |
+| JSON 输出 | `--json` | 布尔开关；stdout 单行 JSON，诊断走 stderr |
+| 退出码 | `0..5` | 不新增 6；未知异常统一 5；配置读取/解析失败归 2（用法/配置） |
+| `verify` 包根 | 由模块位置推导 | 不新增 `--root`；CI 在包根执行，安装包无 `src` 时跳过新鲜度 |
+| `Content-Type` 缺省 | 放行 | 仅 loopback 受信入口；兼容本地脚本，不改为 400 |
+| 配置优先级 | 参数 → `DSH_REA_*` → `--config` → 默认 | 见 §4，不读取 DSH profile |
+| folder-picker env | `DREA_PICK_START` 仅内部 | 不作为公开 CLI 环境变量；不扩大宿主 env 透传 |
+| 版本 | `0.1.0` / contract v8 | `--version` 与 `package.json` 同源 |

@@ -8,12 +8,13 @@
 | adapter | `src/host/rea-adapter.ts` | 唯一知道 REA 版本范围与命令映射的边界 | shared |
 | host | `src/host` | 配置解析、运行时探测、任务管理、MCP 挂载、`/rea/api/*` 路由、错误边界 | Node 内置 + shared + adapter |
 | client | `src/client` | 左栏入口 + 整页工作台（React 由宿主注入） | shared（打包内联） |
-| cli | `src/cli` | 运维 CLI（doctor/verify/plan/analyze/catalog） | Node 内置 + shared + host 的 config/exec/runtime/rea-adapter（现状；下沉到 adapter 见 HANDOFF 后续项） |
+| cli | `src/cli` | 运维 CLI（doctor/verify/plan/analyze/catalog） | Node 内置 + shared + host 的无状态装配（`analysis`/`config`/`runtime`） |
 
 规则：
 - shared 不导入 host/client/cli；host 不导入 client；client 不直接执行进程。
-- cli 只复用 host 的**无状态装配**（config 默认值、`childEnvironment`、`probeRuntime`、REA 映射），
-  不得导入路由/JobManager/MCP 挂载这类有生命周期状态的 host 模块；新增此类依赖必须在评审中说明。
+- analyze 的目标、参数、运行时与显式引擎检查只在 `host/analysis.ts` 维护；HTTP 路由与 CLI
+  都调用 `prepareJob`，CLI 只做退出码与文本呈现。CLI 不得导入路由、`JobManager`、MCP 挂载
+  这类有生命周期状态的 host 模块。
 - 外部接口（HTTP 路由、CLI 命令、config schema）只在 `docs/CONTRACT.md` 定义，代码实现与文档同改。
 - REA CLI 的差异（命令、参数、退出码、输出形态）只允许出现在 `rea-adapter.ts`、`shared/commands.ts`、
   `shared/result.ts`；版本与适配策略见 `docs/COMPAT.md`。
@@ -23,9 +24,11 @@
 
 ```
 Client 工作台 --fetch /rea/api/*--> Host 路由
-Host 路由 --> JobManager --> rea-adapter（命令映射）
-                               └─ spawn(node, reaScript, args, env) --> stdout JSON
-Host 路由 --> mcpManager / 工具注册表 / 文件系统探测
+Host 路由 --> prepareJob（target/args/runtime/engine）
+             ├─ JobManager --> rea-adapter（命令映射）
+             │                 └─ spawn(node, reaScript, args, env) --> stdout JSON
+             └─ mcpManager / 工具注册表 / 文件系统探测
+CLI analyze --> prepareJob（同一校验顺序）--> exec --> spawn(...)
 Host apply --> mountMcpClient(ctx)
                 └─ 动态 import <profile 或安装目录>/@deepseek-ai/dsh-mcp-client
                    └─ ctx.plugin(...) 挂载 stdio MCP（工具名 mcp__rea__<tool>）
@@ -56,6 +59,6 @@ disabled（高优先级层覆盖），行方案无法生效；插件内部挂载
 
 ## 快照与回溯
 
-- git 提交按阶段打 tag（`stage-0` … `stage-6`），回滚 `git checkout <tag>`。
+- git 提交按阶段打 tag（`stage-0` … `stage-14`），回滚 `git checkout <tag>`。
 - 安装态回滚：插件页卸载 bundle，或恢复 profile 备份。
 - 详见 `docs/ROLLBACK.md`。
