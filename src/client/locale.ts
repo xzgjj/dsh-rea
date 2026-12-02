@@ -15,6 +15,12 @@ export const EN = {
     detail: 'docs/DETAIL.md',
   },
   tab: { label: 'REA workbench' },
+  tabs: {
+    chat: 'Conversation',
+    jobs: 'Recent jobs',
+    engines: 'Engines & runtime',
+    catalog: 'Tools',
+  },
   status: {
     title: 'Status',
     connected: 'MCP connected',
@@ -79,9 +85,7 @@ export const EN = {
     search: 'Filter tools',
     families: '{count} families',
     empty: 'No tools registered yet.',
-    expand: 'Show {count} tools',
-    collapse: 'Collapse',
-    collapsedHint: '{count} tools available. These tools are also callable from any DSH conversation.',
+    callable: 'These tools are also callable from any DSH conversation.',
   },
   errors: {
     title: 'Diagnostics',
@@ -103,6 +107,12 @@ export const ZH = {
     detail: 'docs/DETAIL.md',
   },
   tab: { label: 'REA 工作台' },
+  tabs: {
+    chat: '对话',
+    jobs: '最近任务',
+    engines: '引擎与运行时',
+    catalog: '工具目录',
+  },
   status: {
     title: '状态',
     connected: 'MCP 已连接',
@@ -165,9 +175,7 @@ export const ZH = {
     search: '筛选工具',
     families: '{count} 个族',
     empty: '暂无已注册工具。',
-    expand: '展开 {count} 个工具',
-    collapse: '收起',
-    collapsedHint: '共 {count} 个工具；这些工具在任意 DSH 对话里也可以直接调用。',
+    callable: '这些工具在任意 DSH 对话里也可以直接调用。',
   },
   errors: {
     title: '诊断',

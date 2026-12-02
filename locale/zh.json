@@ -69,9 +69,7 @@
     "search": "筛选工具",
     "families": "{count} 个族",
     "empty": "暂无已注册工具。",
-    "expand": "展开 {count} 个工具",
-    "collapse": "收起",
-    "collapsedHint": "共 {count} 个工具；这些工具在任意 DSH 对话里也可以直接调用。"
+    "callable": "这些工具在任意 DSH 对话里也可以直接调用。"
   },
   "errors": {
     "title": "诊断",
@@ -82,5 +80,11 @@
     "title": "最近任务",
     "empty": "暂无任务。",
     "refresh": "刷新"
+  },
+  "tabs": {
+    "chat": "对话",
+    "jobs": "最近任务",
+    "engines": "引擎与运行时",
+    "catalog": "工具目录"
   }
 }

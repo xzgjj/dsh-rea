@@ -69,9 +69,7 @@
     "search": "Filter tools",
     "families": "{count} families",
     "empty": "No tools registered yet.",
-    "expand": "Show {count} tools",
-    "collapse": "Collapse",
-    "collapsedHint": "{count} tools available. These tools are also callable from any DSH conversation."
+    "callable": "These tools are also callable from any DSH conversation."
   },
   "errors": {
     "title": "Diagnostics",
@@ -82,5 +80,11 @@
     "title": "Recent jobs",
     "empty": "No jobs yet.",
     "refresh": "Refresh"
+  },
+  "tabs": {
+    "chat": "Conversation",
+    "jobs": "Recent jobs",
+    "engines": "Engines & runtime",
+    "catalog": "Tools"
   }
 }

@@ -37,6 +37,9 @@ import { toolSummary } from './tool-locale.js'
 /** The host-provided React runtime. */
 export type ReactApi = typeof ReactNamespace
 
+/** Workbench tabs; the conversation is the home tab. */
+type TabId = 'chat' | 'jobs' | 'engines' | 'catalog'
+
 /** Translator bound to the plugin namespace. */
 export type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -112,15 +115,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       { className: 'drea-pill' },
       h('span', { className: `drea-dot ${props.tone}` }),
       props.label,
-    )
-  }
-
-  function Stat(props: { label: string; value: string }): ReactElement {
-    return h(
-      'div',
-      { className: 'drea-stat' },
-      h('div', { className: 'drea-stat-k' }, props.label),
-      h('div', { className: 'drea-stat-v' }, props.value),
     )
   }
 
@@ -412,7 +406,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   function Catalog(props: { catalog: CatalogView | null }): ReactElement {
-    const [open, setOpen] = React.useState(true)
     const [filter, setFilter] = React.useState('')
     const families = props.catalog?.families ?? []
     const tools = families.flatMap(family => family.tools)
@@ -429,45 +422,29 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       {
         title: tr('catalog.title'),
         hint: tr('catalog.families', { count: families.length }),
-        actions: h(
-          'div',
-          { className: 'drea-toolbar' },
-          open
-            ? h('input', {
-                className: 'drea-input drea-search',
-                value: filter,
-                placeholder: tr('catalog.search'),
-                onChange: (event: { target: { value: string } }) => setFilter(event.target.value),
-                style: { maxWidth: 180 },
-              })
-            : null,
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'drea-btn',
-              onClick: () => setOpen(value => !value),
-            },
-            open ? tr('catalog.collapse') : tr('catalog.expand', { count: tools.length }),
-          ),
-        ),
+        actions: h('input', {
+          className: 'drea-input drea-search',
+          value: filter,
+          placeholder: tr('catalog.search'),
+          onChange: (event: { target: { value: string } }) => setFilter(event.target.value),
+          style: { maxWidth: 220 },
+        }),
       },
-      open
-        ? visible.length === 0
-          ? h('p', { className: 'drea-empty' }, tr('catalog.empty'))
-          : h(
-              'div',
-              { className: 'drea-list' },
-              ...visible.map(tool =>
-                h(
-                  'div',
-                  { className: 'drea-tool', key: tool.name },
-                  h('span', { className: 'drea-tool-name' }, tool.name),
-                  h('span', { className: 'drea-tool-desc' }, toolSummary(tool.name, tool.summary)),
-                ),
+      h('p', { className: 'drea-hint' }, tr('catalog.callable')),
+      visible.length === 0
+        ? h('p', { className: 'drea-empty' }, tr('catalog.empty'))
+        : h(
+            'div',
+            { className: 'drea-list' },
+            ...visible.map(tool =>
+              h(
+                'div',
+                { className: 'drea-tool', key: tool.name },
+                h('span', { className: 'drea-tool-name' }, tool.name),
+                h('span', { className: 'drea-tool-desc' }, toolSummary(tool.name, tool.summary)),
               ),
-            )
-        : h('p', { className: 'drea-empty' }, tr('catalog.collapsedHint', { count: tools.length })),
+            ),
+          ),
     )
   }
 
@@ -517,6 +494,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [catalog, setCatalog] = React.useState<CatalogView | null>(null)
     const [jobs, setJobs] = React.useState<JobView[]>([])
     const [error, setError] = React.useState<string | null>(null)
+    const [tab, setTab] = React.useState<TabId>('chat')
     const [loading, setLoading] = React.useState(false)
     const [restarting, setRestarting] = React.useState(false)
 
@@ -564,7 +542,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     const mismatch = status !== null && status.contractVersion !== CONTRACT_VERSION
     const mcp = status?.mcp
-    const runtime = status?.runtime
+    const tabs: ReadonlyArray<{ id: TabId; label: string }> = [
+      { id: 'chat', label: tr('tabs.chat') },
+      { id: 'jobs', label: tr('tabs.jobs') },
+      { id: 'engines', label: tr('tabs.engines') },
+      { id: 'catalog', label: tr('tabs.catalog') },
+    ]
     return h(
       'div',
       { className: 'drea-root' },
@@ -599,6 +582,24 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           ),
         ),
       ),
+      h(
+        'div',
+        { className: 'drea-tabs', role: 'tablist' },
+        ...tabs.map(item =>
+          h(
+            'button',
+            {
+              key: item.id,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': tab === item.id ? 'true' : 'false',
+              className: tab === item.id ? 'drea-tab is-active' : 'drea-tab',
+              onClick: () => setTab(item.id),
+            },
+            item.label,
+          ),
+        ),
+      ),
       error === null ? null : h('p', { className: 'drea-error' }, error),
       mismatch
         ? h(
@@ -610,40 +611,18 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             }),
           )
         : null,
-      h(
-        'div',
-        { className: 'drea-stats' },
-        h(Stat, {
-          label: tr('status.title'),
-          value: mcp?.connected === true ? tr('status.connected') : tr('status.disconnected'),
-        }),
-        h(Stat, { label: tr('catalog.title'), value: tr('status.tools', { count: mcp?.toolCount ?? 0 }) }),
-        h(Stat, {
-          label: tr('engine.rea'),
-          value: runtime?.reaVersion === undefined ? '—' : tr('status.reaVersion', { version: runtime.reaVersion }),
-        }),
-        h(Stat, {
-          label: tr('engine.node'),
-          value: runtime?.nodeVersion === undefined ? '—' : tr('status.node', { version: runtime.nodeVersion }),
-        }),
-      ),
-      h(
-        'div',
-        { className: 'drea-grid' },
-        h('div', { className: 'drea-stack' }, h(Analyzer)),
-        h(
-          'div',
-          { className: 'drea-stack' },
-          h(Diagnostics, { jobs, onRefresh: () => void load(true) }),
-          h(Engines, {
-            status,
-            onRefresh: () => void load(true),
-            onRestart: () => void restart(),
-            restarting,
-          }),
-        ),
-      ),
-      h(Catalog, { catalog }),
+      tab === 'chat'
+        ? h(Analyzer)
+        : tab === 'jobs'
+          ? h(Diagnostics, { jobs, onRefresh: () => void load(true) })
+          : tab === 'engines'
+            ? h(Engines, {
+                status,
+                onRefresh: () => void load(true),
+                onRestart: () => void restart(),
+                restarting,
+              })
+            : h(Catalog, { catalog }),
       h('span', { style: visuallyHidden }, 'dsh-rea'),
     )
   }

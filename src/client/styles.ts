@@ -18,6 +18,23 @@ export const WORKBENCH_CSS = `
   line-height: 1.5;
 }
 .drea-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.drea-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--dsw-alias-border-l1); margin-top: -4px; }
+.drea-tab {
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 9px 14px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.drea-tab:hover { color: var(--dsw-alias-label-primary); }
+.drea-tab.is-active {
+  color: var(--dsw-alias-label-primary);
+  border-bottom-color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
 .drea-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .drea-sub { margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .drea-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
