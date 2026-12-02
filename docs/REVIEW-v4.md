@@ -41,6 +41,8 @@
 
 ## 遗留与明确边界
 
+- 工作区管理是插件内复用 DSH 的交互语义（分组、basename、右键菜单），不写 DSH 原生
+  `workspaceRegistry`；插件会话不是 DSH 原生 session，不能直接 `attachSession`。
 - 工作区「删除」不物理删除磁盘目录；避免误删用户文件。
 - 归档会话保留在列表并带 `🗄` 标记，不自动隐藏，以便随时取消归档。
 - 受限终端里 REA Windows 原生自检会因 protected DACL 拒绝访问而失败；示例 exe 的分析必须在 DSH

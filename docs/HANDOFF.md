@@ -128,10 +128,13 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 1. 页面加载时插件停用 → 首次启用仍需刷新一次（boot graph 固定）。
 2. MCP 由 Host 内部挂载（`mcp-mount.ts` 兜底），不额外写 profile MCP 行。
 3. 工作区「移除」是逻辑删除，不物理删除目录。
-4. 归档会话保留在列表并带 `🗄` 标记，便于取消归档。
-5. 受限/沙箱终端里 REA Windows 原生自检会因 protected DACL 失败；示例 exe 分析须从桌面实例或
+4. 工作区管理是**插件内复用 DSH 的交互语义**：按 workspace 路径分组、`basename` 显示、右键
+   重命名/移除、会话置顶/重命名/归档/删除；不写 DSH 原生 `workspaceRegistry`，因为本插件的
+   会话是 `state.json` 里的自有记录，不是 DSH 原生 session，不能直接 `attachSession`。
+5. 归档会话保留在列表并带 `🗄` 标记，便于取消归档。
+6. 受限/沙箱终端里 REA Windows 原生自检会因 protected DACL 失败；示例 exe 分析须从桌面实例或
    普通用户会话发起。
-6. CLI 行为未变；`docs/CLI.md` 的命令、参数与示例仍需 owner 逐项确认后冻结。
+7. CLI 行为未变；`docs/CLI.md` 的命令、参数与示例仍需 owner 逐项确认后冻结。
 
 ---
 
