@@ -18,7 +18,7 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
   write(
     'package.json',
     JSON.stringify({
-      name: 'dsh-rea',
+      name: 'dsh-rea-studio',
       version: '0.1.0',
       type: 'module',
       exports: { '.': './lib/host/index.js', './client': './lib/client.js' },
@@ -26,7 +26,7 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
       dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web' } },
     }),
   )
-  write('cordis.patch.yml', "id: dsh-rea\nname: 'dsh-rea'\nmcpServerName: rea\n")
+  write('cordis.patch.yml', "id: dsh-rea\nname: 'dsh-rea-studio'\nmcpServerName: rea\n")
   write('locale/en.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
   write('locale/zh.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
   write('docs/CLI.md', '# cli')

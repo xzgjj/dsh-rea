@@ -124,11 +124,11 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 
 | 操作 | 方式 |
 |---|---|
-| 安装 | DSH 插件页 → 添加插件 → 目录 `D:\dsh\plugins\dsh-rea` |
+| 安装 | DSH 插件页 → 添加插件 → 输入包名 `dsh-rea-studio` 或 GitHub 地址；或 `dsh plugin --profile desktop add dsh-rea-studio` |
 | 启用/停用 | 插件页对应 bundle 的开关 |
 | 卸载 | 插件页卸载（同时移除内部挂载的 MCP 客户端） |
-| 升级 | 覆盖源码 → `npm run ci` → 重启 DSH |
-| 回滚 | `git checkout <tag>` → `npm install` → `npm run build` |
+| 升级 | 重新安装目标版本：`dsh plugin --profile desktop add dsh-rea-studio@<version>`；源码方式重装 GitHub 源 |
+| 回滚 | 安装旧版本：`dsh plugin --profile desktop add dsh-rea-studio@<version>` |
 
 ## 6. 环境变量与权限
 
@@ -150,8 +150,8 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 可直接复制执行，覆盖安装、初始化、日常操作与脚本化调用。
 
 ```bash
-# 安装（DSH 插件页 → 添加插件 → 选目录；CLI 侧等价校验）
-cd D:/dsh/plugins/dsh-rea
+# 安装/校验（在仓库目录内）
+cd <仓库目录>
 npm install
 npm run ci
 
@@ -163,7 +163,7 @@ node bin/dsh-rea.mjs doctor --json
 node bin/dsh-rea.mjs plan
 
 # 日常：概览一个开源样本（约 200s，Go/Ghidra 首次开销大）
-node bin/dsh-rea.mjs analyze "D:/dsh/plugins/dsh-rea/samples/micro/micro-2.0.15/micro.exe" --kind analyze
+node bin/dsh-rea.mjs analyze "<你的样本>/micro.exe" --kind analyze
 
 # 日常：反编译一个函数
 node bin/dsh-rea.mjs analyze "C:/Windows/System32/notepad.exe" --kind decompile --selector main --json

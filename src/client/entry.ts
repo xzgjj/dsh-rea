@@ -31,7 +31,7 @@ interface ClientContext {
   effect?(callback: () => () => void): () => void
 }
 
-const NAMESPACE = 'dsh-rea'
+const NAMESPACE = 'dsh-rea-studio'
 const PANEL_ID = 'rea-workbench'
 
 /**

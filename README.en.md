@@ -54,12 +54,34 @@ Details and limits:
 
 Prerequisites:
 
-- a working **DeepSeek Harness** desktop app;
-- **Node.js ≥ 22**;
+- a working **DeepSeek Harness** (desktop app, or a `web` profile);
+- **Node.js ≥ 22** (used by the REA child process; you can also point the plugin at a standalone Node);
 - a usable **REA CLI** (`rea-agents`) and at least one reverse-engineering engine (one of Ghidra, IDA, Hopper or Kuna);
-- optional: JDK 25 (required by Ghidra) and engine paths for your platform.
+- optional: JDK 25 (required by Ghidra).
 
-### 1. Prepare REA
+### 1. Install the plugin
+
+Install it into a DSH profile, then restart DSH (or refresh the page). Pick either source.
+
+**npm (prebuilt, recommended)**
+
+```bash
+dsh plugin --profile desktop add dsh-rea-studio
+```
+
+For a web profile, replace `desktop` with `web`. You can also use DSH → Plugins → Add plugin and enter the package name `dsh-rea-studio`.
+
+**GitHub (source)**
+
+```bash
+dsh plugin --profile desktop add github:xzgjj/dsh-rea
+```
+
+You can also enter `https://github.com/xzgjj/dsh-rea` in Add plugin. A source install runs the build script locally, which pnpm blocks by default; on the first failure, add `dsh-rea-studio` under `allowBuilds` in that profile's `pnpm-workspace.yaml` as the error suggests, then run it again. Pin a commit with `github:xzgjj/dsh-rea#<commit>`.
+
+> The npm package `dsh-rea` is a different adapter that only wires up the REA MCP server; it is not this workbench. This plugin is published as **`dsh-rea-studio`**.
+
+### 2. Prepare REA
 
 ```bash
 npm install --global rea-agents
@@ -68,15 +90,15 @@ rea --help
 
 You can skip the global install and point `reaScript` at the `rea.mjs` inside your `npx` cache. The real path depends on how you installed it; trust your machine.
 
-### 2. Install the plugin
+### 3. Configure the plugin
 
-DSH → Plugins → Add plugin → select this repository directory `D:\dsh\plugins\dsh-rea`. Refresh the page afterwards; the client module registers on page load.
+After installing, open DSH → Plugins → dsh-rea → Config and fill in the paths from the Configuration section below. The defaults in this repository mirror the author's machine and point at paths that do not exist on yours; they are not portable defaults.
 
-### 3. Check the environment
+### 4. Check the environment
 
 Open "REA Workbench" in the sidebar → `MCP connected` in the header means the Host half and the REA MCP server are healthy. If a contract warning appears, wait up to 5 seconds for the page to self-heal; if it persists, toggle the plugin off and on again on the Plugins page.
 
-Or verify from a terminal:
+Developers can also verify from a repository checkout:
 
 ```bash
 npm run verify
@@ -127,20 +149,20 @@ See [docs/CLI.md](docs/CLI.md) for CLI usage and [docs/testing.md](docs/testing.
 
 ## Configuration
 
-Defaults target a local Windows setup; override them in the plugin config as needed:
+After installing, open DSH → Plugins → dsh-rea → Config. These paths must be your own; the defaults in this repository mirror the author's machine and are not portable.
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `engineRoot` | `D:/rea-engines` | Root for engines and the bundled Node |
-| `nodeExecutable` | `<engineRoot>/node-v22.23.5-win-x64/node.exe` | Node used by the plugin |
-| `reaScript` | `.../rea-agents/scripts/rea.mjs` | REA CLI entry |
-| `ghidraHome` | `<engineRoot>/ghidra_12.2_PUBLIC` | Ghidra install directory |
-| `javaHome` | `<engineRoot>/jdk-25` | JDK used by Ghidra |
-| `mcpServerName` | `rea` | MCP server name |
-| `jobTimeoutMs` | `330000` | Per-job timeout |
-| `maxJobs` | `2` | Parallel job limit |
-| `maxOutputChars` | `200000` | Per-run output cap |
-| `dataDir` | `~/.dsh/dsh-rea` (honors `DSH_HOME`) | History, logs and `imports/` |
+| Key | What to put there |
+| --- | --- |
+| `engineRoot` | Root for engines and the standalone Node, e.g. `D:/rea-engines` |
+| `nodeExecutable` | A Node ≥ 22 executable, e.g. `<engineRoot>/node-v22.23.5-win-x64/node.exe` |
+| `reaScript` | `scripts/rea.mjs` inside the `rea-agents` package; for a global install use `npm root -g`, for npx look under `~/.npm/_npx` |
+| `ghidraHome` | Ghidra install directory, e.g. `<engineRoot>/ghidra_12.2_PUBLIC` |
+| `javaHome` | JDK 25 directory (used by Ghidra), e.g. `<engineRoot>/jdk-25` |
+| `mcpServerName` | Default `rea`; normally unchanged |
+| `jobTimeoutMs` | Per-job timeout, default `330000` ms |
+| `maxJobs` | Parallel job limit, default `2` |
+| `maxOutputChars` | Per-run output cap, default `200000` |
+| `dataDir` | History, logs and `imports/`; default `~/.dsh/dsh-rea` (honors `DSH_HOME`) |
 
 Engine and Node paths are injected into the REA child process only; the global `PATH` and `JAVA_HOME` are untouched.
 
@@ -169,6 +191,9 @@ Markdown rendering only affects new answers; turns already persisted as plain te
 
 **What if MCP shows disconnected?**
 First check the Node, Ghidra and JDK diagnostics on the "Engines and runtime" page; then confirm the `reaScript` path is executable. `npm run verify` checks the contract and the build.
+
+**Is the npm package `dsh-rea` this plugin?**
+No. That package only wires up the REA MCP server; this workbench is published as `dsh-rea-studio` — see Quick start for the install command.
 
 **Does this plugin install REA or engines for me?**
 No. REA, Ghidra and the JDK are yours to install; the plugin only probes, orchestrates and displays.

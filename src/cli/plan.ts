@@ -21,7 +21,7 @@ export function planYaml(config: ReaConfig): string {
     '# dsh-rea mounts the MCP client itself; do not add a mcp-client row for "rea".',
     '- insert:',
     '    - id: dsh-rea',
-    "      name: 'dsh-rea'",
+    "      name: 'dsh-rea-studio'",
     '      config:',
     `        engineRoot: ${q(config.engineRoot)}`,
     `        nodeExecutable: ${q(config.nodeExecutable)}`,

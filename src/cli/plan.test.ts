@@ -7,6 +7,7 @@ describe('planYaml', () => {
   it('renders the workbench row with the resolved paths', () => {
     const yaml = planYaml(DEFAULT_CONFIG)
     expect(yaml).toContain('id: dsh-rea')
+    expect(yaml).toContain("name: 'dsh-rea-studio'")
     expect(yaml).toContain(`nodeExecutable: '${DEFAULT_CONFIG.nodeExecutable}'`)
     expect(yaml).toContain(`reaScript: '${DEFAULT_CONFIG.reaScript}'`)
     expect(yaml).toContain(`ghidraHome: '${DEFAULT_CONFIG.ghidraHome}'`)

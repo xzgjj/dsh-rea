@@ -1,9 +1,25 @@
 {
-  "name": "dsh-rea",
+  "name": "dsh-rea-studio",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "description": "REA reverse-engineering workbench for DeepSeek Harness",
+  "description": "REA reverse-engineering workbench for DeepSeek Harness: full-page chat, trajectory and stats tabs over the REA MCP server",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xzgjj/dsh-rea.git"
+  },
+  "homepage": "https://github.com/xzgjj/dsh-rea#readme",
+  "bugs": {
+    "url": "https://github.com/xzgjj/dsh-rea/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "rea",
+    "reverse-engineering"
+  ],
   "exports": {
     ".": "./lib/host/index.js",
     "./client": "./lib/client.js",
@@ -15,13 +31,15 @@
     "bin",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs",
+    "docs/CLI.md",
+    "docs/testing.md",
     "icon.svg"
   ],
   "bin": {
     "dsh-rea": "./bin/dsh-rea.mjs"
   },
   "scripts": {
+    "prepare": "npm run build",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
@@ -45,6 +63,12 @@
         "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

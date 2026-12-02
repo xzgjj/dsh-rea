@@ -52,7 +52,7 @@ function loadPlugin(document: ReturnType<typeof fakeDocument>['document']) {
     document: document as never,
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }),
   })
-  expect(definition?.id).toBe('dsh-rea')
+  expect(definition?.id).toBe('dsh-rea-studio')
   return definition?.factory(() => fakeReact) as {
     inject: string[]
     apply(ctx: unknown): void
@@ -73,7 +73,7 @@ describe('client install', () => {
     const localeCalls = (ctx.locale.register as unknown as { mock: { calls: Array<[string, string, unknown]> } })
       .mock.calls
     const namespace = localeCalls[0]?.[0]
-    expect(namespace).toMatch(/^dsh-rea-/)
+    expect(namespace).toMatch(/^dsh-rea-studio-/)
     expect(localeCalls.map(call => call[1])).toEqual(['zh', 'en'])
     expect(localeCalls[0]?.[2]).toEqual(expect.any(Object))
     expect(document.head.append).toHaveBeenCalledTimes(1)

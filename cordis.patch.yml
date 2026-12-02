@@ -1,11 +1,12 @@
 # dsh-rea bundle patch.
 # One row: the workbench Host half (routes /rea/api/*) and its Client tab.
+# The row id stays `dsh-rea`; `name` is the npm package that backs it.
 # The MCP client for the REA server is mounted by the Host half itself (see
 # src/host/mcp-mount.ts), because desktop profiles keep mcp-client Loader rows
 # disabled; tools still register as mcp__rea__<tool>.
 - insert:
     - id: dsh-rea
-      name: 'dsh-rea'
+      name: 'dsh-rea-studio'
       config:
         engineRoot: 'D:/rea-engines'
         nodeExecutable: 'D:/rea-engines/node-v22.23.5-win-x64/node.exe'

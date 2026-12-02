@@ -55,12 +55,34 @@
 
 前置条件：
 
-- 已安装并可运行的 **DeepSeek Harness** 桌面端；
-- **Node.js ≥ 22**；
+- 已安装并可运行的 **DeepSeek Harness**（桌面端，或 `web` profile）；
+- **Node.js ≥ 22**（REA 子进程使用，也可在插件配置里指向独立 Node）；
 - 一份可用的 **REA CLI**（`rea-agents`）与至少一个逆向引擎（Ghidra、IDA、Hopper、Kuna 之一）；
-- 可选：JDK 25（Ghidra 需要）、对应平台的引擎路径。
+- 可选：JDK 25（Ghidra 需要）。
 
-### 1. 准备 REA
+### 1. 安装插件
+
+装进 DSH 的 profile，装完重启 DSH（或刷新页面）。两种方式任选其一。
+
+**npm（预构建，推荐）**
+
+```bash
+dsh plugin --profile desktop add dsh-rea-studio
+```
+
+Web profile 把 `desktop` 换成 `web`；也可以直接在 DSH 里「插件 → 添加插件」，输入包名 `dsh-rea-studio`。
+
+**GitHub（源码）**
+
+```bash
+dsh plugin --profile desktop add github:xzgjj/dsh-rea
+```
+
+也可以在「添加插件」里填 `https://github.com/xzgjj/dsh-rea`。源码安装会在本地执行构建脚本，pnpm 默认拦截；首次失败时按报错把 `dsh-rea-studio` 加入该 profile 的 `pnpm-workspace.yaml` → `allowBuilds`，再执行一次。要锁定某次提交可写 `github:xzgjj/dsh-rea#<commit>`。
+
+> npm 上的 `dsh-rea` 是另一个只做 MCP 接入的适配包，不是本工作台；本插件的 npm 包名是 **`dsh-rea-studio`**。
+
+### 2. 准备 REA
 
 ```bash
 npm install --global rea-agents
@@ -69,15 +91,15 @@ rea --help
 
 也可以不装全局，直接在插件配置里把 `reaScript` 指向 `npx` 缓存中的 `rea.mjs`。真实路径因安装方式而异，以本机为准。
 
-### 2. 安装插件
+### 3. 配置插件
 
-DSH → 插件页 → 添加插件 → 选择本仓库目录 `D:\dsh\plugins\dsh-rea`。安装后刷新页面；客户端模块在页面加载时注册。
+安装后打开 DSH → 插件 → dsh-rea → 配置，按下面《配置》一节填入你机器上的真实路径；仓库里的默认值是作者本机布局，其他人直接装会指向不存在的路径。
 
-### 3. 检查环境
+### 4. 检查环境
 
 打开左栏「REA 工作台」→ 顶部状态显示 `MCP 已连接` 即表示 Host 半与 REA MCP 正常。若显示契约告警，等待最多 5 秒让页面自愈；仍不消失时在插件页关闭再开启一次插件。
 
-也可以在终端验证：
+开发者在仓库目录里还可以跑：
 
 ```bash
 npm run verify
@@ -128,20 +150,20 @@ CLI 用法见 [docs/CLI.md](docs/CLI.md)，测试规范见 [docs/testing.md](doc
 
 ## 配置
 
-默认值面向 Windows 本地环境；在插件配置中按需覆盖：
+安装后打开 DSH → 插件 → dsh-rea → 配置。下面这些路径要换成你机器上的真实值；仓库里的默认值是作者本机布局，不是通用默认。
 
-| 键 | 默认值 | 说明 |
-| --- | --- | --- |
-| `engineRoot` | `D:/rea-engines` | 引擎与独立 Node 的根目录 |
-| `nodeExecutable` | `<engineRoot>/node-v22.23.5-win-x64/node.exe` | 插件使用的 Node |
-| `reaScript` | `.../rea-agents/scripts/rea.mjs` | REA CLI 入口 |
-| `ghidraHome` | `<engineRoot>/ghidra_12.2_PUBLIC` | Ghidra 安装目录 |
-| `javaHome` | `<engineRoot>/jdk-25` | Ghidra 使用的 JDK |
-| `mcpServerName` | `rea` | MCP server 名 |
-| `jobTimeoutMs` | `330000` | 单任务超时 |
-| `maxJobs` | `2` | 并行任务上限 |
-| `maxOutputChars` | `200000` | 单次输出截断上限 |
-| `dataDir` | `~/.dsh/dsh-rea`（尊重 `DSH_HOME`） | 历史、日志与 `imports/` |
+| 键 | 填什么 |
+| --- | --- |
+| `engineRoot` | 引擎与独立 Node 的根目录，例如 `D:/rea-engines` |
+| `nodeExecutable` | Node ≥ 22 可执行文件，例如 `<engineRoot>/node-v22.23.5-win-x64/node.exe` |
+| `reaScript` | `rea-agents` 包里的 `scripts/rea.mjs`；全局安装可用 `npm root -g` 定位，npx 缓存在 `~/.npm/_npx` 下 |
+| `ghidraHome` | Ghidra 安装目录，例如 `<engineRoot>/ghidra_12.2_PUBLIC` |
+| `javaHome` | JDK 25 目录（Ghidra 用），例如 `<engineRoot>/jdk-25` |
+| `mcpServerName` | 默认 `rea`，一般不用改 |
+| `jobTimeoutMs` | 单任务超时，默认 `330000` 毫秒 |
+| `maxJobs` | 并行任务上限，默认 `2` |
+| `maxOutputChars` | 单次输出截断上限，默认 `200000` |
+| `dataDir` | 历史、日志与 `imports/`，默认 `~/.dsh/dsh-rea`（尊重 `DSH_HOME`） |
 
 引擎与 Node 只进入 REA 子进程，不修改全局 `PATH`、`JAVA_HOME`。
 
@@ -170,6 +192,9 @@ Markdown 渲染只影响之后的新回答；已经以纯文本持久化的历�
 
 **MCP 显示未连接怎么办？**
 先看「引擎与运行时」页的 Node、Ghidra、JDK 诊断；再确认 `reaScript` 路径可执行。`npm run verify` 会检查契约与构建。
+
+**npm 上的 `dsh-rea` 是这个插件吗？**
+不是。那个包只做 REA MCP 接入；本工作台的 npm 包名是 `dsh-rea-studio`，安装命令见「快速开始」。
 
 **这个插件会替我安装 REA 或引擎吗？**
 不会。REA、Ghidra、JDK 由你自行安装；插件只做探测、编排与展示。
