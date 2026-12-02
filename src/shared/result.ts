@@ -90,3 +90,77 @@ function printable(value: unknown): string {
     return String(value)
   }
 }
+
+/** One provider rejection inside a REA error payload. */
+export interface ParsedReaRejection {
+  providerId?: string
+  code?: string
+  reason?: string
+}
+
+/** Structured REA failure recovered from a non-zero CLI exit. */
+export interface ParsedReaError {
+  message: string
+  code?: string
+  remediation?: string
+  rejections?: ParsedReaRejection[]
+}
+
+function readRemediation(value: unknown): string | undefined {
+  if (typeof value === 'string' && value !== '') return value
+  if (isRecord(value) && typeof value.action === 'string' && value.action !== '') return value.action
+  return undefined
+}
+
+function readRejections(details: unknown): ParsedReaRejection[] | undefined {
+  if (!isRecord(details) || !Array.isArray(details.rejections)) return undefined
+  const rows = details.rejections.flatMap(item => {
+    if (!isRecord(item)) return []
+    const row: ParsedReaRejection = {}
+    if (typeof item.provider_id === 'string') row.providerId = item.provider_id
+    if (typeof item.code === 'string') row.code = item.code
+    if (typeof item.reason === 'string') row.reason = item.reason
+    return [row]
+  })
+  return rows.length === 0 ? undefined : rows
+}
+
+/**
+ * Recover the structured error REA prints on stdout when a command fails.
+ *
+ * REA exits non-zero and writes a JSON object to stdout; stderr is usually
+ * empty. Without this, the workbench can only report "exited with code 1" and
+ * hides the real cause (for example a provider readiness failure).
+ *
+ * @param raw - captured stdout.
+ * @returns the parsed failure, or undefined when stdout is not a REA error.
+ */
+export function parseReaError(raw: string): ParsedReaError | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('{')) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(parsed)) return undefined
+  const envelope = parsed.ok === false && isRecord(parsed.error) ? parsed.error : parsed
+  if (!isRecord(envelope)) return undefined
+  const message =
+    typeof envelope.message === 'string' && envelope.message !== ''
+      ? envelope.message
+      : typeof parsed.error === 'string' && parsed.error !== ''
+        ? parsed.error
+        : typeof envelope.error === 'string' && envelope.error !== ''
+          ? envelope.error
+          : undefined
+  if (message === undefined) return undefined
+  const failure: ParsedReaError = { message }
+  if (typeof envelope.code === 'string' && envelope.code !== '') failure.code = envelope.code
+  const remediation = readRemediation(envelope.remediation) ?? readRemediation(parsed.remediation)
+  if (remediation !== undefined) failure.remediation = remediation
+  const rejections = readRejections(envelope.details) ?? readRejections(parsed.details)
+  if (rejections !== undefined) failure.rejections = rejections
+  return failure
+}

@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process'
 
 import { ERROR_CODES, ReaError, type JobResult } from '../shared/contract.js'
-import { parseReaOutput } from '../shared/result.js'
+import { parseReaError, parseReaOutput } from '../shared/result.js'
 import type { AnalysisRequest } from '../shared/commands.js'
 import type { ReaConfig } from './config.js'
 import type { JobOutcome } from './jobs.js'
@@ -105,6 +105,23 @@ export async function runReaJob(
     throw new ReaError(ERROR_CODES.CANCELED, 'analysis canceled')
   }
   if (!acceptExitCode(request.kind, outcome.code)) {
+    const reaError = parseReaError(outcome.stdout)
+    if (reaError !== undefined) {
+      const rejection = reaError.rejections?.[0]
+      const reason = rejection?.reason
+      const summary =
+        reason === undefined ? reaError.message : `${reaError.message}: ${reason}`
+      throw new ReaError(
+        ERROR_CODES.PROVIDER_ERROR,
+        `REA exited with code ${outcome.code ?? 'unknown'}: ${summary}`.slice(0, 800),
+        {
+          exitCode: outcome.code,
+          ...(reaError.code === undefined ? {} : { reaCode: reaError.code }),
+          ...(reaError.remediation === undefined ? {} : { remediation: reaError.remediation }),
+          ...(reaError.rejections === undefined ? {} : { rejections: reaError.rejections }),
+        },
+      )
+    }
     throw new ReaError(
       ERROR_CODES.PROVIDER_ERROR,
       outcome.stderr.trim() || `REA exited with code ${outcome.code ?? 'unknown'}`,
