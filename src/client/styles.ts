@@ -145,6 +145,43 @@ export const WORKBENCH_CSS = `
 .drea-chat-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 980px) { .drea-chat-layout { grid-template-columns: 1fr; } }
 .drea-chat-main { min-width: 0; }
+.drea-chat-top { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.drea-controls { display: flex; flex-direction: column; gap: 8px; width: 280px; }
+.drea-slash {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  margin-bottom: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 10;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+.drea-slash-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.drea-slash-item:hover { background: var(--dsw-alias-bg-layer-2); }
+.drea-slash-label { font-weight: 600; }
+.drea-slash-desc { color: var(--dsw-alias-label-secondary); }
+.drea-composer { position: relative; }
+.drea-btn.is-active { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
 .drea-chat-tools { display: grid; grid-template-columns: minmax(0, 2fr) 130px auto 110px auto; gap: 8px; align-items: center; }
 .drea-chat-log {
   margin-top: 14px;

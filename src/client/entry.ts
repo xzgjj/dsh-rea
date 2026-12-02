@@ -52,14 +52,12 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
       return {
         inject: ['slots', 'locale'],
         apply(ctx: ClientContext): void {
-          try {
-            ctx.locale.register(NAMESPACE, { en: EN_FLAT, zh: ZH_FLAT })
-          } catch (error) {
-            // HMR re-applies the same namespace; a duplicate registration must
-            // not take the whole workbench down.
-            // keep going: the previous dictionary stays bound
-          }
-          const t = ctx.locale.bind(NAMESPACE)
+          // A fresh namespace per apply keeps HMR re-mounts working: the old
+          // fiber's namespace may be disposed, and re-registering the same one
+          // throws, which used to abort apply and hide the entry.
+          const namespace = `${NAMESPACE}-${Math.random().toString(36).slice(2, 8)}`
+          ctx.locale.register(namespace, { en: EN_FLAT, zh: ZH_FLAT })
+          const t = ctx.locale.bind(namespace)
 
           const documentRef = options.document ?? globalThis.document
           const style = documentRef.createElement('style') as HTMLStyleElement & { dataset: Record<string, string> }
@@ -113,25 +111,58 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
             )
           }
 
-          effect(() =>
-            ctx.slots.inject('main', () =>
-              ctx.slots.register({ name: 'main', key: PANEL_ID }, Workbench),
-            ),
-          )
-          effect(() =>
-            ctx.slots.inject('sidebar.panellist', () =>
-              ctx.slots.register(
-                {
-                  name: 'sidebar.panellist',
-                  id: PANEL_ID,
-                  order: 6,
-                  label: () => t('tab.label'),
-                  locale: NAMESPACE,
-                },
-                SidebarIcon,
+          // Live enable/disable: the Host half can be toggled without reloading
+          // the page. Poll its status; unregister the entry while it is gone
+          // and register it again when it comes back. (A bundle that was never
+          // loaded at page boot still needs one page refresh — DSH's client
+          // module graph is fixed at load time.)
+          let disposers: Array<() => void> = []
+          const mount = (): void => {
+            if (disposers.length > 0) return
+            disposers = [
+              ctx.slots.inject('main', () =>
+                ctx.slots.register({ name: 'main', key: PANEL_ID }, Workbench),
               ),
-            ),
-          )
+              ctx.slots.inject('sidebar.panellist', () =>
+                ctx.slots.register(
+                  {
+                    name: 'sidebar.panellist',
+                    id: PANEL_ID,
+                    order: 6,
+                    label: () => t('tab.label'),
+                    locale: namespace,
+                  },
+                  SidebarIcon,
+                ),
+              ),
+            ]
+          }
+          const unmount = (): void => {
+            if (disposers.length === 0) return
+            for (const disposeSlot of disposers) {
+              try {
+                disposeSlot()
+              } catch {
+                /* already gone */
+              }
+            }
+            disposers = []
+          }
+
+          mount()
+          effect(() => () => unmount())
+
+          const check = (): void => {
+            fetchImpl('/rea/api/status')
+              .then(response => {
+                if (response.ok) mount()
+                else unmount()
+              })
+              .catch(() => unmount())
+          }
+          const timer = setInterval(check, 3000)
+          ;(timer as unknown as { unref?: () => void }).unref?.()
+          effect(() => () => clearInterval(timer))
         },
       }
     },

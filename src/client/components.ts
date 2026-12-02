@@ -214,6 +214,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [messages, setMessages] = React.useState<Array<{ role: 'user' | 'assistant'; text: string }>>([])
     const [input, setInput] = React.useState('')
     const [sending, setSending] = React.useState(false)
+    const [planOnly, setPlanOnly] = React.useState(false)
     const [notes, setNotes] = React.useState<string[]>([])
     const [target, setTarget] = React.useState('')
     const [kind, setKind] = React.useState<JobKind>('analyze')
@@ -315,6 +316,20 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           setTarget(nextTarget)
           if (op.selector !== undefined) setSelector(op.selector)
           if (op.provider !== undefined) setProvider(op.provider)
+          if (planOnly) {
+            setMessages(previous => [
+              ...previous,
+              {
+                role: 'assistant',
+                text: tr('menu.planPreview', {
+                  kind: kindLabel(op.kind),
+                  target: nextTarget,
+                  selector: op.selector ?? '—',
+                }),
+              },
+            ])
+            return
+          }
           const request: JobRequest = { kind: op.kind }
           if (op.kind !== 'doctor') request.target = nextTarget
           if (SELECTOR_KINDS.has(op.kind) && (op.selector ?? selector).trim() !== '') {
@@ -350,6 +365,26 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     const result = job?.result
     const active = busy || sending
+    const slashOpen = input.startsWith('/') && !input.includes(' ')
+    const slashItems: Array<{ id: string; label: string; desc: string; apply: () => void }> = [
+      { id: 'file', label: tr('menu.file'), desc: tr('menu.fileDesc'), apply: () => setInput('分析文件 ') },
+      { id: 'goal', label: tr('menu.goal'), desc: tr('menu.goalDesc'), apply: () => setInput('目标：') },
+      {
+        id: 'plan',
+        label: tr('menu.plan'),
+        desc: tr('menu.planDesc'),
+        apply: () => {
+          setPlanOnly(value => !value)
+          setInput('')
+        },
+      },
+      ...(['analyze', 'function', 'decompile', 'search', 'instructions'] as JobKind[]).map(value => ({
+        id: value,
+        label: kindLabel(value),
+        desc: tr('menu.toolDesc'),
+        apply: () => setInput(`/${value} `),
+      })),
+    ]
     return h(
       'div',
       { className: 'drea-chat-layout' },
@@ -369,49 +404,53 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           },
           h(
             'div',
-            { className: 'drea-toolbar drea-chat-tools' },
-            h('input', {
-              className: 'drea-input',
-              value: target,
-              placeholder: tr('analyze.targetPlaceholder'),
-              onChange: (event: { target: { value: string } }) => setTarget(event.target.value),
-            }),
+            { className: 'drea-chat-top' },
             h(
-              'select',
-              {
-                className: 'drea-select',
-                value: kind,
-                onChange: (event: { target: { value: string } }) => setKind(event.target.value as JobKind),
-              },
-              ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
-            ),
-            needsSelector
-              ? h('input', {
-                  className: 'drea-input',
-                  value: selector,
-                  placeholder: tr('analyze.selectorPlaceholder'),
-                  onChange: (event: { target: { value: string } }) => setSelector(event.target.value),
-                })
-              : null,
-            h('input', {
-              className: 'drea-input',
-              value: provider,
-              placeholder: 'ghidra',
-              onChange: (event: { target: { value: string } }) => setProvider(event.target.value),
-              style: { maxWidth: 110 },
-            }),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'drea-btn drea-btn-primary',
-                onClick: () => {
-                  const request = requestFromFields()
-                  if (request !== null) void runJob(request)
+              'div',
+              { className: 'drea-controls' },
+              h('input', {
+                className: 'drea-input',
+                value: target,
+                placeholder: tr('analyze.targetPlaceholder'),
+                onChange: (event: { target: { value: string } }) => setTarget(event.target.value),
+              }),
+              h(
+                'select',
+                {
+                  className: 'drea-select',
+                  value: kind,
+                  onChange: (event: { target: { value: string } }) =>
+                    setKind(event.target.value as JobKind),
                 },
-                disabled: busy,
-              },
-              tr('analyze.run'),
+                ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
+              ),
+              needsSelector
+                ? h('input', {
+                    className: 'drea-input',
+                    value: selector,
+                    placeholder: tr('analyze.selectorPlaceholder'),
+                    onChange: (event: { target: { value: string } }) => setSelector(event.target.value),
+                  })
+                : null,
+              h('input', {
+                className: 'drea-input',
+                value: provider,
+                placeholder: 'ghidra',
+                onChange: (event: { target: { value: string } }) => setProvider(event.target.value),
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-btn drea-btn-primary',
+                  onClick: () => {
+                    const request = requestFromFields()
+                    if (request !== null) void runJob(request)
+                  },
+                  disabled: busy,
+                },
+                tr('analyze.run'),
+              ),
             ),
           ),
           h(
@@ -485,6 +524,28 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           h(
             'div',
             { className: 'drea-composer' },
+            slashOpen
+              ? h(
+                  'div',
+                  { className: 'drea-slash' },
+                  ...slashItems.map(item =>
+                    h(
+                      'button',
+                      {
+                        key: item.id,
+                        type: 'button',
+                        className: 'drea-slash-item',
+                        onMouseDown: (event: { preventDefault: () => void }) => {
+                          event.preventDefault()
+                          item.apply()
+                        },
+                      },
+                      h('span', { className: 'drea-slash-label' }, item.label),
+                      h('span', { className: 'drea-slash-desc' }, item.desc),
+                    ),
+                  ),
+                )
+              : null,
             h('textarea', {
               className: 'drea-input drea-composer-input',
               value: input,
@@ -501,7 +562,20 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             h(
               'div',
               { className: 'drea-composer-actions' },
-              h('span', { className: 'drea-hint' }, tr('chat.keys')),
+              h(
+                'div',
+                { className: 'drea-toolbar' },
+                h('span', { className: 'drea-hint' }, tr('chat.keys')),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: planOnly ? 'drea-btn is-active' : 'drea-btn',
+                    onClick: () => setPlanOnly(value => !value),
+                  },
+                  tr('menu.plan'),
+                ),
+              ),
               active
                 ? h('button', { type: 'button', className: 'drea-btn', onClick: stop }, tr('analyze.cancel'))
                 : h(

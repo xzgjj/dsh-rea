@@ -109,6 +109,16 @@ export const EN = {
     hint: 'Generated from the last result',
     empty: 'Run a job first; notes appear here.',
   },
+  menu: {
+    file: 'File',
+    fileDesc: 'Insert a file path',
+    goal: 'Goal',
+    goalDesc: 'Set the investigation goal',
+    plan: 'Plan',
+    planDesc: 'Only plan, do not run',
+    toolDesc: 'Insert this REA operation',
+    planPreview: 'Plan only: {kind} · {target} · selector {selector}',
+  },
   errors: {
     title: 'Diagnostics',
     none: 'No errors',
@@ -220,6 +230,16 @@ export const ZH = {
     title: '模型注释',
     hint: '根据最近一次结果生成',
     empty: '先跑一个任务，注释会显示在这里。',
+  },
+  menu: {
+    file: '文件',
+    fileDesc: '插入文件路径',
+    goal: '目标',
+    goalDesc: '设置本次调查目标',
+    plan: '计划',
+    planDesc: '只生成计划，不执行',
+    toolDesc: '插入该 REA 操作',
+    planPreview: '仅计划：{kind} · {target} · 选择器 {selector}',
   },
   errors: {
     title: '诊断',

@@ -108,5 +108,15 @@
     "title": "Model notes",
     "hint": "Generated from the last result",
     "empty": "Run a job first; notes appear here."
+  },
+  "menu": {
+    "file": "File",
+    "fileDesc": "Insert a file path",
+    "goal": "Goal",
+    "goalDesc": "Set the investigation goal",
+    "plan": "Plan",
+    "planDesc": "Only plan, do not run",
+    "toolDesc": "Insert this REA operation",
+    "planPreview": "Plan only: {kind} · {target} · selector {selector}"
   }
 }

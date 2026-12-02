@@ -69,10 +69,11 @@ describe('client install', () => {
     plugin.apply(ctx)
 
     // locale namespace, style tag, then the two slot injections
-    expect(ctx.locale.register).toHaveBeenCalledWith(
-      'dsh-rea',
-      expect.objectContaining({ en: expect.any(Object), zh: expect.any(Object) }),
-    )
+    expect(ctx.locale.register).toHaveBeenCalledTimes(1)
+    const localeCall = (ctx.locale.register as unknown as { mock: { calls: Array<[string, unknown]> } })
+      .mock.calls[0]
+    expect(localeCall?.[0]).toMatch(/^dsh-rea-/)
+    expect(localeCall?.[1]).toMatchObject({ en: expect.any(Object), zh: expect.any(Object) })
     expect(document.head.append).toHaveBeenCalledTimes(1)
     expect(inject.mock.calls.map(call => call[0])).toEqual(['main', 'sidebar.panellist'])
     expect(register).toHaveBeenCalledTimes(2)
@@ -82,6 +83,7 @@ describe('client install', () => {
     const panel = calls[1]?.[0] ?? {}
     expect(main).toMatchObject({ name: 'main', key: 'rea-workbench' })
     expect(panel).toMatchObject({ name: 'sidebar.panellist', id: 'rea-workbench', order: 6 })
+    expect(panel.locale).toBe(localeCall?.[0])
     expect(typeof (panel.label as () => string)()).toBe('string')
   })
 
