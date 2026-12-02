@@ -363,6 +363,7 @@ async function writeSse(
     }
   } finally {
     // Let the async generator run its own finally instead of waiting for GC.
+    if (!controller.signal.aborted) controller.abort()
     await (frames as AsyncGenerator<string>).return?.(undefined)
     if (!res.writableEnded) res.end()
     req.off('close', onClose)
