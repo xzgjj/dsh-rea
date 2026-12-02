@@ -32,6 +32,11 @@ CLI 不读写 DSH profile，不修改全局环境。
 dsh-rea doctor [--json] [--config <file>]
 ```
 
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `--json` | 否 | 单行 JSON，含 `nodePath/nodeVersion/reaScript/ghidraPath/javaPath` 等 |
+| `--config` | 否 | 覆盖默认配置（见 §4） |
+
 检查项：Node 路径与版本（是否满足 REA 要求）、REA 入口脚本存在、Ghidra 目录与
 `Ghidra/application.properties` 版本、JDK 可执行与版本。只读，不启动引擎。
 
@@ -40,6 +45,10 @@ dsh-rea doctor [--json] [--config <file>]
 ```text
 dsh-rea verify [--json]
 ```
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `--json` | 否 | `{ "ok": true, "checks": [...] }` |
 
 等价于 `npm run verify`：manifest、exports、`cordis.patch.yml` 行、locale、icon、
 `lib/` 构建产物。
@@ -50,8 +59,13 @@ dsh-rea verify [--json]
 dsh-rea plan [--json] [--config <file>]
 ```
 
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `--json` | 否 | `{ "yaml": "..." }` |
+| `--config` | 否 | 覆盖默认配置 |
+
 输出一段可直接粘贴的 YAML：`dsh-rea` 行（插件 config）。MCP 客户端由 Host 半内部挂载，
-不要额外添加 `mcp-client` 行。`--json` 输出 `{ "yaml": "..." }`。
+不要额外添加 `mcp-client` 行。
 
 ### analyze
 
@@ -79,6 +93,12 @@ dsh-rea analyze <target> [--kind analyze|function|decompile|search|instructions]
 ```text
 dsh-rea catalog [--timeout <ms>] [--config <file>] [--json]
 ```
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `--timeout` | 否 | MCP 握手超时，默认 330000 ms |
+| `--config` | 否 | 覆盖默认配置 |
+| `--json` | 否 | 单行 JSON 工具列表 |
 
 执行 `rea mcp` 握手并列出工具；失败退出码 5。
 
@@ -112,26 +132,47 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 
 ## 6. 环境变量与权限
 
+| 变量 / 通道 | 作用对象 | 是否落盘 | 说明 |
+|---|---|---|---|
+| `DSH_REA_ENGINE_ROOT` 等 `DSH_REA_*` | CLI 子进程 | 否 | 只影响本次进程，不写全局环境 |
+| `GHIDRA_INSTALL_DIR` / `JAVA_HOME` | REA 子进程 | 否 | 由配置注入，不透传宿主凭据 |
+| `DSH_HOME` | Host / CLI 数据目录 | 否 | 默认 `~/.dsh`，插件状态在 `<DSH_HOME>/dsh-rea` |
+| `PATH/PATHEXT/SystemRoot/TEMP/TMP/USERPROFILE/APPDATA/LOCALAPPDATA/ComSpec` | REA 子进程 | 否 | 最小白名单，其余变量丢弃 |
+
 - 仅 CLI 子进程使用 `DSH_REA_*`；不写全局。
-- REA 子进程使用最小白名单环境（PATH/PATHEXT/SystemRoot/TEMP/TMP/USERPROFILE/APPDATA/
-  LOCALAPPDATA/ComSpec）+ 配置注入的 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`；不透传宿主凭据。
+- REA 子进程使用最小白名单环境 + 配置注入的 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`。
 - 只执行配置里固定的 `nodeExecutable` 与 `reaScript`；参数数组传递，不经 shell。
 - 目标文件只读；不创建临时文件、不写目标目录。
+- Host 的 HTTP 入口仅监听 loopback，另有跨站/Origin 栅栏（见 `docs/CONTRACT.md` §9）。
 
 ## 7. 典型示例
 
+可直接复制执行，覆盖安装、初始化、日常操作与脚本化调用。
+
 ```bash
-# 安装后自检
+# 安装（DSH 插件页 → 添加插件 → 选目录；CLI 侧等价校验）
+cd D:/dsh/plugins/dsh-rea
+npm install
+npm run ci
+
+# 首次初始化：确认引擎与运行时
 node bin/dsh-rea.mjs doctor
+node bin/dsh-rea.mjs doctor --json
 
 # 打印注册片段（手工注册时）
 node bin/dsh-rea.mjs plan
 
-# 反编译一个函数
+# 日常：概览一个开源样本（约 200s，Go/Ghidra 首次开销大）
+node bin/dsh-rea.mjs analyze "D:/dsh/plugins/dsh-rea/samples/micro/micro-2.0.15/micro.exe" --kind analyze
+
+# 日常：反编译一个函数
 node bin/dsh-rea.mjs analyze "C:/Windows/System32/notepad.exe" --kind decompile --selector main --json
 
-# 脚本化：只取伪代码文本
+# 脚本化：只取伪代码文本（jq）
 node bin/dsh-rea.mjs analyze D:/samples/app.exe --kind decompile --selector 0x1000 --json | jq -r .text
+
+# 脚本化：失败即退出（CI/批处理）
+node bin/dsh-rea.mjs analyze D:/samples/app.exe --kind analyze --json > out.json || exit 1
 
 # 校验 bundle（CI 同款）
 node bin/dsh-rea.mjs verify

@@ -1,11 +1,17 @@
-# dsh-rea 接口契约（v7，2026-12-02 定稿）
+# dsh-rea 接口契约（v8，2026-12-02 定稿）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
-契约版本常量 `CONTRACT_VERSION`（当前 6）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
-字段定义在 `src/shared/contract.ts`，两处必须同步。v7 只改页面布局与 Agent 回合语义，未新增/删除
-DTO 字段，因此契约常量保持 6。
+契约版本常量 `CONTRACT_VERSION`（当前 **8**）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
+字段定义在 `src/shared/contract.ts`，两处必须同步。
 
-v7 变更：对话页删除常驻右侧控件栏，改为「对话 / 运行 / 记录」二级页签（居中、当前项蓝色下划线）；
+v8 变更：二级页签改为 DSH 同名的「对话 / 轨迹 / 统计」；**目标路径、操作、分析引擎、运行、清空对话
+回到对话页**（轨迹页与统计页不再重复表单）；轨迹页独立展示时间轴与每轮的「系统 / 用户 / 上下文 /
+工具 / 助手」；对话页内联流式显示「上下文注入」「思考」「工具调用」与「深度求索中，用时 X」，助手行
+不再显示模型名，改为页脚「已完成，用时 21分35秒」。`RunEvent` 增加 `at`（epoch ms）、
+`context`（每轮真实注入项）与 `thinking`（reasoning 增量，只展示不进入回复）；新增 `ContextItem`，
+`ChatResponse.context` 与 `StoredTurn.context` 持久化注入项。契约常量由 6 提升为 8。
+
+v7 变更（保留）：对话页删除常驻右侧控件栏，改为「对话 / 运行 / 记录」二级页签（居中、当前项蓝色下划线）；
 composer 发送按钮移到右下角，停止请求 settle 前保持「正在停止…」并锁定发送；停止改走
 `POST /rea/api/chat/cancel`，不关闭 SSE，Host 结算后 UI 显示中性的「已停止。」提示而不是「运行失败」；
 工作表抽屉把
@@ -50,9 +56,10 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| 对话（默认页） | 对话占满整页宽度；二级页签「对话 / 运行 / 记录」；composer 支持 `/` 菜单和 `@` 文件引用，下方不再有「文件 / 计划」按钮；发送按钮固定在右下角 | `GET /rea/api/models`、chat history、tree、jobs |
-| 运行（二级页签） | 累计 `N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`，最近 6 个工具调用，以及目标/操作/引擎与「运行」按钮；切换会话时回填最后一条 assistant turn 的 `stats/trace` | SSE `run` 帧 / `ChatResponse.stats` |
-| 记录（二级页签） | 每条用户/助手消息、每个工具调用各一行；选中后展示消息全文，或工具的「输入 / 输出」，失败的输出标红，工具尚无结果时显示「运行中…」 | 当前 `turns[].text` / `turns[].trace` |
+| 对话（默认页） | 对话占满整页宽度；二级页签「对话 / 轨迹 / 统计」；composer 支持 `/` 菜单和 `@` 文件引用，发送按钮固定在右下角；**目标路径 / 操作 / 分析引擎 / 运行 / 清空对话 固定在本页 composer 上方**；下一行是「运行轨迹」摘要（`N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`） | `GET /rea/api/models`、chat history、tree、jobs |
+| 对话流（本页） | 用户消息与助手回答按时间排列；运行中内联显示「上下文注入 · 系统提示 / 会话 / 工作目录 / 模型路由 / 工具」「思考 · …」「工具 · 名称 参数」「深度求索中，用时 X」；助手行不显示模型名，完成后页脚显示「已完成，用时 X」 | SSE `run` 帧 / `ChatResponse.context` / `StoredTurn.stats` |
+| 轨迹（二级页签） | 独立时间轴（按每轮 `stats.durationMs` 分配宽度）与「时长 / 轮次 / 调用 / 子调用」摘要；每轮一张卡，自上而下为 系统 / 用户 / 上下文 / 工具 / 助手；**不出现目标表单** | `StoredTurn`（`stats` / `trace` / `context`） |
+| 统计（二级页签） | 累计用量、最近工具调用、对话记录明细（用户/助手全文、工具输入/输出，失败标红）；**不出现目标表单** | 当前 `turns[].stats/trace` |
 | 工作区抽屉 | 顶部「+」打开操作系统文件夹选择器并添加空工作区；当前目录下方是「＋ 新对话」，搜索框位于其后，再以分隔线与工作区分组隔开；每个分组标题右侧的「＋」在该工作区内新建对话；文件夹按 `workspaceName` 显示；搜索只检索对话；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | pick/workspace、search、conversation 接口 |
 | 文件选择器 | 路径输入右侧「⇅」展开本机可读盘符与桌面，纵向排列且每项为完整横条；点选后浏览对应目录 | `GET /rea/api/drives`、`GET /rea/api/tree` |
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
@@ -221,3 +228,32 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
   同一会话并发轮次、浏览器中断或用户停止 → `CANCELED`。失败/超时/取消都会释放 `activeRuns` 并隔离
   旧 handle，下一轮可重新 resume/create；UI 保留用户消息并显示独立错误条。原生文件夹对话框不可用 →
   `PROVIDER_ERROR`。
+
+## 11. 运行事件、思考与轨迹（v8）
+
+SSE `event: run` 的载荷是 `RunEvent`，每一帧都带 `at`（epoch 毫秒）：
+
+| 类型 | 字段 | 语义 |
+|---|---|---|
+| `turn` | `turn` `phase(start/end)` `at` | 回合边界；`end` 也用于结算 |
+| `step` | `turn` `step` `phase` `at` | 子调用（模型一次采样）边界 |
+| `tool` | `callId` `name` `phase(call/result)` `arguments?` `result?` `ok?` `at` | 工具调用与结果；结果按 `callId` 回填 |
+| `context` | `items: ContextItem[]` `at` | 每轮开始时 Host 真实注入的输入（系统提示、会话新建/续接与回放轮数、工作目录、模型路由、工具族） |
+| `thinking` | `turn` `step` `text` `at` | 模型 reasoning 增量；**只用于展示**，不并入 `reply` |
+| `stats` | `stats` `at` | 本轮结算的累计用量（帧序最后） |
+
+`ContextItem = { id, label, detail? }`，`id` 稳定（`system` / `session` / `workspace` / `model` / `tools`）。
+`ChatResponse.context` 与 `StoredTurn.context` 保存同一份注入项，供轨迹页离线回放。
+
+投影规则（`src/client/activity.ts` 与 `src/client/trajectory.ts`，均为纯函数）：
+
+- 对话页最多保留 40 条活动行；上下文只保留一行；同一 `turn+step` 的思考增量合并，单条上限 2400 字；
+  工具结果按 `callId` 更新原行，`ok:false` 标为失败；结算时把 `running` 行落为 `done`。
+- 轨迹页以用户消息开轮；每轮宽度按 `stats.durationMs` 分配（无统计时用已知轮次的均值，最小 2%）；
+  无任何统计时单轮占满 100%。运行中追加「在途轮次」（问题已发出但尚未持久化），空快照不追加。
+  「系统」行固定为「初始系统提示词」。
+- 助手行渲染规则：流式中只显示光标；完成后若该轮有 `stats.durationMs`，页脚显示
+  `已完成，用时 {formatElapsed(ms)}`（如 `21分35秒`）；不渲染 `model` 字段。
+
+测试对齐：`activity.test.ts`（投影 6 例）、`trajectory.test.ts`（分组/宽度/预览/在途轮次 6 例）、
+`agent.test.ts`（上下文注入、思考隔离、时间戳）、`locale.test.ts`（中英键一致且覆盖组件用键）。
