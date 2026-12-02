@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { StoredTurn } from '../shared/contract.js'
-import { buildTrajectory, roundPreview, roundShare } from './trajectory.js'
+import { buildTrajectory, roundPreview, withLiveRound } from './trajectory.js'
 
 /** Build one durable turn with only the fields a test cares about. */
 function turn(role: 'user' | 'assistant', text: string, at: number, extra: Partial<StoredTurn> = {}): StoredTurn {
@@ -61,8 +61,50 @@ describe('trajectory model', () => {
     const round = view.rounds[0]
     expect(round).toBeDefined()
     if (round === undefined) return
-    expect(roundShare(round, view.durationMs)).toBe(100)
-    expect(roundPreview(round, 20).length).toBe(21)
-    expect(roundPreview({ ...round, assistant: null, live: true }, 20)).toBe('运行中…')
+    expect(round.widthPct).toBe(100)
+    expect(roundPreview(round, { running: '运行中…', empty: '（没有回复）' }, 20).length).toBe(21)
+    expect(roundPreview({ ...round, assistant: null, live: true }, { running: '运行中…', empty: '（没有回复）' }, 20)).toBe('运行中…')
+  })
+
+  it('appends the in-flight round and ignores an empty one', () => {
+    const base = buildTrajectory([turn('user', 'a', 1), turn('assistant', 'done', 2)])
+    const live = withLiveRound(base, {
+      user: '追问',
+      at: 10,
+      text: '正在回答',
+      durationMs: 3000,
+      tools: [{ callId: 'c9', name: 'analyze', arguments: '{}' }],
+      context: [{ id: 'system', label: '系统提示' }],
+      steps: 3,
+    })
+    expect(live.turns).toBe(2)
+    expect(live.rounds[1]).toMatchObject({ live: true, user: '追问', assistant: '正在回答' })
+    expect(live.calls).toBe(1)
+    expect(live.steps).toBe(3)
+    expect(live.durationMs).toBe(3000)
+    expect(live.rounds[0]?.widthPct).toBeGreaterThan(0)
+
+    const pending = withLiveRound(base, {
+      user: '追问',
+      at: 10,
+      text: '',
+      durationMs: null,
+      tools: [],
+      context: [],
+      steps: 0,
+    })
+    expect(pending.turns).toBe(2)
+    expect(pending.rounds[1]).toMatchObject({ live: true, user: '追问', assistant: null })
+
+    const unchanged = withLiveRound(base, {
+      user: '',
+      at: 10,
+      text: '',
+      durationMs: null,
+      tools: [],
+      context: [],
+      steps: 0,
+    })
+    expect(unchanged).toBe(base)
   })
 })

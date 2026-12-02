@@ -8,3 +8,4 @@ samples/*.zip
 samples/*.json
 samples/*.err
 samples/micro/
+samples/micro-direct.txt

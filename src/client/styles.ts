@@ -871,10 +871,11 @@ export const WORKBENCH_CSS = `
 /* v8: analysis controls docked on the conversation page. */
 .drea-controls {
   flex: none;
+  box-sizing: border-box;
   width: 100%;
   max-width: 860px;
   margin: 0 auto;
-  padding: 8px 0 0;
+  padding: 8px 6px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;

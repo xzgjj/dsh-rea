@@ -108,9 +108,7 @@
   "view": {
     "chat": "Conversation",
     "trajectory": "Trajectory",
-    "stats": "Stats",
-    "run": "Run",
-    "records": "Records"
+    "stats": "Stats"
   },
   "traj": {
     "title": "Trajectory",

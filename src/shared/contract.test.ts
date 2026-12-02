@@ -4,10 +4,23 @@ import {
   ERROR_CODES,
   ReaError,
   formatDuration,
+  formatElapsed,
   isJobKind,
   isTerminal,
   truncateText,
 } from './contract.js'
+
+describe('formatElapsed', () => {
+  it('formats sub-minute, whole-minute and long turns the harness way', () => {
+    expect(formatElapsed(0)).toBe('1秒')
+    expect(formatElapsed(3200)).toBe('3秒')
+    expect(formatElapsed(65_000)).toBe('1分5秒')
+    expect(formatElapsed(1_295_000)).toBe('21分35秒')
+    expect(formatElapsed(120_000)).toBe('2分')
+    expect(formatElapsed(-1)).toBe('—')
+    expect(formatElapsed(Number.NaN)).toBe('—')
+  })
+})
 
 describe('truncateText', () => {
   it('keeps short text untouched', () => {

@@ -80,6 +80,62 @@ export function buildTrajectory(turns: StoredTurn[]): TrajectoryView {
   }
   const calls = rounds.reduce((total, round) => total + round.tools.length, 0)
   const durationMs = rounds.reduce((total, round) => total + (round.durationMs ?? 0), 0)
+  assignWidths(rounds)
+  return { rounds, turns: rounds.length, calls, steps, durationMs }
+}
+
+/** Inputs for the in-flight round that has not been persisted yet. */
+export interface LiveRoundInput {
+  /** User message being answered. */
+  user: string
+  /** Epoch milliseconds when the turn started. */
+  at: number
+  /** Streaming answer so far. */
+  text: string
+  /** Elapsed time, when known. */
+  durationMs: number | null
+  /** Tool calls seen in this turn. */
+  tools: ToolTrace[]
+  /** Inputs injected for this turn. */
+  context: ContextItem[]
+  /** Steps observed by the newest stats snapshot. */
+  steps: number
+}
+
+/**
+ * Append the in-flight round so the trajectory page moves while answering.
+ *
+ * The round shares the same width algorithm as stored rounds; a completely
+ * empty snapshot (no question, no text, no tools) is ignored, while a pending
+ * question already shows its card with an empty answer.
+ *
+ * @param view - trajectory built from stored turns.
+ * @param live - current turn snapshot.
+ * @returns a new view; the input view is not mutated.
+ */
+export function withLiveRound(view: TrajectoryView, live: LiveRoundInput): TrajectoryView {
+  if (live.user.trim() === '' && live.text.trim() === '' && live.tools.length === 0) return view
+  const round: TrajectoryRound = {
+    ...newRound(view.rounds.length + 1, live.at, live.user),
+    assistant: live.text.trim() === '' ? null : live.text,
+    durationMs: live.durationMs,
+    tools: live.tools,
+    context: live.context,
+    live: true,
+  }
+  const rounds = [...view.rounds, round]
+  assignWidths(rounds)
+  return {
+    rounds,
+    turns: rounds.length,
+    calls: view.calls + live.tools.length,
+    steps: Math.max(view.steps, live.steps),
+    durationMs: view.durationMs + (live.durationMs ?? 0),
+  }
+}
+
+/** Give every round its share of the time axis (known durations, then average). */
+function assignWidths(rounds: TrajectoryRound[]): void {
   const known = rounds.filter(round => round.durationMs !== null && round.durationMs > 0)
   const fallback =
     known.length === 0
@@ -90,7 +146,6 @@ export function buildTrajectory(turns: StoredTurn[]): TrajectoryView {
   for (const round of rounds) {
     round.widthPct = total <= 0 ? 100 : Math.max(2, Math.min(100, (weight(round) / total) * 100))
   }
-  return { rounds, turns: rounds.length, calls, steps, durationMs }
 }
 
 /** One empty round with its index and opening user message. */
@@ -108,22 +163,24 @@ function newRound(index: number, at: number, user: string): TrajectoryRound {
   }
 }
 
-/**
- * Share of the time axis one round occupies, as a percentage.
- *
- * @param round - round to measure.
- * @param totalMs - summed duration of all rounds.
- * @returns a width between 0 and 100; rounds without timing use a 1 s weight.
- */
-export function roundShare(round: TrajectoryRound, totalMs: number): number {
-  const weight = round.durationMs === null || round.durationMs <= 0 ? 1000 : round.durationMs
-  const total = totalMs <= 0 ? 1000 : totalMs
-  return Math.max(2, Math.min(100, (weight / total) * 100))
+/** Localized words used when a round has no answer yet. */
+export interface PreviewLabels {
+  /** Shown while the answer is still streaming. */
+  running: string
+  /** Shown when the round ended without any text. */
+  empty: string
 }
 
-/** Answer preview for one trajectory row. */
-export function roundPreview(round: TrajectoryRound, limit = 96): string {
+/**
+ * Answer preview for one trajectory row.
+ *
+ * @param round - round to preview.
+ * @param labels - localized placeholders; the caller owns the wording.
+ * @param limit - maximum characters before an ellipsis.
+ * @returns a single line, never empty.
+ */
+export function roundPreview(round: TrajectoryRound, labels: PreviewLabels, limit = 96): string {
   const source = (round.assistant ?? '').replace(/\s+/g, ' ').trim()
-  if (source === '') return round.live ? '运行中…' : '（没有回复）'
+  if (source === '') return round.live ? labels.running : labels.empty
   return source.length <= limit ? source : `${source.slice(0, limit)}…`
 }

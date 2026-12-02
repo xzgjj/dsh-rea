@@ -22,6 +22,7 @@ import {
   type ChatHistoryView,
   type ConversationSearchHit,
   type ConversationSummary,
+  type ContextItem,
   type DirView,
   type DriveListView,
   type JobKind,
@@ -35,7 +36,7 @@ import {
   type ToolTrace,
 } from '../shared/contract.js'
 import { applyActivity, settleActivity, type ActivityItem } from './activity.js'
-import { EMPTY_TRAJECTORY, buildTrajectory, roundPreview } from './trajectory.js'
+import { EMPTY_TRAJECTORY, buildTrajectory, roundPreview, withLiveRound } from './trajectory.js'
 import {
   ApiError,
   addWorkspace,
@@ -344,6 +345,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [liveStartedAt, setLiveStartedAt] = React.useState(0)
     const [clock, setClock] = React.useState(0)
     const [runStats, setRunStats] = React.useState<RunStats | null>(null)
+    const [runContext, setRunContext] = React.useState<ContextItem[]>([])
     const [trace, setTrace] = React.useState<ToolTrace[]>([])
     const [planOnly, setPlanOnly] = React.useState(false)
     const [target, setTarget] = React.useState('')
@@ -667,6 +669,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setRunStats(null)
       setTrace([])
       setActivity([])
+      setRunContext([])
       setLiveStartedAt(Date.now())
       const pendingId = `pending-${Date.now()}`
       setTurns(previous => [
@@ -688,6 +691,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             onDelta: delta => setLive(previous => previous + delta),
             onEvent: event => {
               setActivity(previous => applyActivity(previous, event))
+              if (event.type === 'context') setRunContext(event.items)
               if (event.type === 'stats') setRunStats(event.stats)
               if (event.type === 'tool' && event.phase === 'call') {
                 setTrace(previous => [
@@ -1341,7 +1345,25 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     // Independent trajectory page: a real time axis plus one card per round.
     // It reuses the durable turns only; the target form stays on the chat page.
-    const trajectory = turns.length === 0 ? EMPTY_TRAJECTORY : buildTrajectory(turns)
+    // While a turn runs, its pending user message is folded into a live round
+    // instead of showing as an empty, answer-less card.
+    const lastTurn = turns[turns.length - 1]
+    const pendingUser = sending && lastTurn?.role === 'user' ? lastTurn.text : ''
+    const storedTurns = pendingUser === '' ? turns : turns.slice(0, -1)
+    const stored = storedTurns.length === 0 ? EMPTY_TRAJECTORY : buildTrajectory(storedTurns)
+    const trajectory =
+      pendingUser === ''
+        ? stored
+        : withLiveRound(stored, {
+            user: pendingUser,
+            at: liveStartedAt === 0 ? Date.now() : liveStartedAt,
+            text: live,
+            durationMs:
+              liveStartedAt === 0 ? null : Math.max(0, (clock === 0 ? Date.now() : clock) - liveStartedAt),
+            tools: trace,
+            context: runContext,
+            steps: runStats?.steps ?? 0,
+          })
     const trajectoryPanel = h(
       'div',
       {
@@ -1376,7 +1398,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                     style: { width: `${round.widthPct}%` },
                     title: tr('traj.round', { index: round.index }),
                   },
-                  `第${round.index}轮`,
+                  tr('traj.round', { index: round.index }),
                 ),
               ),
             ),
@@ -1438,7 +1460,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                     'div',
                     { className: 'drea-traj-row is-assistant' },
                     h('span', { className: 'drea-traj-tag' }, tr('traj.assistant')),
-                    h('span', { className: 'drea-traj-text' }, roundPreview(round, 160)),
+                    h('span', { className: 'drea-traj-text' }, roundPreview(round, { running: tr('run.running'), empty: tr('chat.noReply') }, 160)),
                   ),
                 ),
               ),

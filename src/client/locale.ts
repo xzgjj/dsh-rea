@@ -119,8 +119,6 @@ export const EN = {
     chat: 'Conversation',
     trajectory: 'Trajectory',
     stats: 'Stats',
-    run: 'Run',
-    records: 'Records',
   },
   traj: {
     title: 'Trajectory',
@@ -357,8 +355,6 @@ export const ZH = {
     chat: '对话',
     trajectory: '轨迹',
     stats: '统计',
-    run: '运行',
-    records: '记录',
   },
   traj: {
     title: '运行轨迹',
