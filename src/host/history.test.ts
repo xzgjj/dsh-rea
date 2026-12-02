@@ -183,11 +183,16 @@ describe('ConversationStore', () => {
           tokensPerSecond: 50,
         },
         trace: [{ callId: 'c1', name: 'strings', arguments: '{}', result: 'ok', ok: true }],
+        activity: [
+          { id: 'context', kind: 'context', label: '上下文注入', text: 'system', at: 1, state: 'done' },
+          { id: 'tool-c1', kind: 'tool', label: 'strings', text: 'ok', at: 2, state: 'done' },
+        ],
       },
     ])
     expect(result.turns[1]?.stats?.steps).toBe(2)
     const reloaded = new ConversationStore(dir)
     expect((await reloaded.read(result.conversationId)).turns[1]?.trace?.[0]?.name).toBe('strings')
+    expect((await reloaded.read(result.conversationId)).turns[1]?.activity?.[1]?.kind).toBe('tool')
   })
 
   it('keeps a drive root intact when adding a workspace', async () => {

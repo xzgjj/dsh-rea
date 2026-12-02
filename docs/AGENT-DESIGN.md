@@ -84,12 +84,14 @@ token，避免出现两套账。
 1. **回复文本**：只来自 `text-delta` 与最终 `assistant/message` 的 `text` 块；`reasoning` 块被显式
    排除（单测「reasoning stays out of the reply」）。
 2. **运行事件**：`turn / step / tool / context / thinking / stats`，每帧带 `at`，用于对话页内联
-   活动与轨迹页时间轴；投影是纯函数（`activity.ts` / `trajectory.ts`）。
-3. **持久化回合**：`StoredTurn { role, text, stats?, trace?, context? }`。`stats` 是本轮用量，
-   `trace` 是工具调用，`context` 是本轮注入项，供刷新后轨迹页回放。
+   活动与轨迹页时间轴；投影是纯函数（`shared/activity.ts` / `trajectory.ts`），Host 与页面共用。
+3. **持久化回合**：`StoredTurn { role, text, stats?, trace?, context?, activity? }`。`stats` 是本轮用量，
+   `trace` 是工具调用，`context` 是本轮注入项，`activity` 是同一组过程行，供刷新后对话页按 Harness
+   的 step-summary 形态折叠回放。
 
-页面渲染约定：助手行不打印模型名；流式中显示光标与「深度求索中，用时 X」；完成后页脚
-「已完成，用时 21分35秒」。这与 DSH 的对话/轨迹两页一致，模型名只在「模型助手」页配置。
+页面渲染约定：助手行不打印模型名；运行中助手行顶部活动组默认展开（`正在执行 · N 条过程`），
+结算后自动折叠为 `已完成，用时 21分35秒 · N 条过程`，点开才显示上下文/思考/工具明细。
+这与 DSH 的对话/轨迹两页一致，模型名只在「模型助手」页配置。
 
 ## 6. 失败与隔离
 
@@ -104,9 +106,22 @@ token，避免出现两套账。
 失败不会回滚用户消息，也不会把半截回复当答案；`ChatResponse.reply` 缺失时直接报错，而不是
 持久化空 turn。
 
+## 6.1 子代理（复用 Harness 的调度事实）
+
+DSH 的 `ctx.subagents` 已经负责创建、调度与回收子代理；本插件不自造调度器，只做两件事：
+
+1. **观察**：`listDescendants(rootSessionId)` 只读目录，投影成 `SubagentView`（id/name/path、
+   description、depth、activity、hasChildren、diagnostic reason）。不激活 dormant 子代理。
+2. **控制**：`interrupt(childSessionId, { kind:'user' })` 只停该子代理的当前轮；主 Agent 继续运行。
+
+页面统计栏每 3s（运行中）/8s（空闲）刷新一次，只经 `GET /rea/api/subagents`；关闭按钮只对
+`running` 条目出现，走 `POST /rea/api/subagents/cancel`。深度与并行策略在系统提示中固定为
+**1 / 3**，并同时作为页面文案显示；插件不修改 DSH 全局 `maxDepth/maxActiveSubagents`，避免
+影响用户其它会话。`supported:false` 时页面明确说明宿主未挂载该服务，不伪造空列表。
+
 ## 7. 与页面/测试的边界
 
-- `components.ts` 只负责渲染与交互；活动/轨迹的折叠、边界、宽度都在 `activity.ts` / `trajectory.ts`
-  里，单测覆盖。
+- `components.ts` 只负责渲染与交互；活动/轨迹的折叠、边界、宽度与页面归属都在
+  `shared/activity.ts` / `trajectory.ts` / `subagents.ts` 里，单测覆盖。
 - `agent.ts` 只依赖 `AgentFactoryLike` 接口，测试用假 Harness 注入事件，不启动真模型。
 - `contract.ts` 是 DTO 唯一来源；文档 `docs/CONTRACT.md` §11 与常量 `CONTRACT_VERSION=8` 必须同步。

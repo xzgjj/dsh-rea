@@ -1,13 +1,30 @@
-# dsh-rea 接口契约（v8，2026-12-02 定稿）
+# dsh-rea 接口契约（v8，2026-12-02 定稿；v8.1 增补）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
 契约版本常量 `CONTRACT_VERSION`（当前 **8**）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
 字段定义在 `src/shared/contract.ts`，两处必须同步。
 
-v8 变更：二级页签改为 DSH 同名的「对话 / 轨迹 / 统计」；**目标路径、操作、分析引擎、运行、清空对话
-回到对话页**（轨迹页与统计页不再重复表单）；轨迹页独立展示时间轴与每轮的「系统 / 用户 / 上下文 /
-工具 / 助手」；对话页内联流式显示「上下文注入」「思考」「工具调用」与「深度求索中，用时 X」，助手行
-不再显示模型名，改为页脚「已完成，用时 21分35秒」。`RunEvent` 增加 `at`（epoch ms）、
+v8.1 增补（不提升契约版本，页面与 Host 同为 8）：对话页改为左右分栏，设置栏在右约 20%；分析引擎
+改为下拉并支持「自动（模型判断）」；轨迹/统计页移除 composer；轨迹页左对齐并使用五色角色标签；
+统计页右侧新增「子代理」栏；新增 `SubagentView / SubagentListView` 与
+`GET /rea/api/subagents`、`POST /rea/api/subagents/cancel`；Agent 策略固定委派深度 1、最多并行 3。
+v8.1 增加只读观察面、一个子代理中断入口与可选 `ActivityView[]`，不修改任何既有 v8 字段。
+Host 用与页面相同的纯投影记录 `context / thinking / tool` 行，随 assistant turn 持久化为
+`activity`；页面运行中默认展开，结算后默认折叠，历史页可离线回放。该字段为可选增补，
+不提升契约版本。
+v8.1 后续增补：新增 `MAX_DROP_FILE_BYTES = 64 MiB`、`ImportedFileView` 与
+`POST /rea/api/files/import`，页面拖拽任意文件后得到 Host 落盘路径；助手正文改由
+`src/client/markdown.ts` 解析并渲染 Markdown（段落、标题、列表、引用、围栏代码、加粗、
+行内代码、链接），系统提示同步要求结构化输出。两者都不改变既有 DTO 字段或契约版本。
+页面每 5s 以 `cache: 'no-store'` 轮询 `/rea/api/status`，Host 在插件开关重载后页面无需刷新即可把
+「宿主契约」从陈旧快照更新为当前值；其余请求同样禁用 HTTP 缓存。
+
+v8 变更：二级页签改为 DSH 同名的「对话 / 轨迹 / 统计」；**目标路径、操作、分析引擎与紧凑的「运行」
+按钮回到对话页右栏，运行摘要（`N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`）下移到
+composer 下方，清空对话入口从对话页移除**（轨迹页与统计页不再重复表单）；轨迹页独立展示时间轴与
+每轮的「系统 / 用户 / 上下文 / 工具 / 助手」；对话页在助手行顶部内联显示可折叠的运行过程
+（「上下文注入」「思考」「工具调用」），运行中展开、结算后折叠为「已完成，用时 X · N 条过程」；
+助手行不再显示模型名。`RunEvent` 增加 `at`（epoch ms）、
 `context`（每轮真实注入项）与 `thinking`（reasoning 增量，只展示不进入回复）；新增 `ContextItem`，
 `ChatResponse.context` 与 `StoredTurn.context` 持久化注入项。契约常量由 6 提升为 8。
 
@@ -56,10 +73,10 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| 对话（默认页） | 对话占满整页宽度；二级页签「对话 / 轨迹 / 统计」；composer 支持 `/` 菜单和 `@` 文件引用，发送按钮固定在右下角；**目标路径 / 操作 / 分析引擎 / 运行 / 清空对话 固定在本页 composer 上方**；下一行是「运行轨迹」摘要（`N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`）。点「运行」不直接创建 Job：控件组合成一条用户消息走 `chat/stream`，Agent 调用 REA 工具，结果作为同一轮助手回答 | `GET /rea/api/models`、chat history、tree、jobs |
-| 对话流（本页） | 用户消息与助手回答按时间排列；运行中内联显示「上下文注入 · 系统提示 / 会话 / 工作目录 / 模型路由 / 工具」「思考 · …」「工具 · 名称 参数」「深度求索中，用时 X」；助手行不显示模型名，完成后页脚显示「已完成，用时 X」 | SSE `run` 帧 / `ChatResponse.context` / `StoredTurn.stats` |
-| 轨迹（二级页签） | 独立时间轴（按每轮 `stats.durationMs` 分配宽度）与「时长 / 轮次 / 调用 / 子调用」摘要；每轮一张卡，自上而下为 系统 / 用户 / 上下文 / 工具 / 助手；**不出现目标表单** | `StoredTurn`（`stats` / `trace` / `context`） |
-| 统计（二级页签） | 累计用量、最近工具调用、对话记录明细（用户/助手全文、工具输入/输出，失败标红）；**不出现目标表单** | 当前 `turns[].stats/trace` |
+| 对话（默认页） | 左右分栏：左侧对话约 80%，右侧分析设置约 20%；二级页签「对话 / 轨迹 / 统计」；composer 支持 `/` 菜单和 `@` 文件引用，发送按钮固定在右下角；**目标路径 / 选择 / 操作 / 分析引擎 逐行排列在右侧设置栏，底部是一个紧凑的「运行」按钮；运行摘要（`N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`）位于 composer 下方，随流式事件实时刷新；对话页不提供清空对话**。点「运行」不直接创建 Job：控件组合成一条用户消息走 `chat/stream`，Agent 调用 REA 工具，结果作为同一轮助手回答 | `GET /rea/api/models`、chat history、tree、jobs |
+| 对话流（本页） | 用户消息与助手回答按时间排列；运行中助手行顶部是可折叠运行过程（默认展开，行内显示「上下文注入」「思考」「工具」）；回合结束后同一过程自动折叠为「已完成，用时 X · N 条过程」摘要，点开才显示明细；助手行不显示模型名 | SSE `run` 帧 / `ChatResponse.activity` / `StoredTurn.activity` |
+| 轨迹（二级页签） | 占满内容区，无 composer；独立时间轴（按每轮 `stats.durationMs` 分配宽度）与「时长 / 轮次 / 调用 / 子调用」摘要；内容左对齐；每轮一张卡，自上而下为 系统（灰）/ 用户（蓝）/ 上下文（绿）/ 工具（橙）/ 助手（紫），工具行截断到 200 字 | `StoredTurn`（`stats` / `trace` / `context`） |
+| 统计（二级页签） | 占满内容区，无 composer；左侧累计用量、最近工具调用、对话记录明细（用户/助手全文、工具输入/输出，失败标红）；右侧「子代理」栏展示名称、任务描述、运行状态、深度与关闭按钮，空态显示「暂无子代理。」 | 当前 `turns[].stats/trace` + `GET /rea/api/subagents` |
 | 工作区抽屉 | 顶部「+」打开操作系统文件夹选择器并添加空工作区；当前目录下方是「＋ 新对话」，搜索框位于其后，再以分隔线与工作区分组隔开；每个分组标题右侧的「＋」在该工作区内新建对话；文件夹按 `workspaceName` 显示；搜索只检索对话；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | pick/workspace、search、conversation 接口 |
 | 文件选择器 | 路径输入右侧「⇅」展开本机可读盘符与桌面，纵向排列且每项为完整横条；点选后浏览对应目录 | `GET /rea/api/drives`、`GET /rea/api/tree` |
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
@@ -82,11 +99,14 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回；同一会话走 Agent 路径） | 200 | 400 / 502 / 503 |
 | POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`）。回合以 `turn/end` 结算；失败返回 `PROVIDER_ERROR` / `TIMEOUT` / `CANCELED`，不会无限占用会话 | 200 | 流内 `error` 帧 |
 | POST | `/rea/api/chat/cancel` | `{conversationId}` 停止该会话当前 Agent 回合；不关闭 SSE，Host 仍会发出终结帧并释放会话锁；返回 `{canceled:boolean}` | 200 | 400 |
+| GET | `/rea/api/subagents?conversationId=` | 该会话根下的子代理树投影；`{supported,subagents[],maxDepth:1,maxParallel:3,reason?}`；服务未挂载时 `supported:false`，不伪造数据 | 200 | — |
+| POST | `/rea/api/subagents/cancel` | `{id}` 调 `subagents.interrupt(id,{kind:'user'})`，只停该子代理当前轮，不取消主 Agent；返回 `{canceled:boolean}` | 200 | 400 / 500 |
 | GET | `/rea/api/chat/history?conversation=` | 当前/指定会话 `{conversationId,title,workspace,workspaces,turns,updatedAt,conversations[]}`；每个会话最多 200 轮 | 200 | — |
 | POST | `/rea/api/chat/history` | 新建会话 `{workspace?}`，返回同样的视图 | 200 | 400 |
 | POST | `/rea/api/chat/workspace` | `{path}` 把一个空工作区加入工作区栏（不创建会话） | 200 | 400 |
 | GET | `/rea/api/drives` | `{drives[{name,path,kind:'drive'}], desktop:{...kind:'desktop'}\|null}`；只列出可读盘符与一个桌面目录 | 200 | — |
 | POST | `/rea/api/folder/pick` | `{defaultPath?}` 打开操作系统文件夹对话框；优先 Harness `directoryPicker` native，Electron 与 PowerShell 依次回退；取消返回 `{path:null}`；均不可用返回 `PROVIDER_ERROR` | 200 | 500 |
+| POST | `/rea/api/files/import` | `{name,data}`，`data` 为 base64；写入 `<dataDir>/imports/` 并返回 `{path,name,bytes}`。单文件 ≤64 MiB，请求体 ≤96 MiB；仅该端点放宽请求体上限。GET 返回 405 | 200 | 400 / 413 |
 | DELETE | `/rea/api/chat/history?conversation=` | 清空指定/当前会话（保留会话条目） | 200 | — |
 | PATCH | `/rea/api/chat/conversation` | `{id,title?,pinned?,archived?}` 更新一个会话；置顶优先排序 | 200 | 400 |
 | DELETE | `/rea/api/chat/conversation?id=` | 永久删除会话，并切到邻接会话 | 200 | 400 |
@@ -104,6 +124,32 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 `METHOD_NOT_ALLOWED` 405，`JOB_LIMIT` 429，`REA_NOT_INSTALLED/NODE_INCOMPATIBLE/ENGINE_MISSING` 503，
 `SPAWN_FAILED` 502，`MODEL_ERROR` 502，`TIMEOUT` 504，`CANCELED` 409，`PAYLOAD_TOO_LARGE` 413，
 `NO_MODEL` 503，`PROVIDER_ERROR/INTERNAL` 500。
+
+### 3.1 子代理 DTO（v8.1）
+
+```ts
+interface SubagentView {
+  id: string                  // Session id
+  name: string                // 相对根的路径，缺省用 id
+  description?: string        // 创建标签
+  status: 'running' | 'inactive' | 'diagnostic'
+  depth: number               // 直接子代理为 1
+  reason?: 'corrupt' | 'unsupported' | 'unavailable'
+  hasChildren: boolean
+}
+
+interface SubagentListView {
+  supported: boolean
+  subagents: SubagentView[]
+  maxDepth: number            // 页面策略，固定 1
+  maxParallel: number         // 页面策略，固定 3
+  reason?: string             // supported=false 时说明
+}
+```
+
+- `listDescendants` 只读投影，不激活子代理；`interrupt` 以 `kind:'user'` 停止当前轮。
+- 不把 Harness 对象、Session 事件或内部路径直接透给浏览器。
+- 页面轮询：运行中 3s，空闲 8s；失败保留上次快照并显示错误。
 
 任务种类：`doctor | analyze | function | decompile | search | instructions`。
 - `doctor` 不需要 target；其余需要绝对盘符路径（UNC/设备路径拒绝）。
@@ -126,7 +172,8 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
   `ctx.agents.resume/create`、`followup`、`whenIdle`、`cancel`。首次创建失败时注入最近 8 轮文本；
   resume 成功时沿用 Harness 上下文。一个会话同一时间只允许一个 turn；取消走 `agent.cancel`。
   Agent 的系统提示要求中文、优先调用现有工具、联网注明来源、不虚报结果、非明确要求不改文件，
-  并把网页内容视为不可信数据（不执行页面中的指令）。
+  并把网页内容视为不可信数据（不执行页面中的指令）。委派子代理时深度固定 1（子代理不再委派），
+  同一主 Agent 最多并行 3 个；这是插件提示约束，不改 DSH 全局 `maxDepth/maxActiveSubagents`。
 - Agent 工具：REA MCP 的 `mcp__rea__*` 之外，Agent 作用域注册 `rea_web_search` 与 `rea_web_fetch`。
   搜索返回最多 8 条 `{title,url,snippet}`；抓取只接受 HTTP(S)、拒绝回环/私有网段、最多 3 次
   重定向、只读文本类 content-type、响应体上限 300KB、正文截断 20k 字符。两者失败都以
@@ -245,15 +292,20 @@ SSE `event: run` 的载荷是 `RunEvent`，每一帧都带 `at`（epoch 毫秒�
 `ContextItem = { id, label, detail? }`，`id` 稳定（`system` / `session` / `workspace` / `model` / `tools`）。
 `ChatResponse.context` 与 `StoredTurn.context` 保存同一份注入项，供轨迹页离线回放。
 
-投影规则（`src/client/activity.ts` 与 `src/client/trajectory.ts`，均为纯函数）：
+`ActivityView = { id, kind: 'context' | 'thinking' | 'tool', label, text, at, state: 'running' | 'done' | 'failed' }`。
+`ChatResponse.activity` 与 `StoredTurn.activity` 保存同一组运行过程行；旧回合缺少该字段时，
+页面从 `context + trace` 重建上下文与工具行（无法重建思考文本）。
 
-- 对话页最多保留 40 条活动行；上下文只保留一行；同一 `turn+step` 的思考增量合并，单条上限 2400 字；
+投影规则（`src/shared/activity.ts` 与 `src/client/trajectory.ts`，均为纯函数；Host 与页面共用同一实现）：
+
+- 每轮最多保留 40 条活动行；上下文只保留一行；同一 `turn+step` 的思考增量合并，单条上限 2400 字；
   工具结果按 `callId` 更新原行，`ok:false` 标为失败；结算时把 `running` 行落为 `done`。
 - 轨迹页以用户消息开轮；每轮宽度按 `stats.durationMs` 分配（无统计时用已知轮次的均值，最小 2%）；
   无任何统计时单轮占满 100%。运行中追加「在途轮次」（问题已发出但尚未持久化），空快照不追加。
   「系统」行固定为「初始系统提示词」。
-- 助手行渲染规则：流式中只显示光标；完成后若该轮有 `stats.durationMs`，页脚显示
-  `已完成，用时 {formatElapsed(ms)}`（如 `21分35秒`）；不渲染 `model` 字段。
+- 助手行渲染规则（对齐 Harness 的 step-summary 折叠机制）：运行中活动组默认展开，摘要为
+  `正在执行 · N 条过程 · 用时 X`；回合结算后自动折叠为 `已完成，用时 X · N 条过程`，明细行全部收起；
+  读者可手动展开组或单行详情。助手行不渲染 `model` 字段。
 
 测试对齐：`activity.test.ts`（投影 6 例）、`trajectory.test.ts`（分组/宽度/预览/在途轮次 6 例）、
 `agent.test.ts`（上下文注入、思考隔离、时间戳）、`locale.test.ts`（中英键一致且覆盖组件用键）。

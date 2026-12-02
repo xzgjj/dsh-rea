@@ -249,6 +249,13 @@ describe('runAgentTurn', () => {
     expect(thinking.length).toBeGreaterThan(0)
     expect(thinking.map(event => (event.type === 'thinking' ? event.text : '')).join('')).toContain('plan')
     expect(response.context?.map(item => item.id)).toEqual(['system', 'session', 'workspace', 'model', 'tools'])
+    // The same rows streamed live are returned for durable replay.
+    expect(response.activity).toContainEqual(
+      expect.objectContaining({ kind: 'context', state: 'done' }),
+    )
+    expect(response.activity).toContainEqual(
+      expect.objectContaining({ kind: 'thinking', state: 'done' }),
+    )
     // Reasoning stays out of the reply even though it is displayed live.
     expect(response.reply).toBe('hello')
   })

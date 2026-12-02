@@ -6,7 +6,10 @@ import {
   ApiError,
   cancelChatTurn,
   cancelJob,
+  cancelSubagent,
   getStatus,
+  getSubagents,
+  importDroppedFile,
   isFinished,
   listDrives,
   pickFolder,
@@ -37,7 +40,7 @@ const status: StatusSnapshot = {
   jobs: { running: 0, limit: 2 },
 }
 
-function fakeFetch(handler: (path: string, init?: { method?: string; body?: string }) => unknown): FetchLike {
+function fakeFetch(handler: (path: string, init?: { method?: string; body?: string; cache?: string }) => unknown): FetchLike {
   return async (path, init) => {
     const result = handler(path, init)
     return {
@@ -52,6 +55,16 @@ describe('client api', () => {
   it('unwraps ok envelopes', async () => {
     const fetchImpl = fakeFetch(() => ({ ok: true, data: status }))
     await expect(getStatus(fetchImpl)).resolves.toEqual(status)
+  })
+
+  it('never reads a cached response', async () => {
+    const caches: Array<string | undefined> = []
+    const fetchImpl = fakeFetch((_path, init) => {
+      caches.push(init?.cache)
+      return { ok: true, data: status }
+    })
+    await getStatus(fetchImpl)
+    expect(caches).toEqual(['no-store'])
   })
 
   it('throws ApiError with the host code', async () => {
@@ -101,6 +114,24 @@ describe('client api', () => {
     expect(bodies[2]).toBe(JSON.stringify({ path: 'D:\\empty' }))
   })
 
+  it('imports a dropped file through the Host and returns its path', async () => {
+    const paths: string[] = []
+    const bodies: Array<string | undefined> = []
+    const fetchImpl = fakeFetch((path, init) => {
+      paths.push(path)
+      bodies.push(init?.body)
+      return { ok: true, data: { path: 'D:\\data\\imports\\drea-1-micro.exe', name: 'micro.exe', bytes: 2 } }
+    })
+
+    await expect(importDroppedFile(fetchImpl, 'micro.exe', 'TVo=')).resolves.toEqual({
+      path: 'D:\\data\\imports\\drea-1-micro.exe',
+      name: 'micro.exe',
+      bytes: 2,
+    })
+    expect(paths).toEqual(['/rea/api/files/import'])
+    expect(bodies[0]).toBe(JSON.stringify({ name: 'micro.exe', data: 'TVo=' }))
+  })
+
   it('detects finished job states', () => {
     expect(isFinished({ id: 'a', kind: 'doctor', state: 'running', createdAt: 1 })).toBe(false)
     expect(isFinished({ id: 'a', kind: 'doctor', state: 'canceled', createdAt: 1 })).toBe(true)
@@ -117,6 +148,27 @@ describe('client api', () => {
     await expect(cancelChatTurn(fetchImpl, 'c-1')).resolves.toEqual({ canceled: true })
     expect(paths).toEqual(['/rea/api/chat/cancel'])
     expect(JSON.parse(bodies[0] ?? '{}')).toEqual({ conversationId: 'c-1' })
+  })
+
+  it('reads the subagent tree and stops one child turn', async () => {
+    const paths: string[] = []
+    const bodies: string[] = []
+    const fetchImpl = fakeFetch((path, init) => {
+      paths.push(path)
+      bodies.push(init?.body ?? '')
+      if (path.startsWith('/rea/api/subagents?')) {
+        return {
+          ok: true,
+          data: { supported: true, subagents: [], maxDepth: 1, maxParallel: 3 },
+        }
+      }
+      return { ok: true, data: { canceled: true } }
+    })
+    await expect(getSubagents(fetchImpl, 'c 1')).resolves.toMatchObject({ maxParallel: 3 })
+    await expect(cancelSubagent(fetchImpl, 's-1')).resolves.toEqual({ canceled: true })
+    expect(paths[0]).toBe('/rea/api/subagents?conversationId=c%201')
+    expect(paths[1]).toBe('/rea/api/subagents/cancel')
+    expect(JSON.parse(bodies[1] ?? '{}')).toEqual({ id: 's-1' })
   })
 
   it('polls until a job finishes', async () => {

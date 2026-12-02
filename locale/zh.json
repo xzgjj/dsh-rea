@@ -40,6 +40,7 @@
   },
   "analyze": {
     "title": "分析目标",
+    "settings": "分析设置",
     "target": "目标路径",
     "targetPlaceholder": "D:\\path\\to\\binary.exe",
     "targetRequired": "需要目标路径。",
@@ -51,8 +52,10 @@
     "selector": "函数名或地址",
     "selectorPlaceholder": "main 或 0x1000",
     "provider": "分析引擎",
+    "engineAuto": "自动判断（模型选择）",
     "analysisPrompt": "请分析目标 {target}，操作：{kind}，选择器：{selector}，引擎：{provider}。请调用 REA 分析工具（mcp__rea__*）完成分析，然后把结论、关键函数/字符串与风险写进回复。",
     "providerFallback": "默认",
+    "providerAuto": "自动（由模型从运行时能力中选择）",
     "noSelector": "无",
     "run": "运行",
     "cancel": "取消",
@@ -106,7 +109,21 @@
     "deepSearching": "深度求索中",
     "elapsed": "用时 {duration}",
     "doneWithTime": "已完成，用时 {duration}",
+    "activityRunning": "正在执行",
+    "activityDone": "已完成",
+    "activityCount": "{count} 条过程",
+    "activityExpand": "展开运行过程",
+    "activityCollapse": "收起运行过程",
+    "thinkingLabel": "思考",
     "addFile": "文件"
+  },
+  "drop": {
+    "title": "松开即可加入对话",
+    "hint": "支持任意文件类型（含 .exe 与图片），单文件 ≤ {size}",
+    "importing": "正在导入文件…",
+    "added": "已加入 {count} 个文件",
+    "tooLarge": "{name} 超过 {size}",
+    "empty": "{name} 是空文件"
   },
   "view": {
     "chat": "对话",
@@ -130,6 +147,22 @@
   "stats": {
     "title": "统计",
     "metrics": "用量"
+  },
+  "subagent": {
+    "title": "子代理",
+    "running": "运行中",
+    "depth": "深度",
+    "policy": "委派深度 {depth} · 最多并行 {parallel}",
+    "empty": "暂无子代理。",
+    "unsupported": "当前宿主不支持子代理管理。",
+    "close": "关闭",
+    "closing": "关闭中…",
+    "error": "读取子代理失败：{message}",
+    "states": {
+      "running": "运行中",
+      "inactive": "已结束",
+      "diagnostic": "异常"
+    }
   },
   "rail": {
     "title": "运行",

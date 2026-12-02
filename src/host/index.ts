@@ -37,6 +37,7 @@ import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
 import { pickFolder, type NativeDirectoryPicker } from './folder-picker.js'
 import { ConversationStore } from './history.js'
+import { saveDroppedFile } from './imports.js'
 import { JobManager } from './jobs.js'
 import {
   countServerTools,
@@ -46,6 +47,7 @@ import {
 } from './mcp-mount.js'
 import { isTrustedApiRequest } from './request-trust.js'
 import { probeRuntime } from './runtime.js'
+import { asSubagentService, interruptSubagent, listSubagents } from './subagents.js'
 import { handleApi, type RouteDeps } from './routes.js'
 
 /** Services this plugin needs before `apply` runs. */
@@ -80,6 +82,7 @@ interface HostContext {
   get(name: 'agentDefaultModel'): DefaultModelLike | undefined
   get(name: 'agents'): AgentFactoryLike | undefined
   get(name: 'directoryPicker'): NativeDirectoryPicker | undefined
+  get(name: 'subagents'): unknown
   plugin?(plugin: unknown, config?: unknown): unknown
   effect?(callback: () => () => void): () => void
 }
@@ -95,6 +98,8 @@ interface McpView {
 }
 
 const MAX_BODY_BYTES = 1 << 20
+/** Dropped files arrive as base64 JSON; 64 MiB becomes ~86 MiB on the wire. */
+const MAX_IMPORT_BODY_BYTES = 96 << 20
 const STAT_TIMEOUT_MS = 3_000
 const RUNTIME_CACHE_MS = 30_000
 const MAX_DIR_ENTRIES = 300
@@ -213,6 +218,9 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     listDrives: inspectDrives,
     pickFolder: (defaultPath?: string) =>
       pickFolder(defaultPath, { directoryPicker: ctx.get('directoryPicker') }),
+    importFile: (name, data) => saveDroppedFile(config.dataDir, name, data),
+    subagents: conversationId => listSubagents(asSubagentService(ctx.get('subagents')), conversationId),
+    cancelSubagent: sessionId => interruptSubagent(asSubagentService(ctx.get('subagents')), sessionId),
     maxJobs: config.maxJobs,
   }
 
@@ -242,7 +250,8 @@ function createHandler(
       return
     }
     try {
-      const body = await readJsonBody(req)
+      const isImport = (req.url ?? '').startsWith('/rea/api/files/import')
+      const body = await readJsonBody(req, isImport ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES)
       const controller = new AbortController()
       const onClose = (): void => {
         if (!res.writableEnded) controller.abort()
@@ -283,7 +292,7 @@ function createHandler(
   }
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const contentType = req.headers['content-type']
   if (contentType !== undefined && !contentType.toLowerCase().includes('application/json')) {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'content-type must be application/json')
@@ -293,7 +302,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += buffer.length
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       throw new ReaError(ERROR_CODES.PAYLOAD_TOO_LARGE, 'request body is too large')
     }
     chunks.push(buffer)

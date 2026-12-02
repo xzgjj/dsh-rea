@@ -40,6 +40,7 @@
   },
   "analyze": {
     "title": "Analyze a target",
+    "settings": "Analysis settings",
     "target": "Target path",
     "targetPlaceholder": "D:\\path\\to\\binary.exe",
     "targetRequired": "Target path is required.",
@@ -51,8 +52,10 @@
     "selector": "Function name or address",
     "selectorPlaceholder": "main or 0x1000",
     "provider": "Provider",
+    "engineAuto": "Auto (model picks)",
     "analysisPrompt": "Analyze {target}. Operation: {kind}; selector: {selector}; engine: {provider}. Call the REA analysis tools (mcp__rea__*) and put the findings, key functions/strings and risks in your reply.",
     "providerFallback": "default",
+    "providerAuto": "auto (the model picks from runtime capabilities)",
     "noSelector": "none",
     "run": "Run",
     "cancel": "Cancel",
@@ -106,7 +109,21 @@
     "deepSearching": "Thinking",
     "elapsed": "{duration} elapsed",
     "doneWithTime": "Finished in {duration}",
+    "activityRunning": "Running",
+    "activityDone": "Finished",
+    "activityCount": "{count} steps",
+    "activityExpand": "Show the agent process",
+    "activityCollapse": "Hide the agent process",
+    "thinkingLabel": "Thinking",
     "addFile": "File"
+  },
+  "drop": {
+    "title": "Drop to add to the conversation",
+    "hint": "Any file type, including .exe and images · up to {size} each",
+    "importing": "Importing files…",
+    "added": "Added {count} file(s)",
+    "tooLarge": "{name} is larger than {size}",
+    "empty": "{name} is empty"
   },
   "view": {
     "chat": "Conversation",
@@ -130,6 +147,22 @@
   "stats": {
     "title": "Stats",
     "metrics": "Usage"
+  },
+  "subagent": {
+    "title": "Subagents",
+    "running": "running",
+    "depth": "depth",
+    "policy": "Delegation depth {depth} · up to {parallel} in parallel",
+    "empty": "No subagents yet.",
+    "unsupported": "This host cannot manage subagents.",
+    "close": "Stop",
+    "closing": "Stopping…",
+    "error": "Could not read subagents: {message}",
+    "states": {
+      "running": "Running",
+      "inactive": "Finished",
+      "diagnostic": "Diagnostic"
+    }
   },
   "rail": {
     "title": "Run",

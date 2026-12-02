@@ -71,6 +71,13 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
       return { reply: 'ok', ops: [] }
     }),
     cancelChat: vi.fn(() => true),
+    subagents: vi.fn(async () => ({
+      supported: true,
+      subagents: [],
+      maxDepth: 1,
+      maxParallel: 3,
+    })),
+    cancelSubagent: vi.fn(() => true),
     history: {
       read: vi.fn(async () => historyView()),
       create: vi.fn(async () => historyView()),
@@ -99,6 +106,7 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
     listDir: vi.fn(async (dir: string) => ({ dir, parent: null, entries: [], truncated: false })),
     listDrives: vi.fn(async () => ({ drives: [], desktop: null })),
     pickFolder: vi.fn(async () => null),
+    importFile: vi.fn(async () => ({ path: 'D:\\imports\\a.exe', name: 'a.exe', bytes: 12 })),
     maxJobs: 2,
     ...overrides,
   }
@@ -146,6 +154,16 @@ describe('handleApi', () => {
     )
     expect(picked.body).toEqual({ ok: true, data: { path: 'D:\\picked' } })
     expect(d.pickFolder).toHaveBeenCalledWith('D:\\samples')
+
+    const imported = await handleApi(
+      { method: 'POST', url: '/rea/api/files/import', body: { name: 'micro.exe', data: 'AA==' } },
+      d,
+    )
+    expect(imported.body).toEqual({ ok: true, data: { path: 'D:\\imports\\a.exe', name: 'a.exe', bytes: 12 } })
+    expect(d.importFile).toHaveBeenCalledWith('micro.exe', 'AA==')
+
+    const wrongMethod = await handleApi({ method: 'GET', url: '/rea/api/files/import' }, d)
+    expect((wrongMethod.body as { error?: { code: string } }).error?.code).toBe(ERROR_CODES.METHOD_NOT_ALLOWED)
   })
 
   it('manages conversation metadata, workspaces and search', async () => {
@@ -436,6 +454,25 @@ describe('handleApi', () => {
     )
     expect(response.status).toBe(200)
     expect(routeDeps.cancelChat).toHaveBeenCalledWith('c-1')
+  })
+
+  it('lists subagents and stops one child turn', async () => {
+    const routeDeps = deps()
+    const list = await handleApi({ method: 'GET', url: '/rea/api/subagents?conversationId=c-1' }, routeDeps)
+    expect(list.status).toBe(200)
+    expect(routeDeps.subagents).toHaveBeenCalledWith('c-1')
+    const cancel = await handleApi(
+      { method: 'POST', url: '/rea/api/subagents/cancel', body: { id: 's-1' } },
+      routeDeps,
+    )
+    expect(cancel.status).toBe(200)
+    expect(routeDeps.cancelSubagent).toHaveBeenCalledWith('s-1')
+    const invalid = await handleApi(
+      { method: 'POST', url: '/rea/api/subagents/cancel', body: {} },
+      routeDeps,
+    )
+    expect(invalid.status).toBe(400)
+    expect((invalid.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_REQUEST)
   })
 
   it('serves, creates and clears durable conversations', async () => {

@@ -4,6 +4,7 @@ import {
   ACTIVITY_LIMIT,
   THINKING_LIMIT,
   activityFromTrace,
+  activityFromTurn,
   applyActivity,
   settleActivity,
   type ActivityItem,
@@ -38,6 +39,14 @@ describe('inline activity projection', () => {
     const long = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: 'x'.repeat(THINKING_LIMIT + 10), at: 1 })
     expect(long[0]?.text.length).toBe(THINKING_LIMIT + 1)
     expect(long[0]?.text.endsWith('…')).toBe(true)
+  })
+
+  it('merges a resumed thinking step without duplicating its row', () => {
+    let items = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '先看', at: 1 })
+    items = applyActivity(items, { type: 'tool', callId: 'c1', name: 'doctor', arguments: '{}', phase: 'call', at: 2 })
+    items = applyActivity(items, { type: 'thinking', turn: 1, step: 1, text: '再看', at: 3 })
+    expect(items.map(item => item.id)).toEqual(['thinking-1-1', 'tool-c1'])
+    expect(items[0]?.text).toBe('先看再看')
   })
 
   it('updates the tool row created by its call', () => {
@@ -96,6 +105,16 @@ describe('inline activity projection', () => {
       { callId: 'b', name: 'decompile', arguments: '{}', ok: false },
     ])
     expect(restored.map(item => item.state)).toEqual(['done', 'failed'])
+
+    const withContext = activityFromTurn(
+      [
+        { id: 'system', label: '系统提示' },
+        { id: 'workspace', label: '工作目录', detail: 'D:\\dsh' },
+      ],
+      [{ callId: 'a', name: 'analyze', arguments: '{}', ok: true }],
+    )
+    expect(withContext.map(item => item.kind)).toEqual(['context', 'tool'])
+    expect(withContext[0]?.text).toBe('系统提示 · 工作目录')
   })
 
   it('bounds the row list to the newest entries', () => {

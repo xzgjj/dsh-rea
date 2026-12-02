@@ -45,9 +45,9 @@
 **逐项对照用户要求：**
 
 1. 轨迹独立成页：`轨迹` 页只渲染时间轴 + 轮次卡片，不再出现目标路径/操作/引擎/运行/清空对话。
-2. 控件回对话页：`chatScroll + analysisControls + composer` 的 `.drea-chat-stack`，目标/操作/引擎/运行/清空对话都在对话页。
+2. 控件回对话页：`chatScroll + composer + 运行摘要 + analysisControls(目标/操作/引擎/紧凑运行)` 的 `.drea-chat-stack`；清空对话不进入对话页，右栏不再有运行轨迹摘要行。
 3. 点分析后流式：沿用 `POST /rea/api/chat/stream`，对话页内联「上下文注入 / 思考 / 工具」，结果写回同一轮。
-4. 助手不显示 `deepseek-flash`：`TurnRow` 不再渲染 `model`；完成页脚 `已完成，用时 X`，流式中显示 `深度求索中，用时 X`。
+4. 助手不显示 `deepseek-flash`：`TurnRow` 不再渲染 `model`；运行中顶部过程组展开显示 `正在执行 · N 条过程`，结束后自动折叠为 `已完成，用时 X · N 条过程`，点开显示明细。
 5. 轨迹样式：顶部「时长 · 轮次 · 调用 · 子调用」，每轮固定五行（系统/用户/上下文/工具/助手），与图 3 同构；对话内样式按图 2 内联，不混用。
 
 **可访问性核对：** 时间轴 `role="img"` 带 `aria-label`；分段 `title` 与卡片标题一致；错误条 `role="alert"`、
@@ -104,4 +104,73 @@
 - `4081ceb` feat(ui)：对话/轨迹/统计三页签，轨迹独立、控件回对话页。
 - 本轮 review 修正（轨迹在途轮次、本地化、死代码、文案键、文档计数）随后提交。
 - 每次提交前 `npm run ci` 全绿；最终一次：typecheck + 36 文件 / 249 例 + build + verify 全过。
+
+## 7. v8.1 三轮 Review（2026-12-02）
+
+> 范围：对话页左右分栏、设置栏右置、引擎下拉、轨迹/统计去 composer、轨迹五色左对齐、
+> 统计子代理栏、子代理 Host 投影与中断、深度 1 / 并行 3 提示。契约版本保持 8。
+> 证据：`npm run ci` → 38 文件 / 265 例 + build + verify；桌面实机截图 `.e2e/v8-*-ui.png`。
+
+### 7.1 第 1 轮：契约与语义
+
+**结论通过，修正 4 处。**
+
+| 编号 | 发现 | 处理 |
+|---|---|---|
+| V81-R1-1 | 引擎用受控下拉后，原「空字符串=默认」的 `provider` 状态无法表达；slash 菜单还会把任意字符串塞回下拉 | 状态改为 `EngineOption='auto'`；`auto` 不写 `provider`，slash 只接受已知枚举，否则回落 `auto` |
+| V81-R1-2 | 子代理列表无会话 id 时若直接调 Harness 会传空 id | Host 在空 id 时返回 `supported:true` 空列表与 `reason:'no active conversation'` |
+| V81-R1-3 | `listDescendants` / `interrupt` 的异常若直出，会绕过统一错误出口 | 包成 `ReaError(PROVIDER_ERROR/INVALID_REQUEST)`，空 id 单独 400 |
+| V81-R1-4 | 子代理 DTO 的 diagnostic 分支丢描述/状态，页面无法区分 | 明确映射 `status:'diagnostic'`、`reason` 兜底 `unavailable`、`hasChildren:false` |
+
+### 7.2 第 2 轮：UI / 交互 / 可访问性
+
+**结论通过，修正 4 处。**
+
+| 编号 | 发现 | 处理 |
+|---|---|---|
+| V81-R2-1 | 只把控件搬右但页面仍用 860px 居中列，右栏被压缩、轨迹仍未左对齐 | 删除 page/turns/activity/jobcard 的 860px 居中；页签 `flex-start`；`chat-stack` 两列 `1fr + minmax(232px,20%)` |
+| V81-R2-2 | composer 仍在 thread 末尾，切轨迹/统计照样出现 | composer 移入 `drea-chat-main`；`showsComposer(view)` 只允许 chat，轨迹/统计面板 `flex:1` 占满 |
+| V81-R2-3 | 轨迹工具行仍换行，长 prompt 把卡片撑高；标签只有文字没有底色 | 工具行 `nowrap + ellipsis`；标签加圆角底色：系统灰、用户蓝、上下文绿、工具橙、助手紫 |
+| V81-R2-4 | 统计页无子代理栏；窄屏双栏会挤压 | 新增 `drea-subagents` 右侧 28% 栏（运行/结束/诊断状态点、深度、关闭按钮）；≤900px 两页都改为单列堆叠 |
+
+**实机断言（CDP，`Page.reload` 后）：** 对话右栏宽 **22%**；引擎下拉含「自动判断（模型选择）/
+GHIDRA/IDA/HOPPER/KUNA」；轨迹 composer **0**、设置表单 **0**；统计 composer **0**、子代理栏宽 **27%**；
+轨迹标签实测 `用户 #2563eb / 上下文 #0f8f64 / 工具 #b45309`。
+
+### 7.3 第 3 轮：质量 / 可维护性 / 测试
+
+**结论通过，修正 3 处。**
+
+| 编号 | 发现 | 处理 |
+|---|---|---|
+| V81-R3-1 | 排序与「哪页有 composer」逻辑埋在 2800 行 `components.ts`，测试只能测常量 | 抽出 `src/client/subagents.ts` 纯函数；`components.ts` 只负责渲染；新增 3 例单测 |
+| V81-R3-2 | 新路由只加了 Host 成功路径，客户端 URL 编码/取消 body 无回归 | `api.test.ts` 新增 1 例；`routes.test.ts` 新增 1 例；`host/subagents.test.ts` 9 例覆盖错误路径 |
+| V81-R3-3 | `testing.md` 仍写 36/249、`CONTRACT.md` 未记录新端点 | 更新为 38/265，补齐 DTO、两个端点、Agent 深度/并行约束、v8.1 验收项 |
+
+**质量核对：** 子代理投影与排序均为纯函数；轮询只在统计页或运行中启动，运行中 3s、空闲 8s，
+卸载/切换清理 timer；关闭按钮仅对 `running` 显示，成功后本地置 `inactive`，失败保留快照并显示
+统一 `{code,message}` 错误；不向页面透传 Harness Session 对象。
+
+### 7.4 一致性与漂移（v8.1）
+
+| 契约/文档 | 代码事实 | 结论 |
+|---|---|---|
+| 页面契约 8 = `/status.contractVersion` 8 | 实机 `/status` 返回 8；`CONTRACT_VERSION=8` | 一致（截图中的 6 为旧 Host 未重载） |
+| `SubagentListView` 字段与常量 | `contract.ts` + `host/subagents.ts` + `api.ts` 同名字段 | 一致 |
+| 新端点只在 Host 路由层 | `routes.ts` 两个端点；`index.ts` 注入 `ctx.get('subagents')` | 一致 |
+| 深度 1 / 并行 3 | `SUBAGENT_MAX_DEPTH/PARALLEL` 同时用于 Agent 提示与页面策略 | 一致 |
+| 文档基线 | `npm run ci` → 38 文件 / 265 例；实机六张截图已更新 | 一致 |
+
+**保留事项：** `components.ts` 仍较大（已抽 `activity/trajectory/subagents` 三个纯函数模块），
+面板级拆分继续登记为技术债；`docs/CLI.md` 的命令/参数/示例仍待 owner 逐项确认。
+
+## 第四轮纠偏：运行过程折叠（2026-12-02）
+
+| 检查项 | 实现 | 结论 |
+| --- | --- | --- |
+| 复用 Harness 机制 | `ActivityBlock` 按 Harness step-summary 形态；`shared/activity.ts` 由 Host 与页面共用 | 一致 |
+| 运行中流式可见 | SSE `run` 帧驱动活动组，`running=true` 时自动展开 | 一致 |
+| 结算后默认折叠 | `running` 变 false 时自动收起；历史 `StoredTurn.activity` 初始为折叠 | 一致 |
+| 重开页可回放 | Host 持久化 `activity`，缺少时从 `context + trace` 重建 | 一致 |
+| 实测 | 运行中 `aria-expanded=true`、2 条过程；结束 `aria-expanded=false`、3 条过程、明细 DOM 为 0 | 通过 |
 

@@ -1,4 +1,4 @@
-# dsh-rea 交接文档（HANDOFF，v8）
+# dsh-rea 交接文档（HANDOFF，v8.1）
 
 > 给下一个 agent / 维护者。先读本文件，再读 `docs/CONTRACT.md`（v8 契约）、`docs/testing.md`、
 > `docs/CLI.md`、`docs/AGENT-DESIGN.md`、`docs/REVIEW-v8.md`。
@@ -9,13 +9,16 @@
 `dsh-rea` 是 DSH 桌面版（Electron）的 client 插件：Host 半提供 `/rea/api/*`、REA 任务、Harness 对话
 与持久化；Client 半在左栏注册「REA 工作台」并渲染整页工作台。
 
-v8 形态：工作区五个一级页签不变；对话页顶部二级页签改为「对话 / 轨迹 / 统计」。
-**目标路径、操作、分析引擎、运行、清空对话全部留在对话页**；轨迹页是独立的时间轴 + 每轮卡片
-（系统/用户/上下文/工具/助手），不含任何表单；统计页保留用量、工具 trace 与对话记录明细。
-点「运行」后在当前对话内流式显示「上下文注入 / 思考 / 工具」与「深度求索中，用时 X」，结果作为
-对话回答写回同一轮；助手行不再显示模型名，完成后页脚为「已完成，用时 21分35秒」。
+v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标路径 / 选择 / 操作 / 分析引擎逐行排列，
+底部是紧凑的「运行」小按钮，引擎为下拉（自动判断 / ghidra / ida / hopper / kuna）。运行摘要
+（轮次 / 步数 / tok/s / token / 缓存命中 / 上下文）位于 composer 下方，随流式事件刷新；对话页
+不提供「清空对话」。轨迹与统计页无 composer、占满内容；轨迹左对齐并用五色角色标签；统计右侧是
+「子代理」栏（名称、描述、状态、深度、关闭），空态只显示「暂无子代理。」，轮询失败静默保留快照，
+策略固定委派深度 1、最多并行 3。页面每 5s `no-store` 轮询状态，契约自愈并保持 8。
+助手正文按 Markdown 渲染并持久化原样文本；整页可拖入任意文件（含 `.exe`），Host 写入
+`<dataDir>/imports/` 后把 `@绝对路径` 插入 composer。
 
-`npm run ci`（typecheck + 36 文件 / 249 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`。
+`npm run ci`（typecheck + 41 文件 / 279 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`。
 
 **已实测的事实（2026-12-02）：**
 
@@ -27,6 +30,18 @@ v8 形态：工作区五个一级页签不变；对话页顶部二级页签改�
 - v6/v7 UI 与停止恢复已验收（见 `docs/REVIEW-v8.md` 与历史记录）。
 - v8：`npm run ci` 全绿；`GET /rea/api/status` 的 `contractVersion` 已断言为 8；轨迹/对话/统计三页签
   与对话页控件位置由 `components.test.ts`、`trajectory.test.ts` 与契约测试覆盖。
+- v8.1 拖拽：页面 `DataTransfer` 模拟拖入 `micro-smoke.exe`，输入框得到
+  `@C:\Users\<user>\.dsh\dsh-rea\imports\drea-...-micro-smoke.exe`，磁盘字节为
+  `4D-5A-90-00-03-00-00-00-04-00-00-00`；直接 POST 同端点返回 200 且落盘 6 字节。
+- v8.1 Markdown：实机回答渲染出 2 个 `<p>`、3 个 `<li>`、4 个 `<strong>`、1 个 `<code>`，
+  `white-space: normal`；截图 `.e2e/v8-markdown.png`、拖拽浮层 `.e2e/v8-drop-overlay.png`。
+- v8.1：桌面实机 `Page.reload` 后断言右栏 22%、引擎下拉含五种引擎、轨迹/统计 composer 均为 0、
+  统计子代理栏宽 27%；`GET /rea/api/subagents?conversationId=...` 已返回真实 DTO。
+  空会话只显示「暂无子代理。」，轮询失败不渲染路由错误；页面 5s `no-store` 轮询状态后契约告警消失。
+  右栏「运行」为紧凑按钮（宽度约 88px），composer 下方只有运行摘要，无「清空对话」。
+  实测工具回合：运行中 `drea-act-group` 为 `aria-expanded=true`、`正在执行 · 2 条过程 · 用时 4秒`；
+  结束后同一组变为 `aria-expanded=false`、`已完成，用时 8秒 · 3 条过程 · 上下文 1 · 工具 2`，
+  行数归零；`StoredTurn.activity` 已持久化，重开页仍显示折叠摘要。
 - 新增样例 `samples/micro/micro-2.0.15/micro.exe`：12,882,432 B，PE32+ x64，8 节，仅导入
   `kernel32.dll`，38,072 段可打印串；来源与哈希见 `samples/README.md`。
   **REA 概览在本机受限终端被 Windows 原生自检拦下（protected DACL / Win32 5），需从 DSH 桌面
@@ -84,25 +99,33 @@ dispose 时移除。不要在模块顶层做副作用。
 ## 3. 行为说明（v8 为准）
 
 - **页签**：一级页签顺序固定，「模型助手」紧接「工具目录」。对话页二级页签「对话 / 轨迹 / 统计」；
-  当前项蓝色下划线。
-- **对话页**：`chatScroll + analysisControls + composer`。`analysisControls` 含「运行轨迹」摘要行、
-  目标路径 + 选择、操作、分析引擎（含选择器）、运行、清空对话与提示；运行中摘要行显示轮次/步/
-  tok/s/缓存的实时统计。
-- **轨迹页**：顶部「时长 · 轮次 · 调用 · 子调用」；时间轴按 `stats.durationMs` 分配宽度；每轮卡片
-  固定「系统 / 用户 / 上下文 / 工具 / 助手」五行。运行中追加在途轮次（问题已发出即出现，答案未到
-  时显示「运行中……」），空快照不追加。表单不在此页。
-- **统计页**：保留原运行用量、最近工具 trace 与「对话记录」明细（消息全文 / 工具输入输出）。
+  当前项蓝色下划线，整行左对齐。
+- **对话页（v8.1）**：两列 `1fr + minmax(232px,20%)`。左列滚动 transcript + composer，composer
+  下方是 `drea-run-summary` 运行摘要；右列 `analysisControls` 放目标路径 + 选择、操作、分析引擎下拉，
+  底部一个紧凑的「运行」按钮。对话页没有「运行轨迹」摘要行与「清空对话」按钮。
+  助手行顶部按 Harness step-summary 形态渲染 `drea-act-group`：运行中默认展开上下文/思考/工具行，
+  结算后自动折叠为「已完成，用时 X · N 条过程」，点开才显示明细；`StoredTurn.activity` 让重开页仍可回放。
+  引擎选「自动判断」时消息不带 provider，由 Agent 从目录选；选具体引擎才写死。
+- **轨迹页（v8.1）**：占满内容区，无 composer；顶部「时长 · 轮次 · 调用 · 子调用」；时间轴按
+  `stats.durationMs` 分配宽度；每轮卡片「系统（灰）/ 用户（蓝）/ 上下文（绿）/ 工具（橙）/ 助手（紫）」。
+  工具行单行省略号截断，不再把卡片撑高。运行中追加在途轮次（问题发出即出现）。
+- **统计页（v8.1）**：左侧用量、最近工具 trace 与对话记录明细；右侧子代理栏显示
+  `N/3 运行中`、委派策略、名称/描述/状态/深度/关闭按钮。运行中 3s、空闲 8s 轮询
+  `GET /rea/api/subagents`；关闭走 `POST /rea/api/subagents/cancel`。
 - **对话流**：SSE `event: run` 投影为内联活动行；`thinking` 只展示、不进回复；工具按 `callId` 回填；
   错误用错误条，停止用中性提示「已停止。」，输入框恢复原文。
-- **助手行**：不渲染 model；流式中显示光标与「深度求索中，用时 X」；完成后若该轮有
-  `stats.durationMs`，页脚显示「已完成，用时 X」。
+- **助手行**：不渲染 model；运行中顶部过程组展开并显示「正在执行 · N 条过程 · 用时 X」；
+  结算后自动折叠为「已完成，用时 X · N 条过程」，点开显示上下文/思考/工具明细。
 - **工作区**：`☰ 工作区` 覆盖式抽屉；顶部「＋ 新对话」、分组标题右侧「＋」；右键重命名/移除/
   置顶/归档/删除；只搜索对话。
 - **文件选择**：路径输入右侧「⇅」列出可读盘符 + 桌面，纵向完整横条；目录选择优先
   `ctx.directoryPicker`，其次 Electron，最后 PowerShell。
 - **Agent**：一个插件会话 = 一个 Harness session（`conversationId` 即 `sessionId`）。首轮
   `agents.resume` 失败回退 `agents.create`；跨轮复用 live handle；`turn/end` 结算，`agent/error`
-  提前失败，20 分钟 watchdog 兜底；失败/超时/取消隔离旧 handle 并释放 `activeRuns`。
+  提前失败，20 分钟 watchdog 兜底；失败/超时/取消隔离旧 handle 并释放 `activeRuns`。系统提示约束
+  子代理委派深度 1、最多并行 3，但不修改 DSH 全局容量设置。
+- **子代理**：`ctx.get('subagents')` 只经 `src/host/subagents.ts` 投影为 `SubagentView`；列表只读
+  `listDescendants`，关闭只调 `interrupt(id,{kind:'user'})`，不把 Harness 对象透给浏览器。
 - **上下文注入**：每轮 `context` 帧固定五项（system/session/workspace/model/tools），detail 分别
   为 `rea-workbench`、`新建（回放最近 N 轮）`/`续接 Harness 会话`、cwd/未指定、`provider/model`/
   `Harness 默认`、`REA MCP + rea_web_search / rea_web_fetch`；同一份写进 `ChatResponse.context`。
@@ -133,7 +156,7 @@ dispose 时移除。不要在模块顶层做副作用。
 
 Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/models`、`jobs` 增删查、
 `chat`、`chat/stream`、`chat/cancel`、`chat/history`、`chat/workspace`、`folder/pick`、`drives`、
-`chat/conversation`、`chat/search`、`tree`。所有请求过浏览器信任栅栏。
+`chat/conversation`、`chat/search`、`tree`、`subagents`（GET 列表 / POST cancel）。所有请求过浏览器信任栅栏。
 
 数据：任务历史在内存（20 条 + 运行中）；对话持久化到 `<dataDir>/state.json`（最多 50 会话、
 每会话 200 轮，`.tmp` + rename、单写队列）；v1/v2 自动迁移；`workspaceNames`、`pinned`、
@@ -166,7 +189,9 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 9. 桌面实例需重启/重载后再验收 Host 改动；`contractVersion` 以实际 `/status` 为准。
 10. agent-scoped 工具依赖 `agentCtx.tools.register`；不可用时 Agent 仍可运行，只是没有联网工具。
 11. `components.ts` 仍偏大（线程/控件/轨迹/统计/抽屉在一个工厂）；纯函数已拆到
-    `activity.ts` / `trajectory.ts`，面板级拆分列为后续任务。
+    `activity.ts` / `trajectory.ts` / `subagents.ts`，面板级拆分列为后续任务。
+12. 子代理是观察面：只展示 Harness 已创建的子代理，不主动创建、改全局并发或递归策略；
+    `supported:false` 时页面明确提示，不伪造空列表。
 
 ---
 
@@ -178,6 +203,7 @@ src/host/
   routes.ts       handleApi：路由/校验/错误映射（含 run 事件帧与 response.context）
   folder-picker.ts 目录选择：Harness native → Electron → PowerShell
   agent.ts        Harness 装配：resume/create、context/thinking 投影、统计、取消、并发
+  subagents.ts    Harness 子代理 → DTO 投影、列表、用户中断（唯一适配层）
   web-tools.ts    agent-scoped 联网工具
   chat.ts         annotate 的 Host llm 路径；普通对话已交由 agent.ts
   history.ts      ConversationStore：原子写、串行队列、workspaces、改名/置顶/搜索
@@ -189,9 +215,10 @@ src/host/
   rea-adapter.ts  REA 版本/命令/退出码/mcp 常量
 src/client/
   entry.ts        入口：locale 命名空间、样式、mount/unmount、3s 心跳
-  components.ts   五页签、二级页签、对话页控件、轨迹页、统计页、抽屉
+  components.ts   五页签、二级页签、对话页双栏、轨迹页、统计页 + 子代理栏、抽屉
   activity.ts     对话内活动投影（纯函数）
   trajectory.ts   轨迹分组/宽度/在途轮次（纯函数）
+  subagents.ts    composer 归属与子代理排序（纯函数）
   api.ts          fetch 封装
   locale.ts/JSON  扁平词典（zh/en 同键）
   styles.ts       drea-* 样式（白底、无渐变、reduced-motion）
@@ -207,7 +234,7 @@ samples/          README、pe-inventory.mjs、micro 样本（exe/zip 被 gitigno
 
 ```powershell
 cd D:\dsh\plugins\dsh-rea
-npm run ci          # ci:typecheck → ci:test（36 文件 / 249 例）→ ci:build → ci:verify
+npm run ci          # ci:typecheck → ci:test（41 文件 / 279 例）→ ci:build → ci:verify
 ```
 
 - 单测与集成分层、必配用例见 `docs/testing.md`；三轮 review 记录见 `docs/REVIEW-v8.md`。
@@ -252,8 +279,10 @@ npm run ci          # ci:typecheck → ci:test（36 文件 / 249 例）→ ci:bu
 1. `git status` 干净，`npm run ci` 绿。
 2. 确认桌面插件启用；刷新页面验证左栏入口。
 3. 停用 3s → 入口消失；启用 3s → 出现。
-4. 打开工作台：切「对话 / 轨迹 / 统计」，确认控件只在对话页；发一条消息看内联活动与页脚。
+4. 打开工作台：切「对话 / 轨迹 / 统计」，确认右侧设置栏只在对话页、引擎为下拉；轨迹/统计无
+   composer；统计右侧有子代理栏。发一条消息看内联活动与页脚。
 5. 用 `samples/micro/micro-2.0.15/micro.exe` 从桌面实例跑一次「概览」，确认状态到 `succeeded`。
 6. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI；CLI 改动同步 `docs/CLI.md`
    并让 owner 确认。
+
 

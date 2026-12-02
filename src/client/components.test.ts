@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  bytesToBase64,
   cachePercent,
   composeAnalysisMessage,
   conversationRecords,
+  formatBytes,
   formatTokens,
   groupByWorkspace,
+  hasFileDrag,
   collapseEmptyConversations,
   isFinalState,
   mentionToken,
+  mentionTokenForPath,
   newConversationWorkspace,
-  replyText,
   workspaceFromTarget,
 } from './components.js'
 
@@ -137,11 +140,22 @@ describe('run strip helpers', () => {
   })
 })
 
-describe('replyText', () => {
-  it('removes literal Markdown markers from the plain transcript', () => {
-    expect(replyText('## 结论\n**版本** = `0.2.2`\n- [来源](https://example.com)')).toBe(
-      '结论\n版本 = 0.2.2\n- 来源（https://example.com）',
-    )
+describe('drop helpers', () => {
+  it('quotes paths with spaces and leaves simple paths bare', () => {
+    expect(mentionTokenForPath('D:\\samples\\micro.exe')).toBe('@D:\\samples\\micro.exe')
+    expect(mentionTokenForPath('C:\\Program Files\\a.exe')).toBe('@"C:\\Program Files\\a.exe"')
+  })
+
+  it('encodes binary bytes as base64 and formats sizes', () => {
+    expect(bytesToBase64(Uint8Array.of(77, 90))).toBe('TVo=')
+    expect(formatBytes(12)).toBe('12 B')
+    expect(formatBytes(1024 * 1024)).toBe('1 MB')
+  })
+
+  it('accepts only file drags', () => {
+    expect(hasFileDrag({ dataTransfer: { types: ['Files'] } })).toBe(true)
+    expect(hasFileDrag({ dataTransfer: { types: ['text/plain'] } })).toBe(false)
+    expect(hasFileDrag({ dataTransfer: null })).toBe(false)
   })
 })
 

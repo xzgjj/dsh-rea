@@ -16,6 +16,7 @@ import type * as ReactNamespace from 'react'
 
 import {
   JOB_KINDS,
+  MAX_DROP_FILE_BYTES,
   formatDuration,
   formatElapsed,
   type CatalogView,
@@ -33,17 +34,21 @@ import {
   type RunStats,
   type StatusSnapshot,
   type StoredTurn,
+  type SubagentListView,
+  type SubagentView,
   type ToolTrace,
 } from '../shared/contract.js'
-import { applyActivity, settleActivity, type ActivityItem } from './activity.js'
+import { activityFromTurn, applyActivity, settleActivity, type ActivityItem } from './activity.js'
+import { parseInline, parseMarkdown, type InlineToken, type MarkdownBlock } from './markdown.js'
+import { showsComposer, sortSubagents } from './subagents.js'
 import { EMPTY_TRAJECTORY, buildTrajectory, roundPreview, withLiveRound } from './trajectory.js'
 import {
   ApiError,
   addWorkspace,
   cancelChatTurn,
   cancelJob,
+  cancelSubagent,
   chatStream,
-  clearHistory,
   createConversation,
   deleteConversation,
   deleteWorkspace,
@@ -51,6 +56,8 @@ import {
   getHistory,
   getModels,
   getStatus,
+  getSubagents,
+  importDroppedFile,
   isFinished,
   listDirectory,
   listDrives,
@@ -88,6 +95,10 @@ const SELECTOR_KINDS: ReadonlySet<JobKind> = new Set<JobKind>([
   'search',
   'instructions',
 ])
+
+/** Engines the dropdown offers; `auto` lets the model pick from the catalog. */
+const ENGINE_OPTIONS = ['auto', 'ghidra', 'ida', 'hopper', 'kuna'] as const
+type EngineOption = (typeof ENGINE_OPTIONS)[number]
 
 const DONE_STATES = new Set(['succeeded', 'failed', 'canceled'])
 
@@ -384,7 +395,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [target, setTarget] = React.useState('')
     const [kind, setKind] = React.useState<JobKind>('analyze')
     const [selector, setSelector] = React.useState('')
-    const [provider, setProvider] = React.useState('')
+    const [provider, setProvider] = React.useState<EngineOption>('auto')
+    const [subagents, setSubagents] = React.useState<SubagentListView | null>(null)
+    const [closingSubagent, setClosingSubagent] = React.useState('')
     const [job, setJob] = React.useState<JobView | null>(null)
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
@@ -395,6 +408,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [workspace, setWorkspace] = React.useState('')
     const [workspaces, setWorkspaces] = React.useState<string[]>([])
     const [mention, setMention] = React.useState<{ query: string; entries: Array<{ name: string; path: string }>; loading: boolean } | null>(null)
+    const [dropActive, setDropActive] = React.useState(false)
+    const [dropBusy, setDropBusy] = React.useState(false)
+    const [dropError, setDropError] = React.useState('')
     const [pickerMode, setPickerMode] = React.useState<'target' | 'mention'>('target')
     const [menu, setMenu] = React.useState<
       | { kind: 'workspace'; path: string; name: string; x: number; y: number }
@@ -416,6 +432,85 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const stopRequestedRef = React.useRef(false)
     const scrollRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
     const panelRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
+
+    /** Persist dropped files in order and append their `@path` tokens once. */
+    const acceptDropFiles = React.useCallback(async (files: File[]): Promise<void> => {
+      if (files.length === 0) return
+      setDropBusy(true)
+      setDropError('')
+      setNotice(null)
+      const paths: string[] = []
+      const errors: string[] = []
+      for (const file of files) {
+        try {
+          if (file.size === 0) throw new Error(tr('drop.empty', { name: file.name }))
+          if (file.size > MAX_DROP_FILE_BYTES) {
+            throw new Error(tr('drop.tooLarge', { name: file.name, size: formatBytes(MAX_DROP_FILE_BYTES) }))
+          }
+          const data = await fileToBase64(file)
+          const imported = await importDroppedFile(deps.fetchImpl, file.name, data)
+          paths.push(imported.path)
+        } catch (caught) {
+          errors.push(messageOf(caught))
+        }
+      }
+      if (paths.length > 0) {
+        const tokens = paths.map(path => mentionTokenForPath(path)).join(' ')
+        setInput(previous => {
+          const base = previous.replace(/\s+$/u, '')
+          return `${base}${base === '' ? '' : ' '}${tokens} `
+        })
+        setNotice(tr('drop.added', { count: paths.length }))
+      }
+      if (errors.length > 0) setDropError(errors.join('；'))
+      setDropBusy(false)
+    }, [])
+
+    // Whole-page file drop, mirroring the Harness composer: native drags pass
+    // through unless they carry files, and a running turn refuses the batch.
+    React.useEffect(() => {
+      if (busy || sending || stopping) return
+      let depth = 0
+      const onEnter = (event: globalThis.DragEvent): void => {
+        if (!hasFileDrag(event)) return
+        event.preventDefault()
+        depth += 1
+        setDropActive(true)
+      }
+      const onOver = (event: globalThis.DragEvent): void => {
+        if (!hasFileDrag(event)) return
+        event.preventDefault()
+        if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy'
+      }
+      const onLeave = (event: globalThis.DragEvent): void => {
+        if (!hasFileDrag(event)) return
+        depth = Math.max(0, depth - 1)
+        if (depth === 0) setDropActive(false)
+      }
+      const onDrop = (event: globalThis.DragEvent): void => {
+        if (!hasFileDrag(event)) return
+        event.preventDefault()
+        depth = 0
+        setDropActive(false)
+        void acceptDropFiles([...(event.dataTransfer?.files ?? [])])
+      }
+      const reset = (): void => {
+        depth = 0
+        setDropActive(false)
+      }
+      document.addEventListener('dragenter', onEnter)
+      document.addEventListener('dragover', onOver)
+      document.addEventListener('dragleave', onLeave)
+      document.addEventListener('drop', onDrop)
+      window.addEventListener('dragend', reset)
+      return () => {
+        document.removeEventListener('dragenter', onEnter)
+        document.removeEventListener('dragover', onOver)
+        document.removeEventListener('dragleave', onLeave)
+        document.removeEventListener('drop', onDrop)
+        window.removeEventListener('dragend', reset)
+      }
+    }, [acceptDropFiles, busy, sending, stopping])
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
@@ -471,6 +566,29 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       return () => clearInterval(timer)
     }, [sending])
 
+    // Stats is the management page; while a turn runs, keep the tree fresh so
+    // a just-spawned child appears before its tool call settles.
+    React.useEffect(() => {
+      if (view !== 'stats' && !sending) return
+      let alive = true
+      const load = (): void => {
+        void getSubagents(deps.fetchImpl, conversationId)
+          .then(next => {
+            if (!alive) return
+            setSubagents(next)
+          })
+          .catch(() => {
+            /* Empty is a valid state; a transient route failure must not shout. */
+          })
+      }
+      load()
+      const timer = setInterval(load, sending ? 3000 : 8000)
+      return () => {
+        alive = false
+        clearInterval(timer)
+      }
+    }, [view, sending, conversationId, trace.length])
+
     function applyHistory(view: ChatHistoryView): void {
       setTurns(view.turns)
       setConversations(view.conversations)
@@ -492,6 +610,28 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         setError(null)
       } catch (caught) {
         setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+    }
+
+    async function closeSubagent(id: string): Promise<void> {
+      if (closingSubagent !== '' || id === '') return
+      setClosingSubagent(id)
+      try {
+        await cancelSubagent(deps.fetchImpl, id)
+        setSubagents(previous =>
+          previous === null
+            ? previous
+            : {
+                ...previous,
+                subagents: previous.subagents.map(child =>
+                  child.id === id ? { ...child, status: 'inactive' as const } : child,
+                ),
+              },
+        )
+      } catch {
+        /* Keep the last snapshot; the next poll reconciles the real state. */
+      } finally {
+        setClosingSubagent('')
       }
     }
 
@@ -681,7 +821,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       const request: JobRequest = { kind }
       if (kind !== 'doctor') request.target = trimmed
       if (needsSelector) request.selector = selector.trim()
-      if (provider.trim() !== '') request.provider = provider.trim()
+      // `auto` leaves provider unset so the Agent chooses from the live catalog.
+      if (provider !== 'auto') request.provider = provider
       return request
     }
 
@@ -746,7 +887,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           controller.signal,
         )
         setLive('')
-        setActivity(previous => settleActivity(previous))
+        setActivity([])
         setLiveStartedAt(0)
         if (response.stats !== undefined) setRunStats(response.stats)
         if (response.trace !== undefined) setTrace(response.trace)
@@ -761,6 +902,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               text: response.reply === '' ? tr('chat.noReply') : response.reply,
               at: Date.now(),
               ...(response.ops.length === 0 ? {} : { ops: response.ops }),
+              ...(response.activity === undefined ? {} : { activity: response.activity }),
             },
           ])
         } else {
@@ -780,7 +922,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         setKind(op.kind)
         setTarget(nextTarget)
         if (op.selector !== undefined) setSelector(op.selector)
-        if (op.provider !== undefined) setProvider(op.provider)
+        if (op.provider !== undefined) {
+          const known = ENGINE_OPTIONS.find(option => option === op.provider)
+          setProvider(known ?? 'auto')
+        }
         if (planOnly) {
           setTurns(previous => [
             ...previous,
@@ -849,18 +994,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         void cancelJob(deps.fetchImpl, current.id)
           .then(done => setJob(done))
           .catch(() => {})
-      }
-    }
-
-    async function clear(): Promise<void> {
-      try {
-        const view = await clearHistory(deps.fetchImpl, conversationId === '' ? undefined : conversationId)
-        applyHistory(view)
-        setTurns([])
-        setJob(null)
-        setError(null)
-      } catch (caught) {
-        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
       }
     }
 
@@ -964,19 +1097,20 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                   key: turn.id ?? `${index}-${turn.role}`,
                   turn,
                   streamed: false,
+                  running: false,
                 }),
               ),
-              activity.length === 0
-                ? null
-                : h(ActivityList, { key: 'activity', items: activity }),
-              live === ''
+              live === '' && activity.length === 0
                 ? null
                 : h(TurnRow, {
                     key: 'live',
                     turn: { id: 'live', role: 'assistant', text: live, at: Date.now() },
                     streamed: true,
+                    running: sending,
+                    activity,
+                    elapsedMs: Math.max(0, (clock === 0 ? Date.now() : clock) - liveStartedAt),
                   }),
-              sending
+              sending && activity.length === 0
                 ? h(
                     'div',
                     { className: 'drea-live-status' },
@@ -1010,6 +1144,13 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const composer = h(
       'div',
       { className: 'drea-composer' },
+        dropBusy || dropError !== ''
+          ? h(
+              'div',
+              { className: dropError === '' ? 'drea-drop-status' : 'drea-drop-error', role: dropError === '' ? 'status' : 'alert' },
+              dropError === '' ? tr('drop.importing') : dropError,
+            )
+          : null,
         h(
           'div',
           { className: 'drea-composer-box' },
@@ -1111,6 +1252,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           ),
         ),
       )
+
+    // Running children float to the top; a failed list keeps its last snapshot.
+    const subagentRows: SubagentView[] = subagents === null ? [] : sortSubagents(subagents.subagents)
+    const runningSubagents = subagentRows.filter(row => row.status === 'running').length
 
     // The stats page keeps the run accounting, tool trace and record detail.
     const statsPanel = h(
@@ -1251,6 +1396,73 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 : h('pre', { className: 'drea-record-pre' }, selectedRecord.text),
             ),
       ),
+      h(
+        'aside',
+        { className: 'drea-subagents', 'aria-label': tr('subagent.title') },
+        h(
+          'div',
+          { className: 'drea-subagent-head' },
+          h('span', { className: 'drea-subagent-title' }, tr('subagent.title')),
+          h('span', { className: 'drea-hint' }, `${runningSubagents}/${subagents?.maxParallel ?? 3} ${tr('subagent.running')}`),
+        ),
+        h(
+          'p',
+          { className: 'drea-hint drea-subagent-policy' },
+          tr('subagent.policy', {
+            depth: subagents?.maxDepth ?? 1,
+            parallel: subagents?.maxParallel ?? 3,
+          }),
+        ),
+        subagents !== null && !subagents.supported
+          ? h(
+              'p',
+              { className: 'drea-empty' },
+              `${tr('subagent.unsupported')}${subagents.reason === undefined ? '' : ` · ${subagents.reason}`}`,
+            )
+          : subagentRows.length === 0
+            ? h('p', { className: 'drea-empty' }, tr('subagent.empty'))
+            : h(
+                'div',
+                { className: 'drea-subagent-list', role: 'list' },
+                ...subagentRows.map(row =>
+                  h(
+                    'div',
+                    {
+                      key: row.id,
+                      role: 'listitem',
+                      className: `drea-subagent-item is-${row.status}`,
+                    },
+                    h(
+                      'div',
+                      { className: 'drea-subagent-item-head' },
+                      h('span', { className: 'drea-subagent-dot', title: tr(`subagent.states.${row.status}`) }),
+                      h('span', { className: 'drea-subagent-name' }, row.name),
+                      h('span', { className: 'drea-hint' }, `${tr('subagent.depth')} ${row.depth}`),
+                    ),
+                    row.description === undefined || row.description === ''
+                      ? null
+                      : h('div', { className: 'drea-subagent-desc' }, row.description),
+                    h(
+                      'div',
+                      { className: 'drea-subagent-meta' },
+                      h('span', { className: 'drea-subagent-state' }, tr(`subagent.states.${row.status}`)),
+                      row.status === 'running'
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'drea-btn drea-btn-quiet drea-subagent-close',
+                              disabled: closingSubagent !== '',
+                              onClick: () => void closeSubagent(row.id),
+                            },
+                            closingSubagent === row.id ? tr('subagent.closing') : tr('subagent.close'),
+                          )
+                        : null,
+                    ),
+                  ),
+                ),
+              ),
+      ),
     )
 
     const statsLine =
@@ -1270,8 +1482,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       h(
         'div',
         { className: 'drea-controls-head' },
-        h('span', { className: 'drea-controls-title' }, tr('run.title')),
-        h('span', { className: 'drea-hint drea-controls-stats' }, statsLine),
+        h('span', { className: 'drea-controls-title' }, tr('analyze.settings')),
       ),
       h(
         'div',
@@ -1299,7 +1510,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       ),
       h(
         'div',
-        { className: 'drea-controls-grid' },
+        { className: 'drea-fields' },
         h(
           'div',
           { className: 'drea-field' },
@@ -1331,17 +1542,27 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           'div',
           { className: 'drea-field' },
           h('label', { className: 'drea-label' }, tr('analyze.provider')),
-          h('input', {
-            className: 'drea-input',
-            value: provider,
-            placeholder: 'ghidra',
-            onChange: (event: InputEvent) => setProvider(event.target.value),
-          }),
+          h(
+            'select',
+            {
+              className: 'drea-select',
+              value: provider,
+              onChange: (event: InputEvent) => setProvider(event.target.value as EngineOption),
+            },
+            ...ENGINE_OPTIONS.map(value =>
+              h(
+                'option',
+                { key: value, value },
+                value === 'auto' ? tr('analyze.engineAuto') : value.toUpperCase(),
+              ),
+            ),
+          ),
         ),
       ),
+      h('p', { className: 'drea-hint drea-controls-foot' }, tr('rail.foot')),
       h(
         'div',
-        { className: 'drea-controls-actions' },
+        { className: 'drea-controls-actions drea-controls-run' },
         h(
           'button',
           {
@@ -1354,7 +1575,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 composeAnalysisMessage(request, {
                   template: tr('analyze.analysisPrompt'),
                   kind: kindLabel(request.kind),
-                  provider: tr('analyze.providerFallback'),
+                  provider:
+                    provider === 'auto' ? tr('analyze.providerAuto') : provider,
                   noSelector: tr('analyze.noSelector'),
                 }),
               )
@@ -1362,16 +1584,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             disabled: busy || sending || stopping,
           },
           busy || sending ? tr('analyze.running') : tr('analyze.run'),
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'drea-btn drea-clear',
-            onClick: () => void clear(),
-            disabled: sending || busy || stopping,
-          },
-          tr('history.clear'),
         ),
         job === null
           ? null
@@ -1381,7 +1593,14 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               `${kindLabel(job.kind)} · ${tr(`analyze.states.${job.state}`)}`,
             ),
       ),
-      h('p', { className: 'drea-hint drea-controls-foot' }, tr('rail.foot')),
+    )
+
+    // Only the live run summary stays under the composer; the run control is a
+    // compact button in the right rail, and clear history is not offered in chat.
+    const analysisActions = h(
+      'div',
+      { className: 'drea-run-footer' },
+      h('span', { className: 'drea-run-summary' }, statsLine),
     )
 
     // Independent trajectory page: a real time axis plus one card per round.
@@ -1517,6 +1736,17 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const thread = h(
       'section',
       { className: `drea-thread is-view-${view}` },
+      dropActive
+        ? h(
+            'div',
+            { className: 'drea-drop-overlay', role: 'status' },
+            h('div', { className: 'drea-drop-card' },
+              h('div', { className: 'drea-drop-icon' }, '⤓'),
+              h('div', { className: 'drea-drop-title' }, tr('drop.title')),
+              h('div', { className: 'drea-drop-hint' }, tr('drop.hint', { size: formatBytes(MAX_DROP_FILE_BYTES) })),
+            ),
+          )
+        : null,
       h(
         'div',
         { className: 'drea-view-tabs', role: 'tablist' },
@@ -1535,14 +1765,24 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           ),
         ),
       ),
-      view === 'chat'
-        ? h('div', { key: 'chat', className: 'drea-chat-stack' }, chatScroll, analysisControls)
+      showsComposer(view)
+        ? h(
+            'div',
+            { key: 'chat', className: 'drea-chat-stack' },
+            h(
+              'div',
+              { className: 'drea-chat-main' },
+              chatScroll,
+              noticeBanner,
+              errorBanner,
+              composer,
+              analysisActions,
+            ),
+            analysisControls,
+          )
         : view === 'trajectory'
           ? trajectoryPanel
           : statsPanel,
-      noticeBanner,
-      errorBanner,
-      composer,
     )
 
     const workspaceDrawer = props.workspaceOpen
@@ -1899,16 +2139,107 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   /** One transcript row: user bubble or assistant answer with its planned ops. */
+  /** Assistant answer rendered as a compact Markdown surface (Harness parity). */
+  function MarkdownBody(props: { text: string }): ReactElement | null {
+    const blocks = parseMarkdown(props.text)
+    if (blocks.length === 0) return null
+    return h(
+      React.Fragment,
+      null,
+      ...blocks.map((block, index) => renderMarkdownBlock(block, `md-${String(index)}`)),
+    )
+  }
+
+  function renderMarkdownBlock(block: MarkdownBlock, key: string): ReactNode {
+    switch (block.kind) {
+      case 'paragraph': {
+        const lines = block.text.split('\n')
+        return h(
+          'p',
+          { key },
+          ...lines.flatMap((line, index) => [
+            ...(index === 0 ? [] : [h('br', { key: `br-${String(index)}` })]),
+            ...inlineNodes(parseInline(line), `${key}-${String(index)}`),
+          ]),
+        )
+      }
+      case 'heading':
+        return h(
+          block.level <= 2 ? 'h2' : block.level === 3 ? 'h3' : 'h4',
+          { key, className: 'drea-md-heading' },
+          ...inlineNodes(parseInline(block.text), key),
+        )
+      case 'list':
+        return h(
+          block.ordered ? 'ol' : 'ul',
+          { key, className: 'drea-md-list' },
+          ...block.items.map((item, index) =>
+            h('li', { key: `${key}-${String(index)}` }, ...inlineNodes(parseInline(item), `${key}-${String(index)}`)),
+          ),
+        )
+      case 'quote':
+        return h(
+          'blockquote',
+          { key, className: 'drea-md-quote' },
+          ...inlineNodes(parseInline(block.text), key),
+        )
+      case 'code':
+        return h(
+          'pre',
+          { key, className: 'drea-md-code' },
+          block.language === '' ? null : h('span', { className: 'drea-md-lang' }, block.language),
+          h('code', null, block.text),
+        )
+      case 'rule':
+        return h('hr', { key, className: 'drea-md-rule' })
+      default:
+        return null
+    }
+  }
+
+  function inlineNodes(tokens: InlineToken[], key: string): ReactNode[] {
+    return tokens.map((token, index) => {
+      const tokenKey = `${key}-${String(index)}`
+      switch (token.type) {
+        case 'strong':
+          return h('strong', { key: tokenKey }, token.text)
+        case 'em':
+          return h('em', { key: tokenKey }, token.text)
+        case 'code':
+          return h('code', { key: tokenKey, className: 'drea-md-inline' }, token.text)
+        case 'link':
+          return h(
+            'a',
+            { key: tokenKey, href: token.href, target: '_blank', rel: 'noreferrer noopener' },
+            token.text,
+          )
+        default:
+          return token.text
+      }
+    })
+  }
+
   /**
    * One transcript row.
    *
-   * Assistant rows never print the model route: the harness footer shows
-   * `已完成，用时 21分35秒` instead, and streaming rows show a caret only.
+   * Assistant rows borrow the Harness step-summary shape: a collapsed
+   * "Finished in …" disclosure above the answer replays context, reasoning and
+   * tool calls. It opens automatically while the turn streams and collapses
+   * when the turn settles.
    */
-  function TurnRow(props: { turn: StoredTurn; streamed: boolean }): ReactElement {
+  function TurnRow(props: {
+    turn: StoredTurn
+    streamed: boolean
+    running?: boolean
+    activity?: ActivityItem[]
+    elapsedMs?: number
+  }): ReactElement {
     const isUser = props.turn.role === 'user'
     const ops = props.turn.ops ?? []
-    const duration = props.turn.stats?.durationMs
+    const duration = props.turn.stats?.durationMs ?? props.elapsedMs
+    const items = isUser
+      ? []
+      : props.activity ?? props.turn.activity ?? activityFromTurn(props.turn.context, props.turn.trace)
     return h(
       'div',
       { className: isUser ? 'drea-turn is-user' : 'drea-turn' },
@@ -1918,7 +2249,18 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         h('span', null, isUser ? tr('chat.you') : tr('chat.assistant')),
         props.streamed ? h('span', { className: 'drea-caret' }, '▍') : null,
       ),
-      h('div', { className: 'drea-turn-text' }, replyText(props.turn.text)),
+      items.length === 0
+        ? null
+        : h(ActivityBlock, {
+            items,
+            running: props.running === true,
+            elapsedMs: duration,
+          }),
+      h(
+        'div',
+        { className: 'drea-turn-text' },
+        isUser ? props.turn.text : h(MarkdownBody, { text: props.turn.text }),
+      ),
       ops.length === 0
         ? null
         : h(
@@ -1932,37 +2274,101 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               ),
             ),
           ),
-      isUser || props.streamed || duration === undefined
+      isUser || props.streamed || items.length > 0 || duration === undefined
         ? null
         : h('div', { className: 'drea-turn-foot' }, tr('chat.doneWithTime', { duration: formatElapsed(duration) })),
     )
   }
 
-  /** Inline run activity: injected context, reasoning summary, tool calls. */
-  function ActivityList(props: { items: ActivityItem[] }): ReactElement {
+  /** Collapsible agent-process group; rows themselves expand on click. */
+  function ActivityBlock(props: {
+    items: ActivityItem[]
+    running: boolean
+    elapsedMs?: number
+  }): ReactElement {
+    const [open, setOpen] = React.useState(props.running)
+    const wasRunning = React.useRef(props.running)
+    React.useEffect(() => {
+      if (props.running) setOpen(true)
+      else if (wasRunning.current) setOpen(false)
+      wasRunning.current = props.running
+    }, [props.running])
+    const counts = { context: 0, thinking: 0, tool: 0 }
+    for (const item of props.items) counts[item.kind] += 1
+    const kindParts: string[] = []
+    if (counts.context > 0) kindParts.push(`${tr('traj.context')} ${counts.context}`)
+    if (counts.thinking > 0) kindParts.push(`${tr('chat.thinkingLabel')} ${counts.thinking}`)
+    if (counts.tool > 0) kindParts.push(`${tr('traj.tool')} ${counts.tool}`)
+    const hint = [
+      tr('chat.activityCount', { count: props.items.length }),
+      kindParts.join(' · '),
+      props.running && props.elapsedMs !== undefined
+        ? tr('chat.elapsed', { duration: formatElapsed(props.elapsedMs) })
+        : '',
+    ].filter(part => part !== '').join(' · ')
+    const title = props.running
+      ? tr('chat.activityRunning')
+      : props.elapsedMs === undefined
+        ? tr('chat.activityDone')
+        : tr('chat.doneWithTime', { duration: formatElapsed(props.elapsedMs) })
     return h(
       'div',
-      { className: 'drea-activity' },
-      ...props.items.map(item =>
-        h(
-          'div',
-          {
-            key: item.id,
-            className: `drea-act is-${item.kind} is-${item.state}`,
-            title: item.text,
-          },
-          h(
-            'span',
-            { className: 'drea-act-label' },
-            item.kind === 'tool' ? tr('traj.tool') : item.label,
-          ),
-          h(
-            'span',
-            { className: 'drea-act-text' },
-            item.kind === 'tool' ? toolSummary(item.label, item.text) : oneLine(item.text, 220),
-          ),
-        ),
+      { className: props.running ? 'drea-act-group is-running' : 'drea-act-group' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'drea-act-group-head',
+          'aria-expanded': open,
+          title: open ? tr('chat.activityCollapse') : tr('chat.activityExpand'),
+          onClick: () => setOpen(value => !value),
+        },
+        h('span', { className: 'drea-act-group-chevron' }, open ? '▾' : '▸'),
+        h('span', { className: 'drea-act-group-title' }, title),
+        h('span', { className: 'drea-act-group-hint' }, hint),
       ),
+      open
+        ? h(
+            'div',
+            { className: 'drea-activity' },
+            ...props.items.map(item => h(ActivityRow, { key: item.id, item })),
+          )
+        : null,
+    )
+  }
+
+  /** One activity row; detail stays collapsed unless the reader opens it. */
+  function ActivityRow(props: { item: ActivityItem }): ReactElement {
+    const [open, setOpen] = React.useState(false)
+    const item = props.item
+    const label =
+      item.kind === 'context'
+        ? tr('traj.context')
+        : item.kind === 'thinking'
+          ? tr('chat.thinkingLabel')
+          : tr('traj.tool')
+    const summary =
+      item.kind === 'tool' ? toolSummary(item.label, item.text) : oneLine(item.text, 220)
+    return h(
+      'div',
+      { className: `drea-act is-${item.kind} is-${item.state}` },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'drea-act-head',
+          'aria-expanded': open,
+          title: item.text,
+          onClick: () => setOpen(value => !value),
+        },
+        h('span', { className: 'drea-act-chevron' }, open ? '▾' : '▸'),
+        h('span', { className: 'drea-act-state', 'aria-hidden': true }),
+        h('span', { className: 'drea-act-label' }, label),
+        h('span', { className: 'drea-act-text' }, summary),
+      ),
+      open && item.text !== ''
+        ? h('pre', { className: 'drea-act-detail' }, item.text)
+        : null,
     )
   }
 
@@ -2269,6 +2675,25 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       void load(false)
     }, [load])
 
+    // The Host can be reloaded under a still-open page (plugin off/on). Poll the
+    // contract version so a stale 6 cannot keep shouting after Host 8 is live.
+    React.useEffect(() => {
+      let alive = true
+      const timer = setInterval(() => {
+        void getStatus(deps.fetchImpl, true)
+          .then(next => {
+            if (alive) setStatus(next)
+          })
+          .catch(() => {
+            /* keep the last snapshot while the Host restarts */
+          })
+      }, 5000)
+      return () => {
+        alive = false
+        clearInterval(timer)
+      }
+    }, [])
+
     React.useEffect(() => {
       let alive = true
       void getModels(deps.fetchImpl)
@@ -2436,6 +2861,38 @@ function chatExamples(t: (key: string) => string): string[] {
   return [t('chat.example1'), t('chat.example2'), t('chat.example3')]
 }
 
+/** True when a drag carries files (not selected text). */
+export function hasFileDrag(event: { dataTransfer: { types: readonly string[] } | null }): boolean {
+  return event.dataTransfer !== null && Array.from(event.dataTransfer.types).includes('Files')
+}
+
+/** Quote a dropped path so the model reads one `@` token even with spaces. */
+export function mentionTokenForPath(path: string): string {
+  return /[\s"]/u.test(path) ? `@"${path.replace(/"/g, '\\"')}"` : `@${path}`
+}
+
+/** Encode bytes as base64 in bounded chunks (safe for multi-MB files). */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
+  }
+  return btoa(binary)
+}
+
+/** Read one dropped file as base64 for `POST /rea/api/files/import`. */
+export async function fileToBase64(file: Blob): Promise<string> {
+  return bytesToBase64(new Uint8Array(await file.arrayBuffer()))
+}
+
+/** Compact byte count for drop banners. */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(0)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${String(bytes)} B`
+}
+
 /** `@` token at the end of the composer, or null when there is none. */
 export function mentionToken(input: string): string | null {
   const match = /(?:^|\s)@([^\s@]*)$/.exec(input)
@@ -2481,24 +2938,6 @@ export function workspaceNameOf(path: string): string {
   if (trimmed === '' || trimmed === '未分组') return '未分组'
   const cut = trimmed.replace(/\\/g, '/').split('/').pop()
   return cut === undefined || cut === '' ? trimmed : cut
-}
-
-/** Compact token count for the run strip (`1.2M`, `12.3k`). */
-/**
- * Flatten the Markdown emphasis the agent occasionally emits.
- *
- * The transcript is plain text, so literal `**` would reach the reader. Headings,
- * emphasis, inline code and link syntax are reduced to their readable content;
- * tables and newlines stay as-is.
- */
-export function replyText(text: string): string {
-  return text
-    .replace(/\r\n/g, '\n')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1（$2）')
-    .trim()
 }
 
 export function formatTokens(value: number): string {

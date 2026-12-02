@@ -9,6 +9,20 @@
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md` (v8, 2026-12-02). */
 export const CONTRACT_VERSION = 8
 
+/**
+ * Delegation policy the REA agent prompt and the stats page share.
+ *
+ * The Harness itself accepts a numeric depth limit and a capacity setting; this
+ * plugin asks its agent for depth 1 and at most three concurrent children so a
+ * workbench run cannot fork an unbounded tree. The page displays both numbers
+ * as policy, never as a claim about the Host's global subagent configuration.
+ */
+export const SUBAGENT_MAX_DEPTH = 1
+export const SUBAGENT_MAX_PARALLEL = 3
+
+/** Largest single file the page accepts through drag-and-drop (64 MiB). */
+export const MAX_DROP_FILE_BYTES = 64 * 1024 * 1024
+
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
   'doctor',
@@ -204,6 +218,18 @@ export interface ChatResponse {
   trace?: ToolTrace[]
   /** Inputs the Host injected for this turn, in display order. */
   context?: ContextItem[]
+  /** Ordered agent process rows streamed for this turn. */
+  activity?: ActivityView[]
+}
+
+/** One persisted agent-process row (context, reasoning, or tool call). */
+export interface ActivityView {
+  id: string
+  kind: 'context' | 'thinking' | 'tool'
+  label: string
+  text: string
+  at: number
+  state: 'running' | 'done' | 'failed'
 }
 
 /** One durable conversation turn owned by the Host. */
@@ -222,6 +248,8 @@ export interface StoredTurn {
   trace?: ToolTrace[]
   /** Inputs the Host injected for this answer, kept for the trajectory page. */
   context?: ContextItem[]
+  /** Ordered agent-process rows shown above the final answer. */
+  activity?: ActivityView[]
 }
 
 /** One conversation in the workspace rail. */
@@ -321,10 +349,51 @@ export interface ChatHistoryView {
   conversations: ConversationSummary[]
 }
 
+/** One child agent in the active Harness subagent tree. */
+export interface SubagentView {
+  /** Harness Session id; stable for the lifetime of the child. */
+  id: string
+  /** Slash-separated name from the root, or the Session id when unnamed. */
+  name: string
+  /** Creator-supplied label for the delegated task. */
+  description?: string
+  /** Live activity, dormant member, or an unreadable catalog branch. */
+  status: 'running' | 'inactive' | 'diagnostic'
+  /** Edge distance from the main agent; direct children are 1. */
+  depth: number
+  /** Why the branch could not be read; only for diagnostic rows. */
+  reason?: 'corrupt' | 'unsupported' | 'unavailable'
+  /** True when the child has its own descendants. */
+  hasChildren: boolean
+}
+
+/** `GET /rea/api/subagents` payload. */
+export interface SubagentListView {
+  /** False when the Harness subagent service is not mounted. */
+  supported: boolean
+  subagents: SubagentView[]
+  /** Delegation policy shown by the page; depth 0 forbids delegation. */
+  maxDepth: number
+  /** Delegation policy shown by the page; concurrent children per root. */
+  maxParallel: number
+  /** Why the service is unavailable, when `supported` is false. */
+  reason?: string
+}
+
 /** `POST /rea/api/folder/pick` payload. */
 export interface PickFolderView {
   /** Absolute folder selected in the operating-system dialog; null when canceled. */
   path: string | null
+}
+
+/** `POST /rea/api/files/import` payload: one dropped file written to the Host. */
+export interface ImportedFileView {
+  /** Absolute local path the agent can pass to REA or read with tools. */
+  path: string
+  /** Sanitized base name shown to the user. */
+  name: string
+  /** Decoded byte size. */
+  bytes: number
 }
 
 /** One selectable root in the file picker (drive or desktop). */

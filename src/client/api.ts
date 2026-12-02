@@ -13,12 +13,14 @@ import type {
   ConversationSearchHit,
   DirView,
   DriveListView,
+  ImportedFileView,
   JobRequest,
   JobView,
   ModelCatalogView,
   PickFolderView,
   RunEvent,
   StatusSnapshot,
+  SubagentListView,
 } from '../shared/contract.js'
 
 /** Minimal readable stream the SSE reader needs (DOM and Node share the shape). */
@@ -29,7 +31,7 @@ export interface StreamReader {
 /** Fetch-compatible function. */
 export type FetchLike = (
   input: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; cache?: string },
 ) => Promise<{
   ok: boolean
   status: number
@@ -72,6 +74,7 @@ async function call<T>(
       headers: init?.body === undefined ? {} : { 'content-type': 'application/json' },
       ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       ...(init?.signal === undefined ? {} : { signal: init.signal }),
+      cache: 'no-store',
     })
   } catch (error) {
     if (isAbort(error)) throw new ApiError('CANCELED', 'request aborted', 0)
@@ -301,6 +304,18 @@ export function pickFolder(fetchImpl: FetchLike, defaultPath?: string): Promise<
   })
 }
 
+/** Persist one dropped file on the Host and return its absolute local path. */
+export function importDroppedFile(
+  fetchImpl: FetchLike,
+  name: string,
+  data: string,
+): Promise<ImportedFileView> {
+  return call<ImportedFileView>(fetchImpl, '/rea/api/files/import', {
+    method: 'POST',
+    body: { name, data },
+  })
+}
+
 /** Read this machine's drives and desktop shortcut for the picker. */
 export function listDrives(fetchImpl: FetchLike): Promise<DriveListView> {
   return call<DriveListView>(fetchImpl, '/rea/api/drives')
@@ -348,6 +363,24 @@ export function cancelChatTurn(
   return call<{ canceled: boolean }>(fetchImpl, '/rea/api/chat/cancel', {
     method: 'POST',
     body: { conversationId },
+  })
+}
+
+/** Read the subagent tree under one conversation. */
+export function getSubagents(
+  fetchImpl: FetchLike,
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<SubagentListView> {
+  const query = conversationId.trim() === '' ? '' : `?conversationId=${encodeURIComponent(conversationId)}`
+  return call<SubagentListView>(fetchImpl, `/rea/api/subagents${query}`, signal === undefined ? {} : { signal })
+}
+
+/** Stop one child agent's current turn. */
+export function cancelSubagent(fetchImpl: FetchLike, id: string): Promise<{ canceled: boolean }> {
+  return call<{ canceled: boolean }>(fetchImpl, '/rea/api/subagents/cancel', {
+    method: 'POST',
+    body: { id },
   })
 }
 

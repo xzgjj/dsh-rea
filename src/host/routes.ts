@@ -21,6 +21,7 @@ import {
   type ChatTurn,
   type DirView,
   type DriveListView,
+  type ImportedFileView,
   type JobRequest,
   type McpInfo,
   type ModelCatalogView,
@@ -29,6 +30,7 @@ import {
   type RuntimeInfo,
   type StatusSnapshot,
   type StoredTurn,
+  type SubagentListView,
   type TargetInfo,
 } from '../shared/contract.js'
 import { validateTargetInput } from '../shared/target.js'
@@ -99,6 +101,12 @@ export interface RouteDeps {
   listDrives: () => Promise<DriveListView>
   /** Opens the operating-system folder dialog; null means the user canceled. */
   pickFolder: (defaultPath?: string) => Promise<string | null>
+  /** Persists one dropped file and returns its absolute path. */
+  importFile: (name: unknown, data: unknown) => Promise<ImportedFileView>
+  /** Reads the active Harness subagent tree for one conversation. */
+  subagents: (conversationId: string) => Promise<SubagentListView>
+  /** Stops one child agent's current turn; never cancels the main agent. */
+  cancelSubagent: (sessionId: string) => void
   maxJobs: number
 }
 
@@ -281,6 +289,22 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     return ok(await deps.history.search(query))
   }
 
+  if (path === '/rea/api/subagents') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const requested = (url.searchParams.get('conversationId') ?? '').trim()
+    const conversationId = requested === '' ? (await deps.history.read()).conversationId : requested
+    return ok(await deps.subagents(conversationId))
+  }
+
+  if (path === '/rea/api/subagents/cancel') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const body = asRecord(request.body)
+    const sessionId = typeof body.id === 'string' ? body.id.trim() : ''
+    if (sessionId === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'id is required')
+    deps.cancelSubagent(sessionId)
+    return ok({ canceled: true })
+  }
+
   if (path === '/rea/api/models') {
     if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     return ok(await deps.models())
@@ -298,6 +322,12 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       ? body.defaultPath.trim().slice(0, 4096)
       : undefined
     return ok({ path: await deps.pickFolder(defaultPath) })
+  }
+
+  if (path === '/rea/api/files/import') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const body = asRecord(request.body)
+    return ok(await deps.importFile(body.name, body.data))
   }
 
   if (path === '/rea/api/tree') {
@@ -427,6 +457,7 @@ async function answerTurn(
         ...(response.stats === undefined ? {} : { stats: response.stats }),
         ...(response.trace === undefined ? {} : { trace: response.trace }),
         ...(response.context === undefined ? {} : { context: response.context }),
+        ...(response.activity === undefined ? {} : { activity: response.activity }),
       },
     ],
     request.conversationId,
