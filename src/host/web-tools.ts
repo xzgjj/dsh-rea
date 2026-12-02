@@ -356,12 +356,14 @@ function isPrivateIpv6(address: string): boolean {
     const mapped = `${String(g6 >> 8)}.${String(g6 & 0xff)}.${String(g7 >> 8)}.${String(g7 & 0xff)}`
     return isPrivateIpv4(mapped)
   }
-  // NAT64 well-known prefix, unique-local, link-local, multicast and docs.
+  // NAT64, unique-local, link-local, multicast, docs and IPv4 tunnels.
   if (g0 === 0x64 && g1 === 0xff9b) return true
   if ((g0 & 0xfe00) === 0xfc00) return true
   if ((g0 & 0xffc0) === 0xfe80) return true
   if ((g0 & 0xff00) === 0xff00) return true
   if (g0 === 0x2001 && g1 === 0x0db8) return true
+  // Teredo (2001:0000::/32) and 6to4 (2002::/16) tunnel to arbitrary IPv4.
+  if (g0 === 0x2001 && g1 === 0x0000) return true
   if (g0 === 0x2002) return true
   return false
 }

@@ -76,6 +76,7 @@ describe('checkPublicUrl', () => {
       '0.0.0.0',
       '192.0.2.1',
       '198.18.0.1',
+      '[2001:0000::1]',
     ]) {
       expect(checkPublicUrl(`http://${host}/`)).toBe(
         'loopback and private-network URLs are not allowed',
