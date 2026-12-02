@@ -17,6 +17,7 @@ import type * as ReactNamespace from 'react'
 import {
   JOB_KINDS,
   formatDuration,
+  formatElapsed,
   type CatalogView,
   type ChatHistoryView,
   type ConversationSearchHit,
@@ -33,6 +34,8 @@ import {
   type StoredTurn,
   type ToolTrace,
 } from '../shared/contract.js'
+import { applyActivity, settleActivity, type ActivityItem } from './activity.js'
+import { EMPTY_TRAJECTORY, buildTrajectory, roundPreview } from './trajectory.js'
 import {
   ApiError,
   addWorkspace,
@@ -320,7 +323,11 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
-  /** Conversation tab: transcript on the left, analysis controls on the right. */
+  /**
+   * Conversation tab: transcript, inline run activity, analysis controls and
+   * the composer. The independent trajectory/stats tabs share the same turn
+   * data but never repeat the target form.
+   */
   function Thread(props: {
     status: StatusSnapshot | null
     workspaceOpen: boolean
@@ -332,7 +339,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [live, setLive] = React.useState('')
     const [sending, setSending] = React.useState(false)
     const [stopping, setStopping] = React.useState(false)
-    const [view, setView] = React.useState<'chat' | 'run' | 'records'>('chat')
+    const [view, setView] = React.useState<'chat' | 'trajectory' | 'stats'>('chat')
+    const [activity, setActivity] = React.useState<ActivityItem[]>([])
+    const [liveStartedAt, setLiveStartedAt] = React.useState(0)
+    const [clock, setClock] = React.useState(0)
     const [runStats, setRunStats] = React.useState<RunStats | null>(null)
     const [trace, setTrace] = React.useState<ToolTrace[]>([])
     const [planOnly, setPlanOnly] = React.useState(false)
@@ -370,6 +380,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const abortRef = React.useRef<AbortController | null>(null)
     const stopRequestedRef = React.useRef(false)
     const scrollRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
+    const panelRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
@@ -405,13 +416,25 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     React.useEffect(() => {
       const node = scrollRef.current
-      if (node !== null) node.scrollTop = node.scrollHeight
-    }, [turns.length, live, job?.state, busy])
+      if (node !== null && view === 'chat') node.scrollTop = node.scrollHeight
+    }, [turns.length, live, job?.state, busy, activity.length, view])
 
     React.useEffect(() => {
-      const node = scrollRef.current
-      if (node !== null) node.scrollTop = view === 'chat' ? node.scrollHeight : 0
+      if (view === 'chat') {
+        const node = scrollRef.current
+        if (node !== null) node.scrollTop = node.scrollHeight
+        return
+      }
+      const node = panelRef.current
+      if (node !== null) node.scrollTop = 0
     }, [view])
+
+    // One tick per second keeps “深度求索中，用时 3秒” honest without polling.
+    React.useEffect(() => {
+      if (!sending) return
+      const timer = setInterval(() => setClock(Date.now()), 1000)
+      return () => clearInterval(timer)
+    }, [sending])
 
     function applyHistory(view: ChatHistoryView): void {
       setTurns(view.turns)
@@ -643,6 +666,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setLive('')
       setRunStats(null)
       setTrace([])
+      setActivity([])
+      setLiveStartedAt(Date.now())
       const pendingId = `pending-${Date.now()}`
       setTurns(previous => [
         ...previous,
@@ -662,6 +687,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           {
             onDelta: delta => setLive(previous => previous + delta),
             onEvent: event => {
+              setActivity(previous => applyActivity(previous, event))
               if (event.type === 'stats') setRunStats(event.stats)
               if (event.type === 'tool' && event.phase === 'call') {
                 setTrace(previous => [
@@ -683,6 +709,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           controller.signal,
         )
         setLive('')
+        setActivity(previous => settleActivity(previous))
+        setLiveStartedAt(0)
         if (response.stats !== undefined) setRunStats(response.stats)
         if (response.trace !== undefined) setTrace(response.trace)
         const stored = response.turns
@@ -755,6 +783,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         stopRequestedRef.current = false
         setStopping(false)
         setLive('')
+        setActivity(previous => settleActivity(previous))
+        setLiveStartedAt(0)
         setSending(false)
       }
     }
@@ -899,6 +929,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                   streamed: false,
                 }),
               ),
+              activity.length === 0
+                ? null
+                : h(ActivityList, { key: 'activity', items: activity }),
               live === ''
                 ? null
                 : h(TurnRow, {
@@ -906,6 +939,15 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                     turn: { id: 'live', role: 'assistant', text: live, at: Date.now() },
                     streamed: true,
                   }),
+              sending
+                ? h(
+                    'div',
+                    { className: 'drea-live-status' },
+                    `${tr('chat.deepSearching')}，${tr('chat.elapsed', {
+                      duration: formatElapsed(Math.max(0, (clock === 0 ? Date.now() : clock) - liveStartedAt)),
+                    })}`,
+                  )
+                : null,
               job === null
                 ? null
                 : h(JobCard, { job, result, onCancel: stop }),
@@ -1033,18 +1075,19 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         ),
       )
 
-    const runPanel = h(
+    // The stats page keeps the run accounting, tool trace and record detail.
+    const statsPanel = h(
       'div',
       {
-        className: `drea-run-panel is-${view}`,
+        className: `drea-panel drea-stats-panel is-${view}`,
         ref: (node: HTMLElement | null) => {
-          scrollRef.current = node
+          panelRef.current = node
         },
       },
       h(
         'div',
         { className: 'drea-rail-head' },
-        h('span', { className: 'drea-rail-title' }, tr('rail.title')),
+        h('span', { className: 'drea-rail-title' }, tr('stats.title')),
         h(
           Pill,
           {
@@ -1171,6 +1214,28 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 : h('pre', { className: 'drea-record-pre' }, selectedRecord.text),
             ),
       ),
+    )
+
+    const statsLine =
+      runStats === null
+        ? tr('run.empty')
+        : `${runStats.turns} ${tr('run.turns')} · ${runStats.steps} ${tr('run.steps')} · ` +
+          `${runStats.tokensPerSecond} tok/s · ${formatTokens(
+            runStats.inputTokens + runStats.cacheReadTokens + runStats.outputTokens,
+          )} tok · ${tr('run.cache')} ${cachePercent(runStats)}%` +
+          (runStats.contextPercent === null ? '' : ` · ${runStats.contextPercent}%`)
+
+    // Analysis controls belong to the conversation page (the original design):
+    // the trajectory and stats pages never repeat the target form.
+    const analysisControls = h(
+      'div',
+      { className: 'drea-controls' },
+      h(
+        'div',
+        { className: 'drea-controls-head' },
+        h('span', { className: 'drea-controls-title' }, tr('run.title')),
+        h('span', { className: 'drea-hint drea-controls-stats' }, statsLine),
+      ),
       h(
         'div',
         { className: 'drea-field' },
@@ -1197,92 +1262,194 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       ),
       h(
         'div',
-        { className: 'drea-field' },
-        h('label', { className: 'drea-label' }, tr('analyze.operation')),
+        { className: 'drea-controls-grid' },
         h(
-          'select',
-          {
-            className: 'drea-select',
-            value: kind,
-            onChange: (event: InputEvent) => setKind(event.target.value as JobKind),
-          },
-          ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
+          'div',
+          { className: 'drea-field' },
+          h('label', { className: 'drea-label' }, tr('analyze.operation')),
+          h(
+            'select',
+            {
+              className: 'drea-select',
+              value: kind,
+              onChange: (event: InputEvent) => setKind(event.target.value as JobKind),
+            },
+            ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
+          ),
+        ),
+        needsSelector
+          ? h(
+              'div',
+              { className: 'drea-field' },
+              h('label', { className: 'drea-label' }, tr('analyze.selector')),
+              h('input', {
+                className: 'drea-input',
+                value: selector,
+                placeholder: tr('analyze.selectorPlaceholder'),
+                onChange: (event: InputEvent) => setSelector(event.target.value),
+              }),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'drea-field' },
+          h('label', { className: 'drea-label' }, tr('analyze.provider')),
+          h('input', {
+            className: 'drea-input',
+            value: provider,
+            placeholder: 'ghidra',
+            onChange: (event: InputEvent) => setProvider(event.target.value),
+          }),
         ),
       ),
-      needsSelector
-        ? h(
-            'div',
-            { className: 'drea-field' },
-            h('label', { className: 'drea-label' }, tr('analyze.selector')),
-            h('input', {
-              className: 'drea-input',
-              value: selector,
-              placeholder: tr('analyze.selectorPlaceholder'),
-              onChange: (event: InputEvent) => setSelector(event.target.value),
-            }),
-          )
-        : null,
       h(
         'div',
-        { className: 'drea-field' },
-        h('label', { className: 'drea-label' }, tr('analyze.provider')),
-        h('input', {
-          className: 'drea-input',
-          value: provider,
-          placeholder: 'ghidra',
-          onChange: (event: InputEvent) => setProvider(event.target.value),
-        }),
-      ),
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'drea-btn drea-btn-primary drea-run',
-          onClick: () => {
-            const request = requestFromFields()
-            if (request !== null) void runJob(request)
+        { className: 'drea-controls-actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'drea-btn drea-btn-primary drea-run',
+            onClick: () => {
+              const request = requestFromFields()
+              if (request !== null) void runJob(request)
+            },
+            disabled: busy,
           },
-          disabled: busy,
-        },
-        busy ? tr('analyze.running') : tr('analyze.run'),
-      ),
-      job === null
-        ? null
-        : h(
-            'div',
-            { className: 'drea-rail-job' },
-            h(
-              'div',
-              { className: 'drea-task-head' },
-              h('span', {
-                className: `drea-dot ${job.state === 'succeeded' ? 'ok' : job.state === 'failed' ? 'err' : 'warn'}`,
-              }),
-              h('span', { className: 'drea-task-title' }, `${kindLabel(job.kind)} · ${tr(`analyze.states.${job.state}`)}`),
+          busy ? tr('analyze.running') : tr('analyze.run'),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'drea-btn drea-clear',
+            onClick: () => void clear(),
+            disabled: sending || busy || stopping,
+          },
+          tr('history.clear'),
+        ),
+        job === null
+          ? null
+          : h(
+              'span',
+              { className: 'drea-hint' },
+              `${kindLabel(job.kind)} · ${tr(`analyze.states.${job.state}`)}`,
             ),
-            job.durationMs === undefined
-              ? null
-              : h('span', { className: 'drea-hint' }, tr('analyze.duration', { duration: formatDuration(job.durationMs) })),
-            !isFinished(job)
-              ? h('button', { type: 'button', className: 'drea-btn', onClick: stop }, tr('analyze.cancel'))
-              : null,
-          ),
-      h(
-        'button',
-        {
-          type: 'button',
-          className: 'drea-btn drea-clear',
-          onClick: () => void clear(),
-          disabled: sending || busy || stopping,
-        },
-        tr('history.clear'),
       ),
-      h('p', { className: 'drea-hint drea-rail-foot' }, tr('rail.foot')),
+      h('p', { className: 'drea-hint drea-controls-foot' }, tr('rail.foot')),
     )
 
-    const viewTabs: Array<{ id: 'chat' | 'run' | 'records'; label: string }> = [
+    // Independent trajectory page: a real time axis plus one card per round.
+    // It reuses the durable turns only; the target form stays on the chat page.
+    const trajectory = turns.length === 0 ? EMPTY_TRAJECTORY : buildTrajectory(turns)
+    const trajectoryPanel = h(
+      'div',
+      {
+        className: `drea-panel drea-traj is-${view}`,
+        ref: (node: HTMLElement | null) => {
+          panelRef.current = node
+        },
+      },
+      h(
+        'div',
+        { className: 'drea-traj-head' },
+        h('span', { className: 'drea-traj-title' }, tr('traj.title')),
+        h(
+          'span',
+          { className: 'drea-hint' },
+          `${tr('traj.duration')} ${formatElapsed(trajectory.durationMs)} · ${trajectory.turns} ${tr('run.turns')} · ` +
+            `${trajectory.calls} ${tr('traj.calls')} · ${trajectory.steps} ${tr('traj.subcalls')}`,
+        ),
+      ),
+      trajectory.rounds.length === 0
+        ? h('p', { className: 'drea-empty' }, tr('traj.empty'))
+        : [
+            h(
+              'div',
+              { key: 'axis', className: 'drea-traj-axis', role: 'img', 'aria-label': tr('traj.title') },
+              ...trajectory.rounds.map(round =>
+                h(
+                  'span',
+                  {
+                    key: `seg-${round.index}`,
+                    className: round.durationMs === null ? 'drea-traj-seg is-est' : 'drea-traj-seg',
+                    style: { width: `${round.widthPct}%` },
+                    title: tr('traj.round', { index: round.index }),
+                  },
+                  `第${round.index}轮`,
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { key: 'rounds', className: 'drea-traj-rounds' },
+              ...trajectory.rounds.map(round =>
+                h(
+                  'article',
+                  { key: `round-${round.index}`, className: 'drea-traj-round' },
+                  h(
+                    'div',
+                    { className: 'drea-traj-round-head' },
+                    h('span', { className: 'drea-traj-round-title' }, tr('traj.round', { index: round.index })),
+                    round.durationMs === null
+                      ? null
+                      : h('span', { className: 'drea-hint' }, formatDuration(round.durationMs)),
+                  ),
+                  h(
+                    'div',
+                    { className: 'drea-traj-row is-system' },
+                    h('span', { className: 'drea-traj-tag' }, tr('traj.system')),
+                    h('span', { className: 'drea-traj-text' }, tr('traj.systemText')),
+                  ),
+                  h(
+                    'div',
+                    { className: 'drea-traj-row is-user' },
+                    h('span', { className: 'drea-traj-tag' }, tr('traj.user')),
+                    h('span', { className: 'drea-traj-text' }, oneLine(round.user, 160)),
+                  ),
+                  round.context.length === 0
+                    ? null
+                    : h(
+                        'div',
+                        { className: 'drea-traj-row is-context' },
+                        h('span', { className: 'drea-traj-tag' }, tr('traj.context')),
+                        h(
+                          'span',
+                          { className: 'drea-traj-text' },
+                          round.context
+                            .map(item => (item.detail === undefined ? item.label : `${item.label} ${item.detail}`))
+                            .join(' · '),
+                        ),
+                      ),
+                  ...round.tools.map(tool =>
+                    h(
+                      'div',
+                      { key: `tool-${round.index}-${tool.callId}`, className: 'drea-traj-row is-tool' },
+                      h('span', { className: 'drea-traj-tag' }, tr('traj.tool')),
+                      h('span', { className: 'drea-traj-text' }, `${tool.name} · ${toolSummary(tool.name, tool.arguments || tool.result || '')}`),
+                      h(
+                        'span',
+                        { className: tool.ok === false ? 'drea-hint is-err' : 'drea-hint' },
+                        tool.ok === undefined ? tr('run.running') : tool.ok ? 'ok' : 'error',
+                      ),
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'drea-traj-row is-assistant' },
+                    h('span', { className: 'drea-traj-tag' }, tr('traj.assistant')),
+                    h('span', { className: 'drea-traj-text' }, roundPreview(round, 160)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+    )
+
+    const viewTabs: Array<{ id: 'chat' | 'trajectory' | 'stats'; label: string }> = [
       { id: 'chat', label: tr('view.chat') },
-      { id: 'run', label: tr('view.run') },
-      { id: 'records', label: tr('view.records') },
+      { id: 'trajectory', label: tr('view.trajectory') },
+      { id: 'stats', label: tr('view.stats') },
     ]
     const thread = h(
       'section',
@@ -1305,7 +1472,11 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           ),
         ),
       ),
-      view === 'chat' ? chatScroll : runPanel,
+      view === 'chat'
+        ? h('div', { key: 'chat', className: 'drea-chat-stack' }, chatScroll, analysisControls)
+        : view === 'trajectory'
+          ? trajectoryPanel
+          : statsPanel,
       noticeBanner,
       errorBanner,
       composer,
@@ -1665,9 +1836,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   /** One transcript row: user bubble or assistant answer with its planned ops. */
+  /**
+   * One transcript row.
+   *
+   * Assistant rows never print the model route: the harness footer shows
+   * `已完成，用时 21分35秒` instead, and streaming rows show a caret only.
+   */
   function TurnRow(props: { turn: StoredTurn; streamed: boolean }): ReactElement {
     const isUser = props.turn.role === 'user'
     const ops = props.turn.ops ?? []
+    const duration = props.turn.stats?.durationMs
     return h(
       'div',
       { className: isUser ? 'drea-turn is-user' : 'drea-turn' },
@@ -1676,7 +1854,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         { className: 'drea-turn-role' },
         h('span', null, isUser ? tr('chat.you') : tr('chat.assistant')),
         props.streamed ? h('span', { className: 'drea-caret' }, '▍') : null,
-        props.turn.model === undefined ? null : h('span', { className: 'drea-hint' }, props.turn.model),
       ),
       h('div', { className: 'drea-turn-text' }, replyText(props.turn.text)),
       ops.length === 0
@@ -1692,6 +1869,37 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               ),
             ),
           ),
+      isUser || props.streamed || duration === undefined
+        ? null
+        : h('div', { className: 'drea-turn-foot' }, tr('chat.doneWithTime', { duration: formatElapsed(duration) })),
+    )
+  }
+
+  /** Inline run activity: injected context, reasoning summary, tool calls. */
+  function ActivityList(props: { items: ActivityItem[] }): ReactElement {
+    return h(
+      'div',
+      { className: 'drea-activity' },
+      ...props.items.map(item =>
+        h(
+          'div',
+          {
+            key: item.id,
+            className: `drea-act is-${item.kind} is-${item.state}`,
+            title: item.text,
+          },
+          h(
+            'span',
+            { className: 'drea-act-label' },
+            item.kind === 'tool' ? tr('traj.tool') : item.label,
+          ),
+          h(
+            'span',
+            { className: 'drea-act-text' },
+            item.kind === 'tool' ? toolSummary(item.label, item.text) : oneLine(item.text, 220),
+          ),
+        ),
+      ),
     )
   }
 

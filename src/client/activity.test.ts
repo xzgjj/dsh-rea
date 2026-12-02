@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  ACTIVITY_LIMIT,
+  THINKING_LIMIT,
+  activityFromTrace,
+  applyActivity,
+  settleActivity,
+  type ActivityItem,
+} from './activity.js'
+
+describe('inline activity projection', () => {
+  it('keeps one context row and lists the injected labels', () => {
+    const first = applyActivity([], {
+      type: 'context',
+      items: [
+        { id: 'system', label: '系统提示' },
+        { id: 'workspace', label: '工作目录', detail: 'D:\\dsh' },
+      ],
+      at: 1,
+    })
+    const second = applyActivity(first, {
+      type: 'context',
+      items: [{ id: 'system', label: '系统提示' }],
+      at: 2,
+    })
+    expect(second.filter(item => item.kind === 'context')).toHaveLength(1)
+    expect(second[0]?.text).toBe('系统提示')
+  })
+
+  it('merges reasoning deltas into one bounded thinking row', () => {
+    const a = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '先看', at: 1 })
+    const b = applyActivity(a, { type: 'thinking', turn: 1, step: 1, text: '调用链', at: 2 })
+    expect(b).toHaveLength(1)
+    expect(b[0]?.text).toBe('先看调用链')
+    expect(b[0]?.state).toBe('running')
+
+    const long = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: 'x'.repeat(THINKING_LIMIT + 10), at: 1 })
+    expect(long[0]?.text.length).toBe(THINKING_LIMIT + 1)
+    expect(long[0]?.text.endsWith('…')).toBe(true)
+  })
+
+  it('updates the tool row created by its call', () => {
+    const picked = applyActivity([], {
+      type: 'tool',
+      callId: 'c1',
+      name: 'mcp__rea__analyze',
+      phase: 'call',
+      arguments: '{"target":"a.exe"}',
+      at: 1,
+    })
+    expect(picked[0]).toMatchObject({ id: 'tool-c1', kind: 'tool', state: 'running' })
+
+    const done = applyActivity(picked, {
+      type: 'tool',
+      callId: 'c1',
+      name: 'mcp__rea__analyze',
+      phase: 'result',
+      result: 'ok',
+      ok: true,
+      at: 2,
+    })
+    expect(done).toHaveLength(1)
+    expect(done[0]).toMatchObject({ state: 'done', text: 'ok' })
+  })
+
+  it('marks a failed tool result and ignores progress frames', () => {
+    const items: ActivityItem[] = []
+    const called = applyActivity(items, {
+      type: 'tool',
+      callId: 'c1',
+      name: 'strings',
+      phase: 'call',
+      arguments: 'x',
+      at: 1,
+    })
+    const failed = applyActivity(called, {
+      type: 'tool',
+      callId: 'c1',
+      name: 'strings',
+      phase: 'result',
+      result: 'boom',
+      ok: false,
+      at: 2,
+    })
+    expect(failed[0]?.state).toBe('failed')
+    expect(applyActivity(failed, { type: 'step', turn: 1, step: 2, phase: 'start', at: 3 })).toBe(failed)
+  })
+
+  it('settles running rows and restores a persisted trace', () => {
+    const items = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '想', at: 1 })
+    expect(settleActivity(items)[0]?.state).toBe('done')
+
+    const restored = activityFromTrace([
+      { callId: 'a', name: 'analyze', arguments: '{}', result: 'ok', ok: true },
+      { callId: 'b', name: 'decompile', arguments: '{}', ok: false },
+    ])
+    expect(restored.map(item => item.state)).toEqual(['done', 'failed'])
+  })
+
+  it('bounds the row list to the newest entries', () => {
+    let items: ActivityItem[] = []
+    for (let index = 0; index < ACTIVITY_LIMIT + 5; index += 1) {
+      items = applyActivity(items, {
+        type: 'tool',
+        callId: `c${String(index)}`,
+        name: 'tool',
+        phase: 'call',
+        arguments: String(index),
+        at: index,
+      })
+    }
+    expect(items).toHaveLength(ACTIVITY_LIMIT)
+    expect(items.at(-1)?.id).toBe(`tool-c${String(ACTIVITY_LIMIT + 4)}`)
+  })
+})

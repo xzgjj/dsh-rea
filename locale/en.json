@@ -100,16 +100,39 @@
     "busy": "The previous turn is still stopping. Try again in a moment.",
     "stopping": "Stopping…",
     "failed": "Run failed",
+    "deepSearching": "Thinking",
+    "elapsed": "{duration} elapsed",
+    "doneWithTime": "Finished in {duration}",
     "addFile": "File"
   },
   "view": {
     "chat": "Conversation",
+    "trajectory": "Trajectory",
+    "stats": "Stats",
     "run": "Run",
     "records": "Records"
   },
+  "traj": {
+    "title": "Trajectory",
+    "duration": "Duration",
+    "calls": "calls",
+    "subcalls": "sub-calls",
+    "round": "Round {index}",
+    "system": "System",
+    "systemText": "Initial system prompt",
+    "user": "User",
+    "assistant": "Assistant",
+    "tool": "Tool",
+    "context": "Context",
+    "empty": "No runs recorded yet."
+  },
+  "stats": {
+    "title": "Stats",
+    "metrics": "Usage"
+  },
   "rail": {
     "title": "Run",
-    "foot": "Runs shows turns, steps, tool calls and token usage. The target path starts an analysis from this tab."
+    "foot": "The target path starts an analysis from this conversation; Trajectory shows the time axis, Stats shows usage and tool detail."
   },
   "workspace": {
     "title": "Workspaces",
@@ -174,7 +197,8 @@
     "turns": "turns",
     "steps": "steps",
     "cache": "cache",
-    "running": "running"
+    "running": "running",
+    "empty": "No run data yet."
   },
   "menu": {
     "file": "File",

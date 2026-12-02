@@ -100,16 +100,39 @@
     "busy": "上一条消息仍在运行或正在停止，请稍候再试。",
     "stopping": "正在停止…",
     "failed": "运行失败",
+    "deepSearching": "深度求索中",
+    "elapsed": "用时 {duration}",
+    "doneWithTime": "已完成，用时 {duration}",
     "addFile": "文件"
   },
   "view": {
     "chat": "对话",
+    "trajectory": "轨迹",
+    "stats": "统计",
     "run": "运行",
     "records": "记录"
   },
+  "traj": {
+    "title": "运行轨迹",
+    "duration": "时长",
+    "calls": "调用",
+    "subcalls": "子调用",
+    "round": "第 {index} 轮",
+    "system": "系统",
+    "systemText": "初始系统提示词",
+    "user": "用户",
+    "assistant": "助手",
+    "tool": "工具",
+    "context": "上下文",
+    "empty": "还没有运行记录。"
+  },
+  "stats": {
+    "title": "统计",
+    "metrics": "用量"
+  },
   "rail": {
     "title": "运行",
-    "foot": "运行页显示轮次、步骤、工具调用与 token 用量；目标路径用于从对话直接发起分析。"
+    "foot": "目标路径用于从对话直接发起分析；轨迹页看时间轴，统计页看用量与工具明细。"
   },
   "workspace": {
     "title": "工作区",
@@ -174,7 +197,8 @@
     "turns": "轮",
     "steps": "步",
     "cache": "缓存命中",
-    "running": "运行中"
+    "running": "运行中",
+    "empty": "还没有运行数据。"
   },
   "menu": {
     "file": "文件",
