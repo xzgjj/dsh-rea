@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import type { JobView, StatusSnapshot } from '../shared/contract.js'
 import {
+  addWorkspace,
   ApiError,
   cancelJob,
   getStatus,
   isFinished,
+  listDrives,
+  pickFolder,
   readJob,
   restartServer,
   startJob,
@@ -74,6 +77,27 @@ describe('client api', () => {
   it('reports restart envelopes', async () => {
     const fetchImpl = fakeFetch(() => ({ ok: true, data: { restarted: true } }))
     await expect(restartServer(fetchImpl)).resolves.toEqual({ restarted: true })
+  })
+
+  it('calls workspace, folder and drive endpoints', async () => {
+    const paths: string[] = []
+    const bodies: Array<string | undefined> = []
+    const fetchImpl = fakeFetch((path, init) => {
+      paths.push(path)
+      bodies.push(init?.body)
+      if (path === '/rea/api/drives') {
+        return { ok: true, data: { drives: [{ name: 'C:', path: 'C:\\', kind: 'drive' }], desktop: null } }
+      }
+      if (path === '/rea/api/folder/pick') return { ok: true, data: { path: 'D:\\picked' } }
+      return { ok: true, data: { conversationId: 'c-1', workspaces: [], turns: [], conversations: [] } }
+    })
+
+    await expect(listDrives(fetchImpl)).resolves.toMatchObject({ drives: [{ name: 'C:' }] })
+    await expect(pickFolder(fetchImpl, 'D:\\samples')).resolves.toEqual({ path: 'D:\\picked' })
+    await expect(addWorkspace(fetchImpl, 'D:\\empty')).resolves.toMatchObject({ conversationId: 'c-1' })
+    expect(paths).toEqual(['/rea/api/drives', '/rea/api/folder/pick', '/rea/api/chat/workspace'])
+    expect(bodies[1]).toBe(JSON.stringify({ defaultPath: 'D:\\samples' }))
+    expect(bodies[2]).toBe(JSON.stringify({ path: 'D:\\empty' }))
   })
 
   it('detects finished job states', () => {

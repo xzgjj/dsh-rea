@@ -136,6 +136,24 @@ describe('ConversationStore', () => {
     expect(view.conversations.some(item => item.workspace === 'D:\\samples')).toBe(false)
   })
 
+  it('adds a workspace without creating a conversation and survives reload', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir)
+    const view = await store.addWorkspace('D:\\empty\\')
+    expect(view.workspaces).toContain('D:\\empty')
+    expect(view.conversations).toHaveLength(1)
+
+    const reloaded = new ConversationStore(dir)
+    expect((await reloaded.read()).workspaces).toContain('D:\\empty')
+    expect((await reloaded.read()).conversations).toHaveLength(1)
+  })
+
+  it('keeps a drive root intact when adding a workspace', async () => {
+    const store = new ConversationStore(makeDir())
+    const view = await store.addWorkspace('D:\\')
+    expect(view.workspaces).toContain('D:\\')
+  })
+
   it('searches titles and turn text across conversations', async () => {
     const store = new ConversationStore(makeDir())
     const first = await store.create('D:\\samples')

@@ -59,6 +59,8 @@ interface StateFileV3 {
   activeId: string
   conversations: ConversationRecord[]
   workspaceNames: Record<string, string>
+  /** Explicit folders shown in the rail even before a conversation exists. */
+  workspaces?: string[]
 }
 
 /** Result of appending one model turn. */
@@ -83,6 +85,7 @@ export class ConversationStore {
   private readonly dir: string
   private conversations: ConversationRecord[] = []
   private workspaceNames: Record<string, string> = {}
+  private workspaces: string[] = []
   private activeId = ''
   private loaded = false
   private queue: Promise<unknown> = Promise.resolve()
@@ -112,7 +115,7 @@ export class ConversationStore {
       const record: ConversationRecord = {
         id: `c-${randomUUID()}`,
         title: '新对话',
-        workspace: workspace.trim() === '' ? UNGROUPED : workspace.trim().slice(0, 260),
+        workspace: normalizeWorkspace(workspace) === '' ? UNGROUPED : normalizeWorkspace(workspace),
         createdAt: now,
         updatedAt: now,
         pinned: false,
@@ -124,6 +127,26 @@ export class ConversationStore {
       this.prune()
       await this.persist()
       return this.view(record)
+    })
+  }
+
+  /**
+   * Add one workspace folder to the rail without creating a conversation.
+   *
+   * The path is stored verbatim (trimmed and bounded); it is not touched on
+   * disk, so a folder may briefly be unavailable without losing the entry.
+   *
+   * @param path - absolute folder path.
+   */
+  addWorkspace(path: string): Promise<ChatHistoryView> {
+    return this.serialize(async () => {
+      await this.load()
+      const key = normalizeWorkspace(path)
+      if (key !== '' && key !== UNGROUPED && !this.workspaces.includes(key)) {
+        this.workspaces.push(key)
+      }
+      await this.persist()
+      return this.view(this.pick())
     })
   }
 
@@ -234,6 +257,7 @@ export class ConversationStore {
         this.conversations.filter(record => record.workspace === key).map(record => record.id),
       )
       this.conversations = this.conversations.filter(record => !removed.has(record.id))
+      this.workspaces = this.workspaces.filter(workspace => workspace !== key)
       delete this.workspaceNames[key]
       if (removed.has(this.activeId)) this.activeId = ''
       await this.persist()
@@ -317,12 +341,25 @@ export class ConversationStore {
       title: record.title,
       workspace: record.workspace,
       workspaceName: this.nameOf(record.workspace),
+      workspaces: this.railWorkspaces(),
       turns: [...record.turns],
       updatedAt: record.updatedAt,
       pinned: record.pinned,
       archived: record.archived,
       conversations: this.summaries(),
     }
+  }
+
+  /** Explicit folders first, then folders inferred from conversations. */
+  private railWorkspaces(): string[] {
+    const seen = new Set<string>()
+    for (const workspace of this.workspaces) {
+      if (workspace !== '' && workspace !== UNGROUPED) seen.add(workspace)
+    }
+    for (const record of this.conversations) {
+      if (record.workspace !== '' && record.workspace !== UNGROUPED) seen.add(record.workspace)
+    }
+    return [...seen]
   }
 
   private summaries(): ConversationSummary[] {
@@ -403,6 +440,13 @@ export class ConversationStore {
           }))
           .slice(-MAX_CONVERSATIONS)
         this.workspaceNames = sanitizeNames(parsed.workspaceNames)
+        this.workspaces = Array.isArray(parsed.workspaces)
+          ? parsed.workspaces.flatMap(value => {
+              if (typeof value !== 'string') return []
+              const key = normalizeWorkspace(value)
+              return key === '' || key === UNGROUPED ? [] : [key]
+            })
+          : []
         this.activeId = typeof parsed.activeId === 'string' ? parsed.activeId : ''
       } else if (Array.isArray(parsed.turns)) {
         // v1: one implicit transcript becomes the first conversation.
@@ -425,6 +469,7 @@ export class ConversationStore {
       // conversation rather than an error banner.
       this.conversations = []
       this.workspaceNames = {}
+      this.workspaces = []
       this.activeId = ''
     }
     if (this.conversations.length === 0) this.pick()
@@ -437,6 +482,7 @@ export class ConversationStore {
       activeId: this.activeId,
       conversations: this.conversations,
       workspaceNames: this.workspaceNames,
+      workspaces: this.workspaces,
     }
     const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`
     await writeFile(tmp, JSON.stringify(state), 'utf8')
@@ -444,8 +490,16 @@ export class ConversationStore {
   }
 }
 
-function sanitizeNames(value: unknown): Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+/** Bound and trim one workspace key without resolving it on disk. */
+function normalizeWorkspace(path: string): string {
+  const trimmed = path.trim().slice(0, 260)
+  // Keep the separator on a drive root (`D:\`), otherwise `dirname`-style
+  // consumers would turn it into the bare drive name `D:`.
+  if (/^[A-Za-z]:\\$/.test(trimmed)) return trimmed
+  return trimmed.replace(/[\\/]+$/, '')
+}
+
+function sanitizeNames(value: unknown): Record<string, string> {  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   const names: Record<string, string> = {}
   for (const [key, name] of Object.entries(value)) {
     if (typeof name !== 'string') continue

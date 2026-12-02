@@ -107,6 +107,8 @@
     "title": "Workspaces",
     "toggle": "Show or hide workspaces",
     "new": "New",
+    "pickFolder": "Choose a workspace folder with the system dialog",
+    "newChat": "New chat",
     "current": "Current folder",
     "ungrouped": "Ungrouped",
     "empty": "No conversations yet."
@@ -142,6 +144,7 @@
     "title": "Select a target file",
     "path": "Current directory",
     "up": "Up",
+    "switchRoot": "Switch drive or desktop",
     "close": "Close",
     "loading": "Loading…",
     "empty": "No folders or analyzable files here.",

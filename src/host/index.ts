@@ -13,6 +13,8 @@
 
 import { execFile } from 'node:child_process'
 import { readdir, realpath, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { promisify } from 'node:util'
@@ -22,6 +24,8 @@ import {
   ReaError,
   type CatalogView,
   type DirView,
+  type DriveEntry,
+  type DriveListView,
   type GitSearchView,
   type McpInfo,
   type ModelCatalogView,
@@ -187,6 +191,8 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     chatStream: (request, hooks) => runChat(llmDeps, request, hooks),
     history: store,
     listDir: inspectDirectory,
+    listDrives: inspectDrives,
+    pickFolder: pickNativeFolder,
     maxJobs: config.maxJobs,
   }
 
@@ -324,6 +330,127 @@ async function writeSse(
   } finally {
     if (!res.writableEnded) res.end()
     req.off('close', onClose)
+  }
+}
+
+/**
+ * Read the roots the file picker can jump to.
+ *
+ * Windows exposes every readable drive letter plus the user's desktop; other
+ * platforms expose `/` and the desktop so the same UI still works.
+ *
+ * @returns drives in letter order and at most one desktop entry.
+ */
+async function inspectDrives(): Promise<DriveListView> {
+  const candidates: DriveEntry[] =
+    process.platform === 'win32'
+      ? Array.from({ length: 26 }, (_, index) => {
+          const letter = String.fromCharCode(65 + index)
+          return { name: `${letter}:`, path: `${letter}:\\`, kind: 'drive' as const }
+        })
+      : [{ name: '/', path: '/', kind: 'drive' as const }]
+
+  const drives = (
+    await Promise.all(
+      candidates.map(async candidate => {
+        try {
+          if ((await withTimeout(stat(candidate.path), STAT_TIMEOUT_MS)).isDirectory()) return candidate
+        } catch {
+          // A missing or unreadable drive is simply absent from the menu.
+        }
+        return null
+      }),
+    )
+  ).filter((entry): entry is DriveEntry => entry !== null)
+
+  const home = homedir()
+  const desktopCandidates = [
+    join(home, 'Desktop'),
+    join(home, 'OneDrive', 'Desktop'),
+    join(home, '桌面'),
+  ]
+  let desktop: DriveEntry | null = null
+  for (const path of desktopCandidates) {
+    try {
+      if ((await withTimeout(stat(path), STAT_TIMEOUT_MS)).isDirectory()) {
+        desktop = { name: '桌面', path, kind: 'desktop' }
+        break
+      }
+    } catch {
+      // Try the next localized or OneDrive-backed desktop location.
+    }
+  }
+  return { drives, desktop }
+}
+
+/**
+ * Open the operating-system folder dialog from the Electron Host.
+ *
+ * In a plain CLI process `require('electron')` resolves to the binary path
+ * string, so a missing `dialog` service is reported as an unsupported Host
+ * capability instead of crashing.
+ *
+ * @param defaultPath - optional folder the dialog starts in.
+ * @returns the selected absolute path, or null when canceled.
+ * @throws ReaError `PROVIDER_ERROR` when no native dialog is available.
+ */
+async function pickNativeFolder(defaultPath?: string): Promise<string | null> {
+  const electron = loadElectronDialog()
+  if (electron === null) {
+    throw new ReaError(
+      ERROR_CODES.PROVIDER_ERROR,
+      'the operating-system folder dialog is only available in the desktop Host',
+    )
+  }
+  const options = {
+    title: '选择工作区文件夹',
+    properties: ['openDirectory', 'createDirectory'],
+    ...(defaultPath === undefined ? {} : { defaultPath }),
+  }
+  const parent = electron.parentWindow()
+  const result = parent === null
+    ? await electron.dialog.showOpenDialog(options)
+    : await electron.dialog.showOpenDialog(parent, options)
+  if (result.canceled || result.filePaths.length === 0) return null
+  return result.filePaths[0] ?? null
+}
+
+interface ElectronDialogHost {
+  dialog: {
+    showOpenDialog(
+      options: Record<string, unknown>,
+    ): Promise<{ canceled: boolean; filePaths: string[] }>
+    showOpenDialog(
+      parent: unknown,
+      options: Record<string, unknown>,
+    ): Promise<{ canceled: boolean; filePaths: string[] }>
+  }
+  parentWindow(): unknown | null
+}
+
+function loadElectronDialog(): ElectronDialogHost | null {
+  try {
+    const electron = createRequire(import.meta.url)('electron') as {
+      dialog?: { showOpenDialog?: unknown }
+      BrowserWindow?: {
+        getFocusedWindow?: () => unknown
+        getAllWindows?: () => unknown[]
+      }
+    }
+    if (typeof electron?.dialog?.showOpenDialog !== 'function') return null
+    const browserWindow = electron.BrowserWindow
+    return {
+      dialog: electron.dialog as ElectronDialogHost['dialog'],
+      parentWindow: () => {
+        if (browserWindow?.getFocusedWindow === undefined) return null
+        const focused = browserWindow.getFocusedWindow()
+        if (focused !== null && focused !== undefined) return focused
+        const windows = browserWindow.getAllWindows?.() ?? []
+        return windows[0] ?? null
+      },
+    }
+  } catch {
+    return null
   }
 }
 

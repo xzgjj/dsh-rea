@@ -12,10 +12,12 @@ import type {
   ChatResponse,
   ConversationSearchHit,
   DirView,
+  DriveListView,
   GitSearchView,
   JobRequest,
   JobView,
   ModelCatalogView,
+  PickFolderView,
   StatusSnapshot,
 } from '../shared/contract.js'
 
@@ -275,6 +277,27 @@ export function deleteWorkspace(fetchImpl: FetchLike, path: string): Promise<Cha
   return call<ChatHistoryView>(fetchImpl, `/rea/api/chat/workspace?path=${encodeURIComponent(path)}`, {
     method: 'DELETE',
   })
+}
+
+/** Add a workspace folder to the rail without creating a conversation. */
+export function addWorkspace(fetchImpl: FetchLike, path: string): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, '/rea/api/chat/workspace', {
+    method: 'POST',
+    body: { path },
+  })
+}
+
+/** Open the operating-system folder dialog for a workspace. */
+export function pickFolder(fetchImpl: FetchLike, defaultPath?: string): Promise<PickFolderView> {
+  return call<PickFolderView>(fetchImpl, '/rea/api/folder/pick', {
+    method: 'POST',
+    body: defaultPath === undefined || defaultPath === '' ? {} : { defaultPath },
+  })
+}
+
+/** Read this machine's drives and desktop shortcut for the picker. */
+export function listDrives(fetchImpl: FetchLike): Promise<DriveListView> {
+  return call<DriveListView>(fetchImpl, '/rea/api/drives')
 }
 
 /** Full-text search over conversation titles and turns. */

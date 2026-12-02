@@ -20,6 +20,7 @@ import {
   type ConversationSearchHit,
   type ChatTurn,
   type DirView,
+  type DriveListView,
   type GitSearchView,
   type JobRequest,
   type McpInfo,
@@ -54,6 +55,7 @@ export interface ApiResponse {
 export interface HistoryLike {
   read(conversationId?: string): Promise<ChatHistoryView>
   create(workspace?: string): Promise<ChatHistoryView>
+  addWorkspace(path: string): Promise<ChatHistoryView>
   append(inputs: TurnInput[], conversationId?: string): Promise<AppendResult>
   clear(conversationId?: string): Promise<ChatHistoryView>
   update(id: string, patch: Omit<ConversationPatch, 'id'>): Promise<ChatHistoryView>
@@ -77,6 +79,9 @@ export interface RouteDeps {
   chatStream: (request: ChatRequest, hooks: { onDelta: (text: string) => void; signal: AbortSignal }) => Promise<ChatResponse>
   history: HistoryLike
   listDir: (dir: string) => Promise<DirView>
+  listDrives: () => Promise<DriveListView>
+  /** Opens the operating-system folder dialog; null means the user canceled. */
+  pickFolder: (defaultPath?: string) => Promise<string | null>
   maxJobs: number
 }
 
@@ -217,6 +222,12 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   }
 
   if (path === '/rea/api/chat/workspace') {
+    if (method === 'POST') {
+      const body = asRecord(request.body)
+      const workspacePath = typeof body.path === 'string' ? body.path.trim() : ''
+      if (workspacePath === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'path is required')
+      return ok(await deps.history.addWorkspace(workspacePath))
+    }
     if (method === 'PATCH') {
       const body = asRecord(request.body)
       const workspacePath = typeof body.path === 'string' ? body.path.trim() : ''
@@ -256,6 +267,20 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   if (path === '/rea/api/models') {
     if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     return ok(await deps.models())
+  }
+
+  if (path === '/rea/api/drives') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    return ok(await deps.listDrives())
+  }
+
+  if (path === '/rea/api/folder/pick') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const body = asRecord(request.body)
+    const defaultPath = typeof body.defaultPath === 'string' && body.defaultPath.trim() !== ''
+      ? body.defaultPath.trim().slice(0, 4096)
+      : undefined
+    return ok({ path: await deps.pickFolder(defaultPath) })
   }
 
   if (path === '/rea/api/tree') {

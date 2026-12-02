@@ -115,10 +115,31 @@ describe('HTTP carrier', () => {
     const status = await send({ method: 'GET', path: '/rea/api/status' })
     expect(status.status).toBe(200)
     const payload = JSON.parse(status.body) as { data: { contractVersion: number } }
-    expect(payload.data.contractVersion).toBe(4)
+    expect(payload.data.contractVersion).toBe(5)
 
     const jobs = await send({ method: 'GET', path: '/rea/api/jobs' })
     expect(jobs.status).toBe(200)
+  })
+
+  it('lists roots and reports a missing native dialog outside the desktop Host', async () => {
+    const roots = await send({ method: 'GET', path: '/rea/api/drives' })
+    expect(roots.status).toBe(200)
+    const payload = JSON.parse(roots.body) as {
+      data: { drives: Array<{ name: string; path: string; kind: string }>; desktop: unknown }
+    }
+    expect(Array.isArray(payload.data.drives)).toBe(true)
+    expect(payload.data.drives.every(drive => drive.kind === 'drive')).toBe(true)
+
+    const pick = await send({
+      method: 'POST',
+      path: '/rea/api/folder/pick',
+      headers: json(),
+      body: '{}',
+    })
+    expect(pick.status).toBe(500)
+    expect(JSON.parse(pick.body) as { error: { code: string } }).toMatchObject({
+      error: { code: 'PROVIDER_ERROR' },
+    })
   })
 
   it('searches a real Git repository through the route', async () => {

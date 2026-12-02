@@ -50,4 +50,12 @@ describe('groupByWorkspace', () => {
     expect(groups[0]?.items.map(item => item.id)).toEqual(['a', 'c'])
     expect(groups[0]?.name).toBe('samples')
   })
+
+  it('keeps explicit workspaces that have no conversation yet', () => {
+    const groups = groupByWorkspace([
+      { id: 'a', title: 'a', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 2, turnCount: 2, pinned: false, archived: false },
+    ], ['D:\\empty', 'D:\\samples'])
+    expect(groups.map(group => group.workspace)).toEqual(['D:\\empty', 'D:\\samples'])
+    expect(groups[0]?.items).toEqual([])
+  })
 })

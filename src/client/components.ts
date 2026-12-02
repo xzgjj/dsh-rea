@@ -22,6 +22,7 @@ import {
   type ConversationSearchHit,
   type ConversationSummary,
   type DirView,
+  type DriveListView,
   type GitSearchView,
   type JobKind,
   type JobRequest,
@@ -33,6 +34,7 @@ import {
 } from '../shared/contract.js'
 import {
   ApiError,
+  addWorkspace,
   cancelJob,
   chatStream,
   clearHistory,
@@ -45,7 +47,9 @@ import {
   getStatus,
   isFinished,
   listDirectory,
+  listDrives,
   listJobs,
+  pickFolder,
   renameWorkspace,
   restartServer,
   searchConversations,
@@ -334,10 +338,11 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [job, setJob] = React.useState<JobView | null>(null)
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState<string | null>(null)
-    const [picker, setPicker] = React.useState<{ dir: string; view: DirView | null; loading: boolean } | null>(null)
+    const [picker, setPicker] = React.useState<{ dir: string; view: DirView | null; drives: DriveListView | null; loading: boolean } | null>(null)
     const [conversations, setConversations] = React.useState<ConversationSummary[]>([])
     const [conversationId, setConversationId] = React.useState('')
     const [workspace, setWorkspace] = React.useState('')
+    const [workspaces, setWorkspaces] = React.useState<string[]>([])
     const [mention, setMention] = React.useState<{ query: string; entries: Array<{ name: string; path: string }>; loading: boolean } | null>(null)
     const [pickerMode, setPickerMode] = React.useState<'target' | 'mention'>('target')
     const [menu, setMenu] = React.useState<
@@ -362,7 +367,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
-    const groups = groupByWorkspace(conversations)
+    const groups = groupByWorkspace(conversations, workspaces)
 
     React.useEffect(() => {
       let alive = true
@@ -389,6 +394,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setConversations(view.conversations)
       setConversationId(view.conversationId)
       setWorkspace(view.workspace)
+      setWorkspaces(view.workspaces)
     }
 
     async function switchConversation(id: string): Promise<void> {
@@ -406,11 +412,37 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     async function newConversation(): Promise<void> {
       if (sending || busy) return
       try {
-        const view = await createConversation(deps.fetchImpl, workspaceFromTarget(target))
+        const view = await createConversation(
+          deps.fetchImpl,
+          workspace !== '' && workspace !== '未分组'
+            ? workspace
+            : workspaceFromTarget(target),
+        )
         applyHistory(view)
         setTurns([])
         setJob(null)
         setError(null)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+    }
+
+    /**
+     * Add a folder to the rail through the operating-system dialog.
+     *
+     * A canceled dialog is a no-op; it must never create a conversation.
+     */
+    async function chooseWorkspace(): Promise<void> {
+      try {
+        const start =
+          workspace !== '' && workspace !== '未分组'
+            ? workspace
+            : target.trim() === ''
+              ? undefined
+              : parentDir(target)
+        const picked = await pickFolder(deps.fetchImpl, start)
+        if (picked.path === null) return
+        applyHistory(await addWorkspace(deps.fetchImpl, picked.path))
       } catch (caught) {
         setError(tr('errors.requestFailed', { message: messageOf(caught) }))
       }
@@ -692,10 +724,13 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     async function openPicker(startPath: string): Promise<void> {
       const dir = startPath.trim() === '' ? pickerRoot(props.status, target) : parentDir(startPath.trim())
-      setPicker({ dir, view: null, loading: true })
+      setPicker({ dir, view: null, drives: null, loading: true })
       try {
-        const view = await listDirectory(deps.fetchImpl, dir)
-        setPicker({ dir: view.dir, view, loading: false })
+        const [view, drives] = await Promise.all([
+          listDirectory(deps.fetchImpl, dir),
+          listDrives(deps.fetchImpl).catch(() => null),
+        ])
+        setPicker({ dir: view.dir, view, drives, loading: false })
       } catch (caught) {
         setPicker(null)
         setError(tr('picker.failed', { message: messageOf(caught) }))
@@ -706,7 +741,11 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setPicker(previous => (previous === null ? previous : { ...previous, loading: true }))
       try {
         const view = await listDirectory(deps.fetchImpl, dir)
-        setPicker({ dir: view.dir, view, loading: false })
+        setPicker(previous =>
+          previous === null
+            ? previous
+            : { dir: view.dir, view, drives: previous.drives, loading: false },
+        )
       } catch (caught) {
         setError(tr('picker.failed', { message: messageOf(caught) }))
         setPicker(previous => (previous === null ? previous : { ...previous, loading: false }))
@@ -1040,8 +1079,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 {
                   type: 'button',
                   className: 'drea-ws-new',
-                  title: tr('workspace.new'),
-                  onClick: () => void newConversation(),
+                  title: tr('workspace.pickFolder'),
+                  onClick: () => void chooseWorkspace(),
                 },
                 '＋',
               ),
@@ -1207,6 +1246,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                       ),
                     ),
                   ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-ws-newchat',
+                  onClick: () => void newConversation(),
+                  disabled: sending || busy,
+                },
+                `＋ ${tr('workspace.newChat')}`,
+              ),
             ),
           ),
         )
@@ -1460,12 +1509,14 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
   /** Read-only directory browser used to fill the target field. */
   function FilePicker(props: {
-    state: { dir: string; view: DirView | null; loading: boolean }
+    state: { dir: string; view: DirView | null; drives: DriveListView | null; loading: boolean }
     onBrowse: (dir: string) => void
     onClose: () => void
     onPick: (path: string) => void
   }): ReactElement {
     const view = props.state.view
+    const [rootsOpen, setRootsOpen] = React.useState(false)
+    const roots = props.state.drives
     return h(
       'div',
       {
@@ -1486,19 +1537,70 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         h(
           'div',
           { className: 'drea-modal-path' },
-          h('input', {
-            className: 'drea-input',
-            // Uncontrolled on purpose: the value is only read on Enter, so a
-            // partially typed path does not fight the browsed directory.
-            key: props.state.dir,
-            defaultValue: props.state.dir,
-            'aria-label': tr('picker.path'),
-            onKeyDown: (event: { key: string; currentTarget: { value: string } }) => {
-              if (event.key !== 'Enter') return
-              const next = event.currentTarget.value.trim()
-              if (next !== '') props.onBrowse(next)
-            },
-          }),
+          h(
+            'div',
+            { className: 'drea-path-box' },
+            h('input', {
+              className: 'drea-input',
+              // Uncontrolled on purpose: the value is only read on Enter, so a
+              // partially typed path does not fight the browsed directory.
+              key: props.state.dir,
+              defaultValue: props.state.dir,
+              'aria-label': tr('picker.path'),
+              onKeyDown: (event: { key: string; currentTarget: { value: string } }) => {
+                if (event.key !== 'Enter') return
+                const next = event.currentTarget.value.trim()
+                if (next !== '') props.onBrowse(next)
+              },
+            }),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'drea-btn drea-path-roots',
+                title: tr('picker.switchRoot'),
+                'aria-expanded': rootsOpen,
+                onClick: () => setRootsOpen(open => !open),
+                disabled: roots === null,
+              },
+              '⇅',
+            ),
+            rootsOpen && roots !== null
+              ? h(
+                  'div',
+                  { className: 'drea-root-menu', role: 'menu' },
+                  ...roots.drives.map(entry =>
+                    h(
+                      'button',
+                      {
+                        key: entry.path,
+                        type: 'button',
+                        className: 'drea-menu-item',
+                        onClick: () => {
+                          setRootsOpen(false)
+                          props.onBrowse(entry.path)
+                        },
+                      },
+                      entry.name,
+                    ),
+                  ),
+                  roots.desktop === null
+                    ? null
+                    : h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'drea-menu-item',
+                          onClick: () => {
+                            setRootsOpen(false)
+                            props.onBrowse(roots.desktop?.path ?? '')
+                          },
+                        },
+                        `🖥 ${roots.desktop.name}`,
+                      ),
+                )
+              : null,
+          ),
           view?.parent === null || view === null
             ? null
             : h(
@@ -1862,12 +1964,19 @@ export function workspaceNameOf(path: string): string {
   return cut === undefined || cut === '' ? trimmed : cut
 }
 
-/** Group conversations by their workspace folder, newest workspace first. */
+/** Group conversations by workspace, preserving explicit empty workspaces. */
 export function groupByWorkspace(
   items: ConversationSummary[],
+  workspaces: string[] = [],
 ): Array<{ workspace: string; name: string; items: ConversationSummary[] }> {
   const order: string[] = []
   const groups = new Map<string, ConversationSummary[]>()
+  for (const workspace of workspaces) {
+    const key = workspace.trim() === '' ? '未分组' : workspace
+    if (groups.has(key)) continue
+    groups.set(key, [])
+    order.push(key)
+  }
   for (const item of items) {
     const key = item.workspace === '' ? '未分组' : item.workspace
     if (!groups.has(key)) {

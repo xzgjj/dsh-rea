@@ -196,6 +196,21 @@ export const WORKBENCH_CSS = `
 .drea-ws-new:hover,
 .drea-ws-close:hover { background: var(--dsw-alias-bg-layer-2); }
 .drea-ws-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.drea-ws-newchat {
+  width: 100%;
+  min-height: 32px;
+  margin-top: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.drea-ws-newchat:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.drea-ws-newchat:disabled { opacity: 0.45; cursor: default; }
 .drea-ws-workspace { display: flex; flex-direction: column; gap: 3px; border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 8px; }
 .drea-ws-workspace-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 .drea-ws-workspace-value { font-size: 13px; font-weight: 600; word-break: break-all; line-height: 1.45; }
@@ -591,6 +606,23 @@ export const WORKBENCH_CSS = `
 .drea-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .drea-modal-title { margin: 0; font-size: 14px; font-weight: 600; }
 .drea-modal-path { display: flex; gap: 8px; align-items: center; }
+.drea-path-box { position: relative; flex: 1; min-width: 0; display: flex; gap: 6px; }
+.drea-path-box .drea-input { flex: 1; min-width: 0; }
+.drea-path-roots { width: 34px; flex: none; padding: 0; font-size: 14px; }
+.drea-root-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 2;
+  min-width: 160px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 10px 26px rgba(20, 20, 20, 0.14);
+}
 .drea-picker-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; }
 .drea-picker-row {
   display: flex;

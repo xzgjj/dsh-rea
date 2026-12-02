@@ -7,7 +7,7 @@
  */
 
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
-export const CONTRACT_VERSION = 4
+export const CONTRACT_VERSION = 5
 
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
@@ -244,11 +244,32 @@ export interface ChatHistoryView {
   title: string
   workspace: string
   workspaceName: string
+  /** Every workspace folder the rail should show, including empty ones. */
+  workspaces: string[]
   turns: StoredTurn[]
   updatedAt: number
   pinned: boolean
   archived: boolean
   conversations: ConversationSummary[]
+}
+
+/** `POST /rea/api/folder/pick` payload. */
+export interface PickFolderView {
+  /** Absolute folder selected in the operating-system dialog; null when canceled. */
+  path: string | null
+}
+
+/** One selectable root in the file picker (drive or desktop). */
+export interface DriveEntry {
+  name: string
+  path: string
+  kind: 'drive' | 'desktop'
+}
+
+/** `GET /rea/api/drives` payload. */
+export interface DriveListView {
+  drives: DriveEntry[]
+  desktop: DriveEntry | null
 }
 
 /** One entry in a directory listing. */

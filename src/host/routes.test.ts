@@ -27,6 +27,7 @@ function historyView() {
     title: '新对话',
     workspace: '未分组',
     workspaceName: '未分组',
+    workspaces: [],
     turns: [],
     updatedAt: 0,
     pinned: false,
@@ -72,6 +73,7 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
     history: {
       read: vi.fn(async () => historyView()),
       create: vi.fn(async () => historyView()),
+      addWorkspace: vi.fn(async () => historyView()),
       append: vi.fn(async () => ({
         conversationId: 'c-1',
         turns: [],
@@ -95,6 +97,8 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
     },
     searchGit: vi.fn(async (dir: string) => ({ dir, hits: [], truncated: false })),
     listDir: vi.fn(async (dir: string) => ({ dir, parent: null, entries: [], truncated: false })),
+    listDrives: vi.fn(async () => ({ drives: [], desktop: null })),
+    pickFolder: vi.fn(async () => null),
     maxJobs: 2,
     ...overrides,
   }
@@ -115,9 +119,33 @@ describe('handleApi', () => {
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
-    expect(body.data.contractVersion).toBe(4)
+    expect(body.data.contractVersion).toBe(5)
     expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
+  })
+
+  it('lists picker roots and returns a native folder selection', async () => {
+    const d = deps({
+      listDrives: vi.fn(async () => ({
+        drives: [{ name: 'C:', path: 'C:\\', kind: 'drive' as const }],
+        desktop: { name: '桌面', path: 'C:\\Users\\me\\Desktop', kind: 'desktop' as const },
+      })),
+      pickFolder: vi.fn(async (defaultPath?: string) => (defaultPath === undefined ? null : `D:\\picked`)),
+    })
+    const roots = await handleApi({ method: 'GET', url: '/rea/api/drives' }, d)
+    expect(roots.status).toBe(200)
+    expect((roots.body as { data: { drives: unknown[] } }).data.drives).toHaveLength(1)
+
+    const canceled = await handleApi({ method: 'POST', url: '/rea/api/folder/pick', body: {} }, d)
+    expect(canceled.status).toBe(200)
+    expect(canceled.body).toEqual({ ok: true, data: { path: null } })
+
+    const picked = await handleApi(
+      { method: 'POST', url: '/rea/api/folder/pick', body: { defaultPath: 'D:\\samples' } },
+      d,
+    )
+    expect(picked.body).toEqual({ ok: true, data: { path: 'D:\\picked' } })
+    expect(d.pickFolder).toHaveBeenCalledWith('D:\\samples')
   })
 
   it('manages conversation metadata, workspaces and search', async () => {
@@ -146,6 +174,13 @@ describe('handleApi', () => {
     const removed = await handleApi({ method: 'DELETE', url: '/rea/api/chat/conversation?id=c-1' }, d)
     expect(removed.status).toBe(200)
     expect(d.history.remove).toHaveBeenCalledWith('c-1')
+
+    const added = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/workspace', body: { path: 'D:\\empty' } },
+      d,
+    )
+    expect(added.status).toBe(200)
+    expect(d.history.addWorkspace).toHaveBeenCalledWith('D:\\empty')
 
     const renamed = await handleApi(
       { method: 'PATCH', url: '/rea/api/chat/workspace', body: { path: 'D:\\samples', name: '样本' } },
