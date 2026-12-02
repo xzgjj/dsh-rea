@@ -142,6 +142,11 @@ function failure(error: unknown): ApiResponse {
   return { status: HTTP_STATUS[payload.code] ?? 500, body: { ok: false, error: payload } }
 }
 
+/** HTTP status for an error at any boundary, including the carrier fallback. */
+export function statusForError(error: unknown): number {
+  return HTTP_STATUS[errorPayload(error).code] ?? 500
+}
+
 function errorPayload(error: unknown): { code: string; message: string; details?: Record<string, unknown> } {
   if (error instanceof ReaError) return error.toPayload()
   return {
@@ -379,6 +384,13 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
         reaScript: runtime.reaScript,
       })
     }
+    // Only an explicit Ghidra request can be blocked here: the default provider
+    // is chosen by REA, so a missing Ghidra install must not reject every job.
+    if (jobRequest.provider === 'ghidra' && !runtime.ghidraPresent) {
+      throw new ReaError(ERROR_CODES.ENGINE_MISSING, 'the requested Ghidra engine is not configured', {
+        ghidraPath: runtime.ghidraPath,
+      })
+    }
 
     const view = deps.jobs.start(jobRequest)
     return { status: 202, body: { ok: true, data: view } }
@@ -496,6 +508,7 @@ async function* streamTurn(
   signal: AbortSignal,
 ): AsyncGenerator<string> {
   const queue: string[] = []
+  let head = 0
   let wake: (() => void) | null = null
   let finished = false
 
@@ -523,13 +536,19 @@ async function* streamTurn(
       resume?.()
     })
 
-  while (!finished || queue.length > 0) {
-    if (queue.length === 0) {
+  while (!finished || head < queue.length) {
+    if (head >= queue.length) {
+      queue.length = 0
+      head = 0
       await new Promise<void>(resolve => {
         wake = resolve
       })
     }
-    while (queue.length > 0) yield queue.shift() as string
+    while (head < queue.length) yield queue[head++] as string
+    if (head >= queue.length) {
+      queue.length = 0
+      head = 0
+    }
   }
   await task
 }

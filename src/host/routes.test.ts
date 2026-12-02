@@ -309,6 +309,19 @@ describe('handleApi', () => {
     expect(missingRea.status).toBe(503)
   })
 
+  it('returns ENGINE_MISSING when Ghidra is explicitly requested but absent', async () => {
+    const response = await handleApi(
+      {
+        method: 'POST',
+        url: '/rea/api/jobs',
+        body: { kind: 'decompile', target: 'D:/a.exe', selector: 'main', provider: 'ghidra' },
+      },
+      deps({ runtime: async () => ({ ...runtime, ghidraPresent: false }) }),
+    )
+    expect(response.status).toBe(503)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.ENGINE_MISSING)
+  })
+
   it('starts a job for a valid request', async () => {
     const routeDeps = deps()
     const response = await handleApi(

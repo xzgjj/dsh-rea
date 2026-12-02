@@ -48,7 +48,7 @@ import {
 import { isTrustedApiRequest } from './request-trust.js'
 import { probeRuntime } from './runtime.js'
 import { asSubagentService, interruptSubagent, listSubagents } from './subagents.js'
-import { handleApi, type RouteDeps } from './routes.js'
+import { handleApi, statusForError, type RouteDeps } from './routes.js'
 
 /** Services this plugin needs before `apply` runs. */
 export const inject = ['webServer']
@@ -249,6 +249,7 @@ function createHandler(
       })
       return
     }
+    let removeClose: (() => void) | undefined
     try {
       const isImport = (req.url ?? '').startsWith('/rea/api/files/import')
       const body = await readJsonBody(req, isImport ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES)
@@ -257,6 +258,7 @@ function createHandler(
         if (!res.writableEnded) controller.abort()
       }
       req.on('close', onClose)
+      removeClose = () => req.off('close', onClose)
       const response = await handleApi(
         {
           method: req.method ?? 'GET',
@@ -271,7 +273,7 @@ function createHandler(
         return
       }
       writeJson(res, response.status, response.body)
-      req.off('close', onClose)
+      removeClose()
     } catch (error) {
       const payload =
         error instanceof ReaError
@@ -287,7 +289,9 @@ function createHandler(
         req.resume()
         return
       }
-      writeJson(res, error instanceof ReaError ? 400 : 500, { ok: false, error: payload })
+      writeJson(res, statusForError(error), { ok: false, error: payload })
+    } finally {
+      removeClose?.()
     }
   }
 }
@@ -358,6 +362,8 @@ async function writeSse(
       res.write(frame)
     }
   } finally {
+    // Let the async generator run its own finally instead of waiting for GC.
+    await (frames as AsyncGenerator<string>).return?.(undefined)
     if (!res.writableEnded) res.end()
     req.off('close', onClose)
   }
