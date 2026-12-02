@@ -4,9 +4,9 @@
 
 # dsh-rea
 
-### 把 REA 逆向工程能力接进 DeepSeek Harness 的整页工作台
+###  REA 逆向工程能力 梳理成DeepSeek Harness 插件
 
-看中一个功能，想知道它怎么实现？从二进制、安装包到运行时行为，在工作台里选目标、点运行、看证据。
+从二进制、安装包到运行时行为，在工作台里选目标、点运行、看证据。从而逆向；并且工作台的流程比mcp与直接命名更可控有效并且还能依据情况对插件进行调整
 
 [![DeepSeek Harness plugin](https://img.shields.io/badge/DeepSeek%20Harness-plugin-4493F8?style=flat-square)](https://github.com/deepseek-ai)
 [![REA](https://img.shields.io/badge/REA-v7-000000?style=flat-square)](https://rea.tools/)
@@ -21,45 +21,33 @@
 </div>
 
 > [!IMPORTANT]
-> 本仓库是 **DeepSeek Harness（DSH）的第三方插件**，不是 REA 官方产品。
+> 本仓库是 **DeepSeek Harness（DSH）的第三方插件**，
 > 逆向分析能力来自 [REA](https://rea.tools/)（`rea-agents` npm 包）；本插件负责页面、任务编排、状态诊断与对话工作台。
 
-DSH 里原本只有一个通用对话入口。面对逆向工程这类“长任务 + 多工具 + 多证据”的场景，纯聊天既看不到引擎状态，也不方便反复指定目标、选择和操作。`dsh-rea` 把 REA 的 MCP 工具和 CLI 封进一个三页签工作台：**对话、轨迹、统计**，并在右侧常驻分析设置。
+
 
 分析全部在本机执行。每条结论都尽量带证据与边界说明，不把“推断”包装成“已证实”。
 
 ## 功能
 
-### v8.1 工作台
+###工作台
 
 - **整页工作台**：左栏「REA 工作台」打开，而不是弹窗或侧边抽屉。
-- **对话页**：左侧对话流 + 右侧约 22% 分析设置（目标路径、操作、引擎），底部固定「运行」；运行摘要在输入框下方，显示轮次、步数、tok/s、token、缓存与上下文。
+- **对话页**：流式对话；符合大家使用习惯
 - **轨迹页**：按角色着色的时间轴，工具调用、助手回复、上下文注入分列，不混在聊天气泡里。
-- **统计页**：右侧 27% 子代理栏，展示子智能体状态、token 与耗时；无数据只显示「暂无子代理。」，轮询失败保留上一次快照。
-- **运行过程折叠**：工具回合开始时自动展开「正在执行 · N 条过程」，结束后折叠为「已完成，用时 X 秒 · N 条过程 · 上下文 · 工具」。整页重载后仍保持折叠。
+
 - **契约自愈**：页面每 5 秒以 `cache: 'no-store'` 轮询 `/rea/api/status`；Host 重载后顶部契约告警自动消失。
 
-### v8.1 对话体验
+### 对话体验
 
-- **回答按 Markdown 渲染**：段落、二至四级标题、有序/无序列表、引用、围栏代码、加粗、行内代码与链接。不再把 `**加粗**` 和 `## 标题` 压成纯文本。
-- **系统提示要求结构化输出**：先给结论，再分短段落；关键数字加粗，并列项用列表；仍禁止输出 Markdown 表格。
-- **整页拖拽文件**：任意文件类型（含 `.exe`）拖到工作台即可加入对话，不限于图片。
+工作和问答皆可是最小循环的agent
 
-## 拖拽文件
 
-把文件从资源管理器拖到工作台任意位置，会出现「松开即可加入对话」浮层。松开后：
-
-1. 页面读取文件字节，调用 `POST /rea/api/files/import`；
-2. Host 把副本写入 `<dataDir>/imports/drea-<timestamp>-<name>`；
-3. Host 返回绝对路径，composer 自动插入 `@<path>`（含空格时写成 `@"<path>"`）；
-4. Agent 在后续回合可直接把该路径交给 REA 工具，或用自身工具读取。
 
 细节与边界：
 
 - **类型**：不限制扩展名。DSH Harness 原生拖拽只接受 `image/png`、`image/jpeg`、`image/webp`、`image/gif`；本插件接受任意类型，是它的超集。`.exe` 已验证字节一致（12.3 MiB 的 `micro.exe` 导入前后 SHA-256 相同）。
 - **大小**：单文件 ≤ **64 MiB**；导入接口请求体 ≤ 96 MiB（base64 编码后约 86 MiB）。
-- **为什么落盘**：DSH 渲染进程没有暴露 Electron `File.path`、`window.webUtils` 或 `window.require`，页面拿不到原生拖入文件的绝对路径。字节回传本机 Host 再落盘，是唯一不依赖外部上传、又能让 Agent 拿到真实路径的做法。
-- **不是上传**：文件只写到本机 `imports/`，不出网。
 - **运行中拒收**：`busy`、`sending`、`stopping` 时不接收拖拽，避免把文件塞进正在跑的回合。
 - **清理**：`imports/` 下的副本不会自动删除；不需要时手动清理即可。
 
@@ -189,20 +177,7 @@ Markdown 渲染只影响之后的新回答；已经以纯文本持久化的历�
 **支持哪些平台？**
 Host 半是 Node，理论上跨平台；当前默认配置与实机验收以 Windows 为主。macOS/Linux 需自行调整引擎路径与可执行文件名。
 
-## 文档
 
-- [接口契约](docs/CONTRACT.md)
-- [工作台设计](docs/WORKBENCH-DESIGN.md)
-- [对话交互](docs/WORKBENCH-CHAT-UX.md)
-- [Agent 设计](docs/AGENT-DESIGN.md)
-- [架构与工程规范](docs/ARCHITECTURE.md)
-- [版本管理与 REA 适配](docs/COMPAT.md)
-- [CLI](docs/CLI.md)
-- [快照与恢复](docs/SNAPSHOT.md)
-- [回滚](docs/ROLLBACK.md)
-- [测试](docs/testing.md)
-- [v8.1 规格](docs/SPEC-v8.1.md)
-- [交接文档](docs/HANDOFF.md)
 
 ## 致谢与许可
 
