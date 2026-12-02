@@ -21,7 +21,8 @@
    对话框；Esc 取消后进程退出。证明 `ctx.directoryPicker` native 分支可用，不再复现
    `the operating-system folder dialog is only available in the desktop Host`。
 
-结论：通过。剩余项：桌面 Electron 实例尚未重启到 v6，需重启后点击一次。
+结论：通过。桌面实例已重启到 `contractVersion=6`，并在桌面 Host 的 `POST /rea/api/folder/pick`
+实测弹出 `Select Workspace Directory`，取消后正常返回。
 
 ## Review 2 — Client 交互与可访问性
 

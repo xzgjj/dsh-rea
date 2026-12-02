@@ -175,8 +175,9 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 7. CLI 行为未变；`docs/CLI.md` 的命令、参数与示例仍需 owner 逐项确认后冻结。
 8. 联网搜索复用 360 公开结果页；它不保证 SLA，结果可能含噪音，Agent 被要求用
    `rea_web_fetch` 打开权威原文核对并在回答中附 URL。无 key 的 Google/Bing/DDG 在当前网络不可用。
-9. 桌面实例在 v6 代码落盘后仍需重启 DSH 桌面应用或重载 Host 才能加载 `contractVersion=6`；3081
-   临时实例已按 v6 验证，原生文件夹对话框由 `ctx.directoryPicker` 弹窗实测，桌面实例点击仍需复验。
+9. 桌面实例已于 2026-12-02 重启加载 `contractVersion=6`（本次随机端口 62206，下次以实际为准）；
+   `POST /rea/api/folder/pick` 在桌面 Host 实测弹出 `Select Workspace Directory`，取消后正常返回。
+   若再改 Host，仍需同样重启或重载后再验收。
 10. agent-scoped 工具依赖 `agentCtx.tools.register`；若安装版 Harness 不暴露 tools，Agent 仍可运行，
     只是没有联网工具（注册失败被隔离，不影响创建会话）。
 
