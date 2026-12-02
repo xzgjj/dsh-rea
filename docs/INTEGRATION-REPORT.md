@@ -196,3 +196,16 @@ Host 路由前缀、MCP `serverName`、`CONTRACT_VERSION`。Harness 侧看到的
 - `checkPublicUrl('http://[::ffff:127.0.0.1]:3000/')` 返回私网错误；fetch 工具在请求前返回
   `{"error":"loopback and private-network URLs are not allowed"}`。
 - 本地 127.0.0.1 服务实测 `fetch` 原可返回 200 SECRET，修复后该 URL 在工具层被拒绝。
+
+## 10. stage-15 后续（CLI 下沉与冻结）
+
+- `docs/AUDIT-*` 与 `AUDIT-STANDARD.md` 仅保留在本机工作目录，不进 git、不进远端；
+  `stage-14` 的 15 个提交经历史重写清除这些路径后已推送，远端 `origin/stage-14` 校验无
+  `docs/AUDIT` 文件。
+- 新增 `src/host/analysis.ts`：`prepareJob` 统一 target → selector → runtime → 显式引擎检查，
+  `POST /rea/api/jobs` 与 `dsh-rea analyze` 共用；CLI 只负责退出码与文本。
+- CLI 冻结口径见 `docs/CLI.md` §9：入口、`--json` 布尔、退出码 0–5、`verify` 包根、
+  `Content-Type` 缺省放行、配置优先级；不新增 `--root`。
+- 验证：43 文件 / 305 例通过 + build + verify 38 项 ok；缺目标实测退出 4。
+- `stage-15` 两个本地提交：`refactor(cli): share analysis preparation with the host`、
+  `docs: freeze the CLI contract and describe the shared analysis path`；未 push。
