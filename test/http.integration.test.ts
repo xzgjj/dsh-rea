@@ -1,5 +1,9 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -111,11 +115,33 @@ describe('HTTP carrier', () => {
     const status = await send({ method: 'GET', path: '/rea/api/status' })
     expect(status.status).toBe(200)
     const payload = JSON.parse(status.body) as { data: { contractVersion: number } }
-    expect(payload.data.contractVersion).toBe(3)
+    expect(payload.data.contractVersion).toBe(4)
 
     const jobs = await send({ method: 'GET', path: '/rea/api/jobs' })
     expect(jobs.status).toBe(200)
   })
+
+  it('searches a real Git repository through the route', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-rea-git-'))
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: dir })
+      writeFileSync(join(dir, 'note.txt'), 'needle line\nother line\n', 'utf8')
+      execFileSync('git', ['add', 'note.txt'], { cwd: dir })
+      const reply = await send({
+        method: 'GET',
+        path: `/rea/api/git/search?dir=${encodeURIComponent(dir)}&q=needle`,
+      })
+      expect(reply.status).toBe(200)
+      const payload = JSON.parse(reply.body) as {
+        data: { hits: Array<{ path: string; line: number }> }
+      }
+      expect(payload.data.hits[0]?.path.endsWith('note.txt')).toBe(true)
+      expect(payload.data.hits[0]?.line).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 
   it('returns 405 for a wrong method and 404 for an unknown route', async () => {
     expect((await send({ method: 'DELETE', path: '/rea/api/status' })).status).toBe(405)

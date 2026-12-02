@@ -1,4 +1,4 @@
-﻿import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ERROR_CODES, ReaError, type CatalogView, type RuntimeInfo } from '../shared/contract.js'
 import { handleApi, type RouteDeps } from './routes.js'
@@ -20,6 +20,21 @@ const runtime: RuntimeInfo = {
 }
 
 const catalog: CatalogView = { generatedFor: 'test', families: [] }
+
+function historyView() {
+  return {
+    conversationId: 'c-1',
+    title: '新对话',
+    workspace: '未分组',
+    workspaceName: '未分组',
+    turns: [],
+    updatedAt: 0,
+    pinned: false,
+    archived: false,
+    conversations: [],
+  }
+}
+
 
 function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
   return {
@@ -55,36 +70,30 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
       return { reply: 'ok', ops: [] }
     }),
     history: {
-      read: vi.fn(async () => ({
-        conversationId: 'c-1',
-        title: '新对话',
-        workspace: '未分组',
-        turns: [],
-        updatedAt: 0,
-        conversations: [],
-      })),
-      create: vi.fn(async () => ({
-        conversationId: 'c-1',
-        title: '新对话',
-        workspace: '未分组',
-        turns: [],
-        updatedAt: 0,
-        conversations: [],
-      })),
+      read: vi.fn(async () => historyView()),
+      create: vi.fn(async () => historyView()),
       append: vi.fn(async () => ({
         conversationId: 'c-1',
         turns: [],
-        conversation: { id: 'c-1', title: '新对话', workspace: '未分组', updatedAt: 0, turnCount: 0 },
+        conversation: {
+          id: 'c-1',
+          title: '新对话',
+          workspace: '未分组',
+          workspaceName: '未分组',
+          updatedAt: 0,
+          turnCount: 0,
+          pinned: false,
+          archived: false,
+        },
       })),
-      clear: vi.fn(async () => ({
-        conversationId: 'c-1',
-        title: '新对话',
-        workspace: '未分组',
-        turns: [],
-        updatedAt: 0,
-        conversations: [],
-      })),
+      clear: vi.fn(async () => historyView()),
+      update: vi.fn(async () => historyView()),
+      remove: vi.fn(async () => historyView()),
+      renameWorkspace: vi.fn(async () => historyView()),
+      removeWorkspace: vi.fn(async () => historyView()),
+      search: vi.fn(async () => []),
     },
+    searchGit: vi.fn(async (dir: string) => ({ dir, hits: [], truncated: false })),
     listDir: vi.fn(async (dir: string) => ({ dir, parent: null, entries: [], truncated: false })),
     maxJobs: 2,
     ...overrides,
@@ -106,10 +115,64 @@ describe('handleApi', () => {
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
-    expect(body.data.contractVersion).toBe(3)
+    expect(body.data.contractVersion).toBe(4)
     expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })
+
+  it('manages conversation metadata, workspaces and search', async () => {
+    const d = deps()
+    const patched = await handleApi(
+      {
+        method: 'PATCH',
+        url: '/rea/api/chat/conversation',
+        body: { id: 'c-1', title: '固定', pinned: true, archived: false },
+      },
+      d,
+    )
+    expect(patched.status).toBe(200)
+    expect(d.history.update).toHaveBeenCalledWith('c-1', {
+      title: '固定',
+      pinned: true,
+      archived: false,
+    })
+
+    const missingId = await handleApi(
+      { method: 'PATCH', url: '/rea/api/chat/conversation', body: { title: 'x' } },
+      d,
+    )
+    expect(missingId.status).toBe(400)
+
+    const removed = await handleApi({ method: 'DELETE', url: '/rea/api/chat/conversation?id=c-1' }, d)
+    expect(removed.status).toBe(200)
+    expect(d.history.remove).toHaveBeenCalledWith('c-1')
+
+    const renamed = await handleApi(
+      { method: 'PATCH', url: '/rea/api/chat/workspace', body: { path: 'D:\\samples', name: '样本' } },
+      d,
+    )
+    expect(renamed.status).toBe(200)
+    expect(d.history.renameWorkspace).toHaveBeenCalledWith('D:\\samples', '样本')
+
+    const dropped = await handleApi(
+      { method: 'DELETE', url: '/rea/api/chat/workspace?path=D%3A%5Csamples' },
+      d,
+    )
+    expect(dropped.status).toBe(200)
+    expect(d.history.removeWorkspace).toHaveBeenCalledWith('D:\\samples')
+
+    const hits = await handleApi({ method: 'GET', url: '/rea/api/chat/search?q=needle' }, d)
+    expect(hits.status).toBe(200)
+    expect(d.history.search).toHaveBeenCalledWith('needle')
+
+    const git = await handleApi(
+      { method: 'GET', url: '/rea/api/git/search?dir=D%3A%5Csamples&q=needle' },
+      d,
+    )
+    expect(git.status).toBe(200)
+    expect(d.searchGit).toHaveBeenCalledWith('D:\\samples', 'needle')
+  })
+
 
   it('returns 404 for unknown routes and 405 for a wrong method', async () => {
     const missing = await handleApi({ method: 'GET', url: '/rea/api/nope' }, deps())

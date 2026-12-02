@@ -11,7 +11,8 @@
     "chat": "Conversation",
     "jobs": "Recent jobs",
     "engines": "Engines & runtime",
-    "catalog": "Tools"
+    "catalog": "Tools",
+    "models": "Model assistant"
   },
   "status": {
     "title": "Status",
@@ -117,11 +118,25 @@
     "model": "Model",
     "save": "Use this model",
     "useDefault": "Follow Harness default",
-    "default": "Default model"
+    "default": "Default model",
+    "active": "In use",
+    "unavailable": "The Host did not return a model catalog.",
+    "saved": "Saved for this browser.",
+    "followDefault": "Following the Harness default.",
+    "pageHint": "This route is sent with every message from this page; choose “Follow Harness default” to clear it."
   },
   "mention": {
     "title": "Reference a file",
     "empty": "No files in this folder. Type a path or browse."
+  },
+  "search": {
+    "placeholder": "Search conversations or Git…",
+    "chat": "Conversations",
+    "git": "Git",
+    "searching": "Searching…",
+    "empty": "No conversation matches.",
+    "gitEmpty": "No Git matches.",
+    "noWorkspace": "Open a conversation filed under a folder before searching Git."
   },
   "picker": {
     "title": "Select a target file",
@@ -144,7 +159,22 @@
     "plan": "Plan",
     "planDesc": "Only plan, do not run",
     "toolDesc": "Insert this REA operation",
-    "planPreview": "Plan only: {kind} · {target} · selector {selector}"
+    "planPreview": "Plan only: {kind} · {target} · selector {selector}",
+    "rename": "Rename",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "delete": "Delete",
+    "deleteWorkspace": "Delete workspace",
+    "deleteConversation": "Delete conversation",
+    "renameWorkspace": "Rename workspace",
+    "renameConversation": "Rename conversation",
+    "confirmDelete": "Confirm delete",
+    "cancel": "Cancel",
+    "save": "Save",
+    "deleteWorkspaceHint": "Remove “{name}” and all its conversations from this rail? The folder on disk is untouched.",
+    "deleteConversationHint": "Delete “{title}” permanently? Its transcript cannot be recovered."
   },
   "errors": {
     "title": "Diagnostics",

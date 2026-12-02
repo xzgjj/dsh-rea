@@ -29,7 +29,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 31 文件 / 175 用例
+npm run test        # vitest run，当前 31 文件 / 182 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci          # 以上四步串联，提交前必跑
@@ -42,13 +42,14 @@ npm run ci          # 以上四步串联，提交前必跑
 1. `npm run ci` 全绿；`git status` 只含预期改动。
 2. 真实模型：在对话页发一条消息，观察到 `delta` 逐字出现、完成后草稿转为正式轮次。
 3. 持久化：刷新页面后同一对话仍在；切换工作区会话后内容独立；`DELETE /rea/api/chat/history` 后清空。
-4. 文件选择：`/` 菜单「文件」或右栏「选择」打开目录，可输入绝对路径回车跳转，选中文件回填目标。
-5. 工作区栏：默认折叠为 38px，点按钮展开约 236px，对话仍占主要宽度；会话按文件夹分组。
-6. `@` 引用：在 composer 输入 `@ls` 弹文件列表，点击后把 `@路径` 插入消息；「文件」按钮走同一选择器。
-7. 模型助手：在「当前目录」旁打开弹窗，提供方/模型列表来自 Host；选择后本轮对话使用该路由。
-8. 真实 exe：对 `C:\msys64\usr\bin\ls.exe` 跑「概览」，状态到 `succeeded`，结果卡显示时长与文本。
-9. 官方启停：插件页开关停用后 8s 内 `/rea/api/status` 404、左栏入口消失；启用后恢复 200 并挂回。
-10. 截图留档到 `.e2e/`（gitignore），交付说明附路径。
+4. 文件选择：右栏「选择」打开目录，可输入绝对路径回车跳转，选中文件回填目标。
+5. 工作区：页签行左侧 `☰ 工作区` 打开覆盖式抽屉，对话宽度不变；文件夹名为 basename；右键文件夹可重命名/移除，右键会话可置顶/重命名/归档/删除。
+6. `@` 引用：在 composer 输入 `@ls` 弹文件列表，点击后把 `@路径` 插入消息。
+7. 模型助手：页签「工具目录」右侧的「模型助手」页显示 Host 模型目录，可保存单轮路由或跟随默认。
+8. 搜索：抽屉内「对话」可搜标题与正文；「Git」在当前文件夹执行 `git grep` 并显示文件:行。
+9. 真实 exe：对 `D:\dsh\plugins\dsh-rea\node_modules\@esbuild\win32-x64\esbuild.exe` 跑「概览」，状态到 `succeeded`，结果卡显示时长与文本。
+10. 官方启停：插件页开关停用后 8s 内 `/rea/api/status` 404、左栏入口消失；启用后恢复 200 并挂回。
+11. 截图留档到 `.e2e/`（gitignore），交付说明附路径。
 
 已知环境约束：REA 的 Windows 原生自检要求调用进程拥有普通用户令牌。在受限/沙箱终端里
 `rea doctor` 会报 `windows-native-authority-unavailable`（protected DACL 拒绝访问），
@@ -56,11 +57,11 @@ npm run ci          # 以上四步串联，提交前必跑
 
 ## 5. 覆盖基线
 
-- 路由与错误映射：`routes.test.ts` 21 例；契约/结果/命令：`contract/result/commands` 共 22 例。
-- 持久化：`history.test.ts` 10 例；流式解析：`reply-stream.test.ts` 7 例。
-- Client：`components.test.ts` 6 例（终态、`@` 解析、workspace 推断、分组）。
+- 路由与错误映射：`routes.test.ts` 22 例；契约/结果/命令：`contract/result/commands` 共 22 例。
+- 持久化：`history.test.ts` 15 例；流式解析：`reply-stream.test.ts` 7 例。
+- Client：`components.test.ts` 6 例（终态、`@` 解析、workspace 推断、分组、basename 显示）。
 - 真实子进程：`exec.integration.test.ts` 5 例（含超时杀进程树、取消）。
 - MCP：`mcp-mount.test.ts` 8 例（含 generation 防重复挂载、卸载竞态）。
-- HTTP carrier：`http.integration.test.ts` 5 例（含 Origin/信任栅栏）。
+- HTTP carrier：`http.integration.test.ts` 6 例（含 Origin/信任栅栏、真实 Git 仓库搜索）。
 
 新增用例后同步更新本节的数字与文件清单。

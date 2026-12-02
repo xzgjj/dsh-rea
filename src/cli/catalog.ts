@@ -75,7 +75,15 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
     timer.unref?.()
 
     const send = (message: Record<string, unknown>): void => {
-      child.stdin?.write(`${JSON.stringify(message)}\n`)
+      // A timeout may close stdin while the async handshake is still settling;
+      // dropping a late frame is expected and must not surface as an error.
+      const stdin = child.stdin
+      if (stdin === null || stdin.destroyed || !stdin.writable) return
+      try {
+        stdin.write(`${JSON.stringify(message)}\n`)
+      } catch {
+        /* the child ended between the guard and the write */
+      }
     }
 
     const request = (id: number, method: string, params: unknown): Promise<RpcMessage> =>
@@ -101,6 +109,9 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       if (stderr.length < 64 * 1024) stderr += chunk.toString('utf8')
+    })
+    child.stdin?.on('error', () => {
+      /* a closed stdin during cancellation is already reported by the caller */
     })
     child.on('close', code => {
       if (settled) return

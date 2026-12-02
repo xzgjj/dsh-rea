@@ -3,8 +3,8 @@
  *
  * The Host owns the transcripts: the page reloads them on mount, so a reload,
  * another tab, or the CLI all see the same conversations. Conversations are
- * grouped by workspace folder for the collapsible rail, which mirrors how
- * DeepSeek Harness files sessions under workspaces.
+ * grouped by workspace folder, and workspace display names can be renamed the
+ * way DeepSeek Harness names a workspace.
  *
  * Storage is one JSON file replaced atomically (`.tmp` + rename) and every
  * mutation runs through a single queue, matching `dsh-media-desk`.
@@ -13,10 +13,11 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import type {
   ChatHistoryView,
+  ConversationSearchHit,
   ConversationSummary,
   StoredTurn,
 } from '../shared/contract.js'
@@ -39,19 +40,25 @@ export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
 /** A turn without the fields the store assigns. */
 export type TurnInput = Omit<StoredTurn, 'id' | 'at'>
 
+/** One full-text match inside a conversation. */
+export type { ConversationSearchHit }
+
 interface ConversationRecord {
   id: string
   title: string
   workspace: string
   createdAt: number
   updatedAt: number
+  pinned: boolean
+  archived: boolean
   turns: StoredTurn[]
 }
 
-interface StateFileV2 {
-  version: 2
+interface StateFileV3 {
+  version: 3
   activeId: string
   conversations: ConversationRecord[]
+  workspaceNames: Record<string, string>
 }
 
 /** Result of appending one model turn. */
@@ -61,13 +68,21 @@ export interface AppendResult {
   conversation: ConversationSummary
 }
 
-const STATE_VERSION = 2
+/** Fields the rail can change without touching transcript content. */
+export interface ConversationPatch {
+  title?: string
+  pinned?: boolean
+  archived?: boolean
+}
+
+const STATE_VERSION = 3
 
 /** Single-writer conversation store backed by `<dataDir>/state.json`. */
 export class ConversationStore {
   private readonly file: string
   private readonly dir: string
   private conversations: ConversationRecord[] = []
+  private workspaceNames: Record<string, string> = {}
   private activeId = ''
   private loaded = false
   private queue: Promise<unknown> = Promise.resolve()
@@ -100,6 +115,8 @@ export class ConversationStore {
         workspace: workspace.trim() === '' ? UNGROUPED : workspace.trim().slice(0, 260),
         createdAt: now,
         updatedAt: now,
+        pinned: false,
+        archived: false,
         turns: [],
       }
       this.conversations.push(record)
@@ -132,7 +149,7 @@ export class ConversationStore {
       this.activeId = record.id
       this.prune()
       await this.persist()
-      return { conversationId: record.id, turns: stored, conversation: summarize(record) }
+      return { conversationId: record.id, turns: stored, conversation: this.summary(record) }
     })
   }
 
@@ -150,14 +167,131 @@ export class ConversationStore {
     })
   }
 
-  private pick(conversationId?: string): ConversationRecord {
-    const wanted = conversationId?.trim()
-    if (wanted !== undefined && wanted !== '') {
-      const found = this.conversations.find(record => record.id === wanted)
-      if (found !== undefined) {
-        this.activeId = found.id
-        return found
+  /**
+   * Rename, pin or archive one conversation.
+   *
+   * @param id - conversation id; missing ids are a no-op read of the active thread.
+   * @param patch - at least one field to update.
+   */
+  update(id: string, patch: ConversationPatch): Promise<ChatHistoryView> {
+    return this.serialize(async () => {
+      await this.load()
+      const record = this.find(id) ?? this.pick()
+      if (patch.title !== undefined) {
+        const title = patch.title.replace(/\s+/g, ' ').trim().slice(0, 80)
+        if (title !== '') record.title = title
       }
+      if (patch.pinned !== undefined) record.pinned = patch.pinned
+      if (patch.archived !== undefined) record.archived = patch.archived
+      record.updatedAt = Date.now()
+      this.activeId = record.id
+      await this.persist()
+      return this.view(record)
+    })
+  }
+
+  /** Permanently remove one conversation and make a neighbour active. */
+  remove(id: string): Promise<ChatHistoryView> {
+    return this.serialize(async () => {
+      await this.load()
+      const index = this.conversations.findIndex(record => record.id === id)
+      if (index >= 0) this.conversations.splice(index, 1)
+      if (this.activeId === id) this.activeId = ''
+      await this.persist()
+      return this.view(this.pick())
+    })
+  }
+
+  /**
+   * Rename a workspace's display name.
+   *
+   * @param path - folder path used as the grouping key.
+   * @param name - non-empty display name.
+   */
+  renameWorkspace(path: string, name: string): Promise<ChatHistoryView> {
+    return this.serialize(async () => {
+      await this.load()
+      const key = path.trim()
+      const title = name.replace(/\s+/g, ' ').trim().slice(0, 80)
+      if (key !== '' && title !== '') {
+        this.workspaceNames[key] = title
+      }
+      await this.persist()
+      return this.view(this.pick())
+    })
+  }
+
+  /**
+   * Remove a workspace from the rail together with its conversations.
+   *
+   * This is a logical delete: the folder on disk is never touched.
+   */
+  removeWorkspace(path: string): Promise<ChatHistoryView> {
+    return this.serialize(async () => {
+      await this.load()
+      const key = path.trim()
+      const removed = new Set(
+        this.conversations.filter(record => record.workspace === key).map(record => record.id),
+      )
+      this.conversations = this.conversations.filter(record => !removed.has(record.id))
+      delete this.workspaceNames[key]
+      if (removed.has(this.activeId)) this.activeId = ''
+      await this.persist()
+      return this.view(this.pick())
+    })
+  }
+
+  /** Full-text search over titles and turns, newest conversation first. */
+  search(query: string): Promise<ConversationSearchHit[]> {
+    return this.serialize(async () => {
+      await this.load()
+      const needle = query.trim().toLowerCase()
+      if (needle === '') return []
+      const hits: ConversationSearchHit[] = []
+      const ordered = [...this.conversations].sort((left, right) => right.updatedAt - left.updatedAt)
+      for (const record of ordered) {
+        const summary = this.summary(record)
+        const title = summary.title.toLowerCase()
+        if (title.includes(needle)) {
+          hits.push({
+            conversationId: summary.id,
+            title: summary.title,
+            workspaceName: summary.workspaceName,
+            role: 'assistant',
+            snippet: summary.title,
+            at: summary.updatedAt,
+          })
+        }
+        for (const turn of record.turns) {
+          const index = turn.text.toLowerCase().indexOf(needle)
+          if (index < 0) continue
+          const start = Math.max(0, index - 24)
+          hits.push({
+            conversationId: summary.id,
+            title: summary.title,
+            workspaceName: summary.workspaceName,
+            role: turn.role,
+            snippet: turn.text.slice(start, start + 120),
+            at: turn.at,
+          })
+          if (hits.length >= 60) return hits
+        }
+      }
+      return hits
+    })
+  }
+
+  private find(id: string): ConversationRecord | undefined {
+    const wanted = id.trim()
+    if (wanted === '') return undefined
+    return this.conversations.find(record => record.id === wanted)
+  }
+
+  private pick(conversationId?: string): ConversationRecord {
+    const found = this.find(conversationId ?? '')
+    if (found !== undefined) {
+      this.activeId = found.id
+      return found
     }
     const active = this.conversations.find(record => record.id === this.activeId)
     if (active !== undefined) return active
@@ -168,6 +302,8 @@ export class ConversationStore {
       workspace: UNGROUPED,
       createdAt: now,
       updatedAt: now,
+      pinned: false,
+      archived: false,
       turns: [],
     }
     this.conversations.push(record)
@@ -180,16 +316,40 @@ export class ConversationStore {
       conversationId: record.id,
       title: record.title,
       workspace: record.workspace,
+      workspaceName: this.nameOf(record.workspace),
       turns: [...record.turns],
       updatedAt: record.updatedAt,
+      pinned: record.pinned,
+      archived: record.archived,
       conversations: this.summaries(),
     }
   }
 
   private summaries(): ConversationSummary[] {
     return [...this.conversations]
-      .sort((left, right) => right.updatedAt - left.updatedAt)
-      .map(summarize)
+      .sort((left, right) => {
+        if (left.pinned !== right.pinned) return left.pinned ? -1 : 1
+        return right.updatedAt - left.updatedAt
+      })
+      .map(record => this.summary(record))
+  }
+
+  private summary(record: ConversationRecord): ConversationSummary {
+    return {
+      id: record.id,
+      title: record.title,
+      workspace: record.workspace,
+      workspaceName: this.nameOf(record.workspace),
+      updatedAt: record.updatedAt,
+      turnCount: record.turns.length,
+      pinned: record.pinned,
+      archived: record.archived,
+    }
+  }
+
+  private nameOf(workspace: string): string {
+    if (workspace === '' || workspace === UNGROUPED) return UNGROUPED
+    return this.workspaceNames[workspace] ?? basename(workspace)
   }
 
   private titleFor(record: ConversationRecord): string {
@@ -226,16 +386,23 @@ export class ConversationStore {
     this.loaded = true
     try {
       const raw = await readFile(this.file, 'utf8')
-      const parsed = JSON.parse(raw) as Partial<StateFileV2> & { turns?: unknown; updatedAt?: unknown }
+      const parsed = JSON.parse(raw) as Partial<StateFileV3> & {
+        turns?: unknown
+        updatedAt?: unknown
+        version?: number
+      }
       if (Array.isArray(parsed.conversations)) {
         this.conversations = parsed.conversations
           .filter(isConversation)
           .map(record => ({
             ...record,
             workspace: record.workspace.trim().slice(0, 260) || UNGROUPED,
+            pinned: record.pinned === true,
+            archived: record.archived === true,
             turns: record.turns.filter(isTurn).slice(-MAX_TURNS),
           }))
           .slice(-MAX_CONVERSATIONS)
+        this.workspaceNames = sanitizeNames(parsed.workspaceNames)
         this.activeId = typeof parsed.activeId === 'string' ? parsed.activeId : ''
       } else if (Array.isArray(parsed.turns)) {
         // v1: one implicit transcript becomes the first conversation.
@@ -246,6 +413,8 @@ export class ConversationStore {
           workspace: UNGROUPED,
           createdAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
           updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+          pinned: false,
+          archived: false,
           turns,
         }
         this.conversations = [record]
@@ -255,6 +424,7 @@ export class ConversationStore {
       // Missing or unreadable state starts empty; the page shows an empty
       // conversation rather than an error banner.
       this.conversations = []
+      this.workspaceNames = {}
       this.activeId = ''
     }
     if (this.conversations.length === 0) this.pick()
@@ -262,10 +432,11 @@ export class ConversationStore {
 
   private async persist(): Promise<void> {
     await mkdir(this.dir, { recursive: true })
-    const state: StateFileV2 = {
+    const state: StateFileV3 = {
       version: STATE_VERSION,
       activeId: this.activeId,
       conversations: this.conversations,
+      workspaceNames: this.workspaceNames,
     }
     const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`
     await writeFile(tmp, JSON.stringify(state), 'utf8')
@@ -273,14 +444,15 @@ export class ConversationStore {
   }
 }
 
-function summarize(record: ConversationRecord): ConversationSummary {
-  return {
-    id: record.id,
-    title: record.title,
-    workspace: record.workspace,
-    updatedAt: record.updatedAt,
-    turnCount: record.turns.length,
+function sanitizeNames(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const names: Record<string, string> = {}
+  for (const [key, name] of Object.entries(value)) {
+    if (typeof name !== 'string') continue
+    const title = name.replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (title !== '') names[key.trim().slice(0, 260)] = title
   }
+  return names
 }
 
 /** Folder of the first `target` mentioned by a model plan. */

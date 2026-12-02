@@ -92,6 +92,61 @@ describe('ConversationStore', () => {
     expect(view.conversations.find(item => item.id === second.conversationId)?.title).toBe('second')
   })
 
+  it('shows a workspace by its folder name and renames it', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\samples')
+    await store.append([{ role: 'user', text: 'first' }], first.conversationId)
+    const view = await store.renameWorkspace('D:\\samples', '样本目录')
+    const sample = view.conversations.find(item => item.workspace === 'D:\\samples')
+    expect(sample?.workspaceName).toBe('样本目录')
+  })
+
+  it('pins a conversation to the front and archives it on request', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\samples')
+    await store.append([{ role: 'user', text: 'first' }], first.conversationId)
+    const second = await store.create('D:\\tools')
+    await store.append([{ role: 'user', text: 'second' }], second.conversationId)
+
+    const pinned = await store.update(first.conversationId, { pinned: true, title: '固定' })
+    expect(pinned.title).toBe('固定')
+    expect(pinned.conversations[0]?.id).toBe(first.conversationId)
+
+    const archived = await store.update(second.conversationId, { archived: true })
+    expect(archived.conversations.find(item => item.id === second.conversationId)?.archived).toBe(true)
+  })
+
+  it('removes a conversation and falls back to a neighbour', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\samples')
+    await store.append([{ role: 'user', text: 'first' }], first.conversationId)
+    const second = await store.create('D:\\tools')
+    await store.append([{ role: 'user', text: 'second' }], second.conversationId)
+
+    const view = await store.remove(second.conversationId)
+    expect(view.conversations.map(item => item.id)).not.toContain(second.conversationId)
+    expect(view.conversationId).toBe(view.conversations[0]?.id)
+  })
+
+  it('removes a workspace and its conversations without touching the folder', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\samples')
+    await store.append([{ role: 'user', text: 'first' }], first.conversationId)
+    const view = await store.removeWorkspace('D:\\samples')
+    expect(view.conversations.some(item => item.workspace === 'D:\\samples')).toBe(false)
+  })
+
+  it('searches titles and turn text across conversations', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\samples')
+    await store.append([{ role: 'user', text: 'needle here' }], first.conversationId)
+    const hits = await store.search('needle')
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits[0]?.conversationId).toBe(first.conversationId)
+    expect(await store.search('   ')).toEqual([])
+  })
+
+
   it('files an ungrouped conversation under the first planned target folder', async () => {
     const store = new ConversationStore(makeDir())
     const result = await store.append([

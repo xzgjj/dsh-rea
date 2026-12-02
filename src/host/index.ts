@@ -11,15 +11,18 @@
  * this API can start local analysis processes.
  */
 
+import { execFile } from 'node:child_process'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { promisify } from 'node:util'
 
 import {
   ERROR_CODES,
   ReaError,
   type CatalogView,
   type DirView,
+  type GitSearchView,
   type McpInfo,
   type ModelCatalogView,
   type RuntimeInfo,
@@ -89,6 +92,9 @@ const MAX_BODY_BYTES = 1 << 20
 const STAT_TIMEOUT_MS = 3_000
 const RUNTIME_CACHE_MS = 30_000
 const MAX_DIR_ENTRIES = 300
+const GIT_SEARCH_TIMEOUT_MS = 8_000
+const MAX_GIT_HITS = 60
+const runFile = promisify(execFile)
 
 /** Extensions the picker offers: formats REA documents it can open. */
 const PICKER_EXTENSIONS = new Set([
@@ -175,6 +181,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     restart: enqueueRestart,
     catalog: () => readCatalog(ctx, config.mcpServerName),
     models: () => readModels(llm, llmDeps.selection),
+    searchGit,
     targetInfo: inspectTarget,
     chat: request => runChat(llmDeps, request),
     chatStream: (request, hooks) => runChat(llmDeps, request, hooks),
@@ -380,6 +387,64 @@ async function inspectDirectory(dir: string): Promise<DirView> {
 function extensionOf(name: string): string {
   const index = name.lastIndexOf('.')
   return index < 0 ? '' : name.slice(index).toLowerCase()
+}
+
+/**
+ * `git grep` inside a repository folder.
+ *
+ * The pattern goes after `-e` so a leading dash is data, not an option; the
+ * working directory is validated first. Exit code 1 means "no matches" and is
+ * not an error.
+ */
+async function searchGit(dir: string, query: string): Promise<GitSearchView> {
+  let resolved: string
+  try {
+    resolved = await realpath(dir)
+    if (!(await stat(resolved)).isDirectory()) {
+      throw new ReaError(ERROR_CODES.INVALID_TARGET, 'search folder is not a directory', { path: dir })
+    }
+  } catch (error) {
+    if (error instanceof ReaError) throw error
+    throw new ReaError(ERROR_CODES.INVALID_TARGET, 'search folder does not exist', { path: dir })
+  }
+
+  try {
+    const result = await runFile('git', ['grep', '-n', '-I', '-F', '--no-color', '-m', '20', '-e', query], {
+      cwd: resolved,
+      timeout: GIT_SEARCH_TIMEOUT_MS,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    })
+    return parseGitGrep(resolved, result.stdout)
+  } catch (error) {
+    const failure = error as { code?: unknown; stdout?: unknown; stderr?: unknown; killed?: unknown }
+    if (failure.code === 1) return { dir: resolved, hits: [], truncated: false }
+    if (failure.killed === true) {
+      throw new ReaError(ERROR_CODES.TIMEOUT, 'git search timed out', { dir: resolved })
+    }
+    const detail = typeof failure.stderr === 'string' && failure.stderr.trim() !== ''
+      ? failure.stderr.trim().slice(0, 300)
+      : 'git grep failed'
+    throw new ReaError(ERROR_CODES.INVALID_REQUEST, detail, { dir: resolved })
+  }
+}
+
+function parseGitGrep(dir: string, stdout: string): GitSearchView {
+  const hits = stdout
+    .split(/\r?\n/)
+    .filter(line => line !== '')
+    .slice(0, MAX_GIT_HITS)
+    .map(line => {
+      const match = /^(.*?):(\d+):(.*)$/.exec(line)
+      if (match === null) return null
+      return {
+        path: join(dir, match[1] as string),
+        line: Number(match[2]),
+        text: (match[3] as string).slice(0, 400),
+      }
+    })
+    .filter((hit): hit is NonNullable<typeof hit> => hit !== null)
+  return { dir, hits, truncated: stdout.split(/\r?\n/).length > MAX_GIT_HITS }
 }
 
 async function inspectTarget(path: string): Promise<TargetInfo> {

@@ -16,8 +16,11 @@ import {
   type ChatHistoryView,
   type ChatRequest,
   type ChatResponse,
+  type ConversationPatch,
+  type ConversationSearchHit,
   type ChatTurn,
   type DirView,
+  type GitSearchView,
   type JobRequest,
   type McpInfo,
   type ModelCatalogView,
@@ -53,6 +56,11 @@ export interface HistoryLike {
   create(workspace?: string): Promise<ChatHistoryView>
   append(inputs: TurnInput[], conversationId?: string): Promise<AppendResult>
   clear(conversationId?: string): Promise<ChatHistoryView>
+  update(id: string, patch: Omit<ConversationPatch, 'id'>): Promise<ChatHistoryView>
+  remove(id: string): Promise<ChatHistoryView>
+  renameWorkspace(path: string, name: string): Promise<ChatHistoryView>
+  removeWorkspace(path: string): Promise<ChatHistoryView>
+  search(query: string): Promise<ConversationSearchHit[]>
 }
 
 /** Everything the routes read or mutate. */
@@ -63,6 +71,7 @@ export interface RouteDeps {
   restart: () => Promise<void>
   catalog: () => CatalogView
   models: () => Promise<ModelCatalogView>
+  searchGit: (dir: string, query: string) => Promise<GitSearchView>
   targetInfo: (path: string) => Promise<TargetInfo>
   chat: (request: ChatRequest) => Promise<ChatResponse>
   chatStream: (request: ChatRequest, hooks: { onDelta: (text: string) => void; signal: AbortSignal }) => Promise<ChatResponse>
@@ -186,6 +195,62 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       return ok(await deps.history.clear(id))
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+  }
+
+  if (path === '/rea/api/chat/conversation') {
+    if (method === 'PATCH') {
+      const body = asRecord(request.body)
+      const id = typeof body.id === 'string' ? body.id.trim() : ''
+      if (id === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'id is required')
+      const patch: Omit<ConversationPatch, 'id'> = {}
+      if (typeof body.title === 'string') patch.title = body.title
+      if (typeof body.pinned === 'boolean') patch.pinned = body.pinned
+      if (typeof body.archived === 'boolean') patch.archived = body.archived
+      return ok(await deps.history.update(id, patch))
+    }
+    if (method === 'DELETE') {
+      const id = (url.searchParams.get('id') ?? '').trim()
+      if (id === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'id is required')
+      return ok(await deps.history.remove(id))
+    }
+    throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+  }
+
+  if (path === '/rea/api/chat/workspace') {
+    if (method === 'PATCH') {
+      const body = asRecord(request.body)
+      const workspacePath = typeof body.path === 'string' ? body.path.trim() : ''
+      const name = typeof body.name === 'string' ? body.name : ''
+      if (workspacePath === '' || name.trim() === '') {
+        throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'path and name are required')
+      }
+      return ok(await deps.history.renameWorkspace(workspacePath, name))
+    }
+    if (method === 'DELETE') {
+      const workspacePath = url.searchParams.get('path')
+      if (workspacePath === null || workspacePath.trim() === '') {
+        throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'path is required')
+      }
+      return ok(await deps.history.removeWorkspace(workspacePath.trim()))
+    }
+    throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+  }
+
+  if (path === '/rea/api/chat/search') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
+    if (query === '') return ok([] as ConversationSearchHit[])
+    return ok(await deps.history.search(query))
+  }
+
+  if (path === '/rea/api/git/search') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
+    const dir = (url.searchParams.get('dir') ?? '').trim()
+    if (query === '' || dir === '') {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'q and dir are required')
+    }
+    return ok(await deps.searchGit(dir, query))
   }
 
   if (path === '/rea/api/models') {
@@ -381,6 +446,12 @@ function parseJobRequest(body: unknown): JobRequest {
   if (typeof source.selector === 'string') request.selector = source.selector
   if (typeof source.provider === 'string') request.provider = source.provider
   return request
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
 }
 
 function parseChatRequest(body: unknown): ChatRequest {

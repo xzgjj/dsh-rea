@@ -11,7 +11,8 @@
     "chat": "对话",
     "jobs": "最近任务",
     "engines": "引擎与运行时",
-    "catalog": "工具目录"
+    "catalog": "工具目录",
+    "models": "模型助手"
   },
   "status": {
     "title": "状态",
@@ -117,11 +118,25 @@
     "model": "模型",
     "save": "使用该模型",
     "useDefault": "跟随 Harness 默认",
-    "default": "默认模型"
+    "default": "默认模型",
+    "active": "当前使用",
+    "unavailable": "Host 没有返回模型目录。",
+    "saved": "已保存到当前浏览器。",
+    "followDefault": "已跟随 Harness 默认。",
+    "pageHint": "本页发送的每条消息都会带上这个路由；点「跟随 Harness 默认」可清除。"
   },
   "mention": {
     "title": "引用文件",
     "empty": "这个目录没有可选文件，可直接输入路径或浏览。"
+  },
+  "search": {
+    "placeholder": "搜索对话或 Git…",
+    "chat": "对话",
+    "git": "Git",
+    "searching": "搜索中…",
+    "empty": "没有匹配的对话。",
+    "gitEmpty": "没有匹配的 Git 结果。",
+    "noWorkspace": "先在归档到文件夹的对话里进入，才能搜索 Git。"
   },
   "picker": {
     "title": "选择目标文件",
@@ -144,7 +159,22 @@
     "plan": "计划",
     "planDesc": "只生成计划，不执行",
     "toolDesc": "插入该 REA 操作",
-    "planPreview": "仅计划：{kind} · {target} · 选择器 {selector}"
+    "planPreview": "仅计划：{kind} · {target} · 选择器 {selector}",
+    "rename": "重命名",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "archive": "归档",
+    "unarchive": "取消归档",
+    "delete": "删除",
+    "deleteWorkspace": "删除工作区",
+    "deleteConversation": "删除对话",
+    "renameWorkspace": "重命名工作区",
+    "renameConversation": "重命名对话",
+    "confirmDelete": "确认删除",
+    "cancel": "取消",
+    "save": "保存",
+    "deleteWorkspaceHint": "从工作区栏移除「{name}」及其全部对话？磁盘上的文件夹不会删除。",
+    "deleteConversationHint": "永久删除「{title}」？对话记录无法恢复。"
   },
   "errors": {
     "title": "诊断",

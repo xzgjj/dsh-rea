@@ -10,7 +10,9 @@ import type {
   ChatHistoryView,
   ChatRequest,
   ChatResponse,
+  ConversationSearchHit,
   DirView,
+  GitSearchView,
   JobRequest,
   JobView,
   ModelCatalogView,
@@ -235,6 +237,57 @@ export function clearHistory(
 /** Read the model routes the Host can use. */
 export function getModels(fetchImpl: FetchLike): Promise<ModelCatalogView> {
   return call<ModelCatalogView>(fetchImpl, '/rea/api/models')
+}
+
+/** Rename, pin or archive a conversation. */
+export function updateConversation(
+  fetchImpl: FetchLike,
+  id: string,
+  patch: { title?: string; pinned?: boolean; archived?: boolean },
+): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, '/rea/api/chat/conversation', {
+    method: 'PATCH',
+    body: { id, ...patch },
+  })
+}
+
+/** Permanently delete a conversation. */
+export function deleteConversation(fetchImpl: FetchLike, id: string): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, `/rea/api/chat/conversation?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+/** Rename a workspace's display name. */
+export function renameWorkspace(
+  fetchImpl: FetchLike,
+  path: string,
+  name: string,
+): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, '/rea/api/chat/workspace', {
+    method: 'PATCH',
+    body: { path, name },
+  })
+}
+
+/** Remove a workspace from the rail (logical only; the folder is untouched). */
+export function deleteWorkspace(fetchImpl: FetchLike, path: string): Promise<ChatHistoryView> {
+  return call<ChatHistoryView>(fetchImpl, `/rea/api/chat/workspace?path=${encodeURIComponent(path)}`, {
+    method: 'DELETE',
+  })
+}
+
+/** Full-text search over conversation titles and turns. */
+export function searchConversations(fetchImpl: FetchLike, query: string): Promise<ConversationSearchHit[]> {
+  return call<ConversationSearchHit[]>(fetchImpl, `/rea/api/chat/search?q=${encodeURIComponent(query)}`)
+}
+
+/** `git grep` inside a folder. */
+export function searchGit(fetchImpl: FetchLike, dir: string, query: string): Promise<GitSearchView> {
+  return call<GitSearchView>(
+    fetchImpl,
+    `/rea/api/git/search?dir=${encodeURIComponent(dir)}&q=${encodeURIComponent(query)}`,
+  )
 }
 
 /** List one directory for the file picker. */

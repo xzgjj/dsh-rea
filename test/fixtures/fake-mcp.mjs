@@ -4,6 +4,10 @@
  */
 import { createInterface } from 'node:readline'
 
+// A timing-out parent closes the pipe while a reply may still be queued; a
+// closed stdout is expected in that case and must not crash the fixture.
+process.stdout.on('error', () => {})
+
 const send = message => {
   process.stdout.write(`${JSON.stringify(message)}\n`)
 }

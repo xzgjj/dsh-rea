@@ -42,11 +42,12 @@ describe('workspaceFromTarget', () => {
 describe('groupByWorkspace', () => {
   it('groups conversations and keeps the newest order', () => {
     const groups = groupByWorkspace([
-      { id: 'a', title: 'a', workspace: 'D:\\samples', updatedAt: 2, turnCount: 2 },
-      { id: 'b', title: 'b', workspace: 'D:\\tools', updatedAt: 1, turnCount: 1 },
-      { id: 'c', title: 'c', workspace: 'D:\\samples', updatedAt: 3, turnCount: 4 },
+      { id: 'a', title: 'a', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 2, turnCount: 2, pinned: false, archived: false },
+      { id: 'b', title: 'b', workspace: 'D:\\tools', workspaceName: 'tools', updatedAt: 1, turnCount: 1, pinned: false, archived: false },
+      { id: 'c', title: 'c', workspace: 'D:\\samples', workspaceName: 'samples', updatedAt: 3, turnCount: 4, pinned: false, archived: false },
     ])
     expect(groups.map(group => group.workspace)).toEqual(['D:\\samples', 'D:\\tools'])
     expect(groups[0]?.items.map(item => item.id)).toEqual(['a', 'c'])
+    expect(groups[0]?.name).toBe('samples')
   })
 })

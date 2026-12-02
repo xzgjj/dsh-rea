@@ -19,8 +19,10 @@ import {
   formatDuration,
   type CatalogView,
   type ChatHistoryView,
+  type ConversationSearchHit,
   type ConversationSummary,
   type DirView,
+  type GitSearchView,
   type JobKind,
   type JobRequest,
   type JobView,
@@ -35,6 +37,8 @@ import {
   chatStream,
   clearHistory,
   createConversation,
+  deleteConversation,
+  deleteWorkspace,
   getCatalog,
   getHistory,
   getModels,
@@ -42,8 +46,12 @@ import {
   isFinished,
   listDirectory,
   listJobs,
+  renameWorkspace,
   restartServer,
+  searchConversations,
+  searchGit,
   startJob,
+  updateConversation,
   waitForJob,
   type FetchLike,
 } from './api.js'
@@ -54,7 +62,7 @@ import { toolSummary } from './tool-locale.js'
 export type ReactApi = typeof ReactNamespace
 
 /** Workbench tabs; the conversation is the home tab. */
-type TabId = 'chat' | 'jobs' | 'engines' | 'catalog'
+type TabId = 'chat' | 'jobs' | 'engines' | 'catalog' | 'models'
 
 /** Translator bound to the plugin namespace. */
 export type Translate = (key: string, params?: Record<string, unknown>) => string
@@ -308,7 +316,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   /** Conversation tab: transcript on the left, analysis controls on the right. */
-  function Thread(props: { status: StatusSnapshot | null }): ReactElement {
+  function Thread(props: {
+    status: StatusSnapshot | null
+    workspaceOpen: boolean
+    onWorkspaceClose: () => void
+    model: ModelChoice | null
+  }): ReactElement {
     const [turns, setTurns] = React.useState<StoredTurn[]>([])
     const [input, setInput] = React.useState('')
     const [live, setLive] = React.useState('')
@@ -325,20 +338,30 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [conversations, setConversations] = React.useState<ConversationSummary[]>([])
     const [conversationId, setConversationId] = React.useState('')
     const [workspace, setWorkspace] = React.useState('')
-    const [railOpen, setRailOpen] = React.useState(false)
-    const [models, setModels] = React.useState<ModelCatalogView | null>(null)
-    const [model, setModel] = React.useState<ModelChoice | null>(null)
-    const [modelOpen, setModelOpen] = React.useState(false)
-    const [modelDraft, setModelDraft] = React.useState<ModelChoice>({ provider: '', model: '' })
     const [mention, setMention] = React.useState<{ query: string; entries: Array<{ name: string; path: string }>; loading: boolean } | null>(null)
     const [pickerMode, setPickerMode] = React.useState<'target' | 'mention'>('target')
+    const [menu, setMenu] = React.useState<
+      | { kind: 'workspace'; path: string; name: string; x: number; y: number }
+      | { kind: 'conversation'; id: string; title: string; pinned: boolean; archived: boolean; x: number; y: number }
+      | null
+    >(null)
+    const [dialog, setDialog] = React.useState<
+      | { kind: 'rename-workspace'; path: string; value: string }
+      | { kind: 'rename-conversation'; id: string; value: string }
+      | { kind: 'delete-workspace'; path: string; name: string }
+      | { kind: 'delete-conversation'; id: string; title: string }
+      | null
+    >(null)
+    const [search, setSearch] = React.useState('')
+    const [searchMode, setSearchMode] = React.useState<'chat' | 'git'>('chat')
+    const [chatHits, setChatHits] = React.useState<ConversationSearchHit[]>([])
+    const [gitHits, setGitHits] = React.useState<GitSearchView | null>(null)
+    const [searching, setSearching] = React.useState(false)
     const abortRef = React.useRef<AbortController | null>(null)
     const scrollRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
-    const modelLabel =
-      model === null ? tr('model.default') : model.model
     const groups = groupByWorkspace(conversations)
 
     React.useEffect(() => {
@@ -350,17 +373,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         })
         .catch(() => {
           /* empty conversation is a valid state */
-        })
-      void getModels(deps.fetchImpl)
-        .then(catalog => {
-          if (!alive) return
-          setModels(catalog)
-          const saved = readStoredModel(catalog)
-          setModel(saved)
-          setModelDraft(saved ?? catalog.current ?? { provider: '', model: '' })
-        })
-        .catch(() => {
-          /* the dialog simply stays unavailable */
         })
       return () => {
         alive = false
@@ -399,25 +411,93 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         setTurns([])
         setJob(null)
         setError(null)
-        setRailOpen(true)
       } catch (caught) {
         setError(tr('errors.requestFailed', { message: messageOf(caught) }))
       }
     }
 
-    function saveModel(): void {
-      const next = modelDraft
-      if (next.provider.trim() === '' || next.model.trim() === '') return
-      setModel(next)
-      writeStoredModel(next)
-      setModelOpen(false)
+    async function patchConversation(
+      id: string,
+      patch: { title?: string; pinned?: boolean; archived?: boolean },
+    ): Promise<void> {
+      try {
+        applyHistory(await updateConversation(deps.fetchImpl, id, patch))
+        setMenu(null)
+        setDialog(null)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
     }
 
-    /** Open the picker for a message reference instead of the target field. */
-    async function addFileReference(): Promise<void> {
-      setPickerMode('mention')
-      await openPicker(target.trim())
+    async function removeConversation(id: string): Promise<void> {
+      try {
+        const view = await deleteConversation(deps.fetchImpl, id)
+        applyHistory(view)
+        setTurns(view.turns)
+        setJob(null)
+        setMenu(null)
+        setDialog(null)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
     }
+
+    async function renameWorkspaceTo(path: string, name: string): Promise<void> {
+      try {
+        applyHistory(await renameWorkspace(deps.fetchImpl, path, name))
+        setDialog(null)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+    }
+
+    async function removeWorkspaceAt(path: string): Promise<void> {
+      try {
+        const view = await deleteWorkspace(deps.fetchImpl, path)
+        applyHistory(view)
+        setTurns(view.turns)
+        setJob(null)
+        setDialog(null)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+    }
+
+    React.useEffect(() => {
+      const query = search.trim()
+      if (query === '') {
+        setChatHits([])
+        setGitHits(null)
+        setSearching(false)
+        return
+      }
+      let alive = true
+      setSearching(true)
+      const timer = setTimeout(() => {
+        const task =
+          searchMode === 'chat'
+            ? searchConversations(deps.fetchImpl, query).then(hits => {
+                if (alive) setChatHits(hits)
+              })
+            : workspace === ''
+              ? Promise.reject(new ApiError('NO_WORKSPACE', tr('search.noWorkspace'), 400))
+              : searchGit(deps.fetchImpl, workspace, query).then(view => {
+                  if (alive) setGitHits(view)
+                })
+        void task
+          .catch(caught => {
+            if (!alive) return
+            setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+          })
+          .finally(() => {
+            if (alive) setSearching(false)
+          })
+      }, 320)
+      return () => {
+        alive = false
+        clearTimeout(timer)
+      }
+    }, [search, searchMode, workspace])
 
     function insertMention(path: string): void {
       const text = input.replace(/(^|\s)@[^\s@]*$/, `$1@${path} `)
@@ -513,7 +593,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             message: text,
             lastResult: summaryOf(lastResultSummary()),
             ...(conversationId === '' ? {} : { conversationId }),
-            ...(model === null ? {} : { model }),
+            ...(props.model === null ? {} : { model: props.model }),
           },
           { onDelta: delta => setLive(previous => previous + delta) },
           controller.signal,
@@ -798,28 +878,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             h(
               'div',
               { className: 'drea-toolbar' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'drea-btn',
-                  onClick: () => void addFileReference(),
-                },
-                tr('chat.addFile'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: planOnly ? 'drea-btn is-active' : 'drea-btn',
-                  onClick: () => setPlanOnly(value => !value),
-                },
-                tr('menu.plan'),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'drea-toolbar' },
               sending ? h('span', { className: 'drea-hint' }, tr('chat.thinking')) : null,
               active
                 ? h('button', { type: 'button', className: 'drea-btn', onClick: stop }, tr('analyze.cancel'))
@@ -965,186 +1023,363 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       h('p', { className: 'drea-hint drea-rail-foot' }, tr('rail.foot')),
     )
 
-    const workspaceRail = h(
-      'aside',
-      { className: railOpen ? 'drea-workspaces is-open' : 'drea-workspaces' },
-      h(
-        'div',
-        { className: 'drea-ws-head' },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'drea-ws-toggle',
-            title: tr('workspace.toggle'),
-            'aria-expanded': railOpen ? 'true' : 'false',
-            onClick: () => setRailOpen(value => !value),
-          },
-          railOpen ? '‹' : '☰',
-        ),
-        railOpen ? h('span', { className: 'drea-ws-title' }, tr('workspace.title')) : null,
-        railOpen
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'drea-ws-new',
-                title: tr('workspace.new'),
-                onClick: () => void newConversation(),
-              },
-              '＋',
-            )
-          : null,
-      ),
-      railOpen
-        ? h(
-            'div',
-            { className: 'drea-ws-body' },
+    const workspaceDrawer = props.workspaceOpen
+      ? h(
+          React.Fragment,
+          null,
+          h('div', { className: 'drea-drawer-mask', onClick: props.onWorkspaceClose }),
+          h(
+            'aside',
+            { className: 'drea-ws-drawer', role: 'dialog', 'aria-label': tr('workspace.title') },
             h(
               'div',
-              { className: 'drea-ws-workspace' },
+              { className: 'drea-ws-head' },
+              h('span', { className: 'drea-ws-title' }, tr('workspace.title')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-ws-new',
+                  title: tr('workspace.new'),
+                  onClick: () => void newConversation(),
+                },
+                '＋',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-ws-close',
+                  title: tr('picker.close'),
+                  onClick: props.onWorkspaceClose,
+                },
+                '×',
+              ),
+            ),
+            h(
+              'div',
+              { className: 'drea-ws-body' },
               h(
                 'div',
-                { className: 'drea-ws-workspace-head' },
+                { className: 'drea-ws-workspace' },
                 h('span', { className: 'drea-ws-workspace-label' }, tr('workspace.current')),
                 h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'drea-btn drea-ws-model',
-                    title: tr('model.title'),
-                    onClick: () => {
-                      setModelDraft(model ?? models?.current ?? { provider: '', model: '' })
-                      setModelOpen(true)
-                    },
-                  },
-                  `⚙ ${modelLabel}`,
+                  'div',
+                  { className: 'drea-ws-workspace-value' },
+                  workspace === '' ? tr('workspace.ungrouped') : workspaceNameOf(workspace),
                 ),
               ),
-              h('span', { className: 'drea-ws-workspace-value' }, workspace === '' ? tr('workspace.ungrouped') : workspace),
-            ),
-            groups.length === 0
-              ? h('p', { className: 'drea-empty' }, tr('workspace.empty'))
-              : h(
+              h(
+                'div',
+                { className: 'drea-ws-search' },
+                h('input', {
+                  className: 'drea-input',
+                  value: search,
+                  placeholder: tr('search.placeholder'),
+                  onChange: (event: InputEvent) => setSearch(event.target.value),
+                }),
+                h(
                   'div',
-                  { className: 'drea-ws-groups' },
-                  ...groups.map(group =>
-                    h(
-                      'div',
-                      { className: 'drea-ws-group', key: group.workspace },
-                      h('div', { className: 'drea-ws-group-title' }, `📁 ${group.workspace}`),
-                      ...group.items.map(item =>
+                  { className: 'drea-seg' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: searchMode === 'chat' ? 'drea-seg-item is-active' : 'drea-seg-item',
+                      onClick: () => setSearchMode('chat'),
+                    },
+                    tr('search.chat'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: searchMode === 'git' ? 'drea-seg-item is-active' : 'drea-seg-item',
+                      onClick: () => setSearchMode('git'),
+                    },
+                    tr('search.git'),
+                  ),
+                ),
+              ),
+              search.trim() === ''
+                ? null
+                : h(
+                    'div',
+                    { className: 'drea-search-results' },
+                    searching ? h('p', { className: 'drea-empty' }, tr('search.searching')) : null,
+                    searchMode === 'chat'
+                      ? chatHits.length === 0 && !searching
+                        ? h('p', { className: 'drea-empty' }, tr('search.empty'))
+                        : chatHits.map(hit =>
+                            h(
+                              'button',
+                              {
+                                key: `${hit.conversationId}-${hit.at}-${hit.role}`,
+                                type: 'button',
+                                className: 'drea-search-hit',
+                                onClick: () => void switchConversation(hit.conversationId),
+                              },
+                              h('span', { className: 'drea-search-title' }, hit.title),
+                              h('span', { className: 'drea-hint' }, `${hit.workspaceName} · ${hit.role}`),
+                              h('span', { className: 'drea-search-snippet' }, hit.snippet),
+                            ),
+                          )
+                      : gitHits === null
+                        ? h('p', { className: 'drea-empty' }, tr('search.noWorkspace'))
+                        : gitHits.hits.length === 0
+                          ? h('p', { className: 'drea-empty' }, tr('search.gitEmpty'))
+                          : gitHits.hits.map(hit =>
+                              h(
+                                'button',
+                                {
+                                  key: `${hit.path}-${hit.line}`,
+                                  type: 'button',
+                                  className: 'drea-search-hit',
+                                  onClick: () => {
+                                    setTarget(hit.path)
+                                    props.onWorkspaceClose()
+                                  },
+                                },
+                                h('span', { className: 'drea-search-title' }, `${basenameOf(hit.path)}:${hit.line}`),
+                                h('span', { className: 'drea-search-snippet' }, hit.text),
+                              ),
+                            ),
+                  ),
+              groups.length === 0
+                ? h('p', { className: 'drea-empty' }, tr('workspace.empty'))
+                : h(
+                    'div',
+                    { className: 'drea-ws-groups' },
+                    ...groups.map(group =>
+                      h(
+                        'div',
+                        { className: 'drea-ws-group', key: group.workspace },
                         h(
-                          'button',
+                          'div',
                           {
-                            key: item.id,
-                            type: 'button',
-                            className:
-                              item.id === conversationId ? 'drea-ws-item is-active' : 'drea-ws-item',
-                            onClick: () => void switchConversation(item.id),
+                            className: 'drea-ws-group-title',
+                            title: group.workspace,
+                            onContextMenu: (event: MouseEvent) => {
+                              event.preventDefault()
+                              setMenu({
+                                kind: 'workspace',
+                                path: group.workspace,
+                                name: group.name,
+                                x: event.clientX,
+                                y: event.clientY,
+                              })
+                            },
                           },
-                          h('span', { className: 'drea-ws-item-title' }, item.title),
-                          h('span', { className: 'drea-hint' }, `${item.turnCount}`),
+                          `📁 ${group.name}`,
+                        ),
+                        ...group.items.map(item =>
+                          h(
+                            'button',
+                            {
+                              key: item.id,
+                              type: 'button',
+                              className: [
+                                item.id === conversationId ? 'drea-ws-item is-active' : 'drea-ws-item',
+                                item.archived ? 'is-archived' : '',
+                              ].filter(Boolean).join(' '),
+                              onClick: () => void switchConversation(item.id),
+                              onContextMenu: (event: MouseEvent) => {
+                                event.preventDefault()
+                                setMenu({
+                                  kind: 'conversation',
+                                  id: item.id,
+                                  title: item.title,
+                                  pinned: item.pinned,
+                                  archived: item.archived,
+                                  x: event.clientX,
+                                  y: event.clientY,
+                                })
+                              },
+                            },
+                            h(
+                              'span',
+                              { className: 'drea-ws-item-title' },
+                              `${item.pinned ? '📌 ' : ''}${item.archived ? '🗄 ' : ''}${item.title}`,
+                            ),
+                            h('span', { className: 'drea-hint' }, `${item.turnCount}`),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-          )
-        : null,
-    )
-
-    const modelModal = modelOpen
-      ? h(
-          'div',
-          {
-            className: 'drea-modal-mask',
-            onClick: (event: { target: unknown; currentTarget: unknown }) => {
-              if (event.target === event.currentTarget) setModelOpen(false)
-            },
-          },
-          h(
-            'div',
-            { className: 'drea-modal drea-model-modal' },
-            h(
-              'div',
-              { className: 'drea-modal-head' },
-              h('h3', { className: 'drea-modal-title' }, tr('model.title')),
-              h('button', { type: 'button', className: 'drea-btn', onClick: () => setModelOpen(false) }, tr('picker.close')),
-            ),
-            h('p', { className: 'drea-hint' }, tr('model.hint')),
-            h(
-              'div',
-              { className: 'drea-field' },
-              h('label', { className: 'drea-label' }, tr('model.provider')),
-              h(
-                'select',
-                {
-                  className: 'drea-select',
-                  value: modelDraft.provider,
-                  onChange: (event: InputEvent) => {
-                    const providerId = event.target.value
-                    const first = models?.providers.find(provider => provider.id === providerId)?.models[0]
-                    setModelDraft({ provider: providerId, model: first?.id ?? '' })
-                  },
-                },
-                ...(models?.providers ?? []).map(provider =>
-                  h('option', { key: provider.id, value: provider.id }, provider.name),
-                ),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'drea-field' },
-              h('label', { className: 'drea-label' }, tr('model.model')),
-              h(
-                'select',
-                {
-                  className: 'drea-select',
-                  value: modelDraft.model,
-                  onChange: (event: InputEvent) => setModelDraft({ ...modelDraft, model: event.target.value }),
-                },
-                ...(models?.providers.find(provider => provider.id === modelDraft.provider)?.models ?? []).map(entry =>
-                  h('option', { key: entry.id, value: entry.id }, entry.name),
-                ),
-              ),
-            ),
-            h(
-              'div',
-              { className: 'drea-toolbar drea-model-actions' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'drea-btn',
-                  onClick: () => {
-                    setModel(null)
-                    clearStoredModel()
-                    setModelOpen(false)
-                  },
-                },
-                tr('model.useDefault'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'drea-btn drea-btn-primary',
-                  onClick: saveModel,
-                  disabled: modelDraft.provider === '' || modelDraft.model === '',
-                },
-                tr('model.save'),
-              ),
             ),
           ),
         )
       : null
 
+    const contextMenu =
+      menu === null
+        ? null
+        : h(
+            React.Fragment,
+            null,
+            h('div', { className: 'drea-menu-mask', onMouseDown: () => setMenu(null) }),
+            h(
+              'div',
+              {
+                className: 'drea-menu',
+                style: { left: menu.x, top: menu.y },
+                role: 'menu',
+              },
+              menu.kind === 'workspace'
+                ? [
+                    h(
+                      'button',
+                      {
+                        key: 'rename',
+                        type: 'button',
+                        className: 'drea-menu-item',
+                        onClick: () => {
+                          setDialog({ kind: 'rename-workspace', path: menu.path, value: menu.name })
+                          setMenu(null)
+                        },
+                      },
+                      tr('menu.rename'),
+                    ),
+                    h(
+                      'button',
+                      {
+                        key: 'delete',
+                        type: 'button',
+                        className: 'drea-menu-item is-danger',
+                        onClick: () => {
+                          setDialog({ kind: 'delete-workspace', path: menu.path, name: menu.name })
+                          setMenu(null)
+                        },
+                      },
+                      tr('menu.deleteWorkspace'),
+                    ),
+                  ]
+                : [
+                    h(
+                      'button',
+                      {
+                        key: 'pin',
+                        type: 'button',
+                        className: 'drea-menu-item',
+                        onClick: () => void patchConversation(menu.id, { pinned: !menu.pinned }),
+                      },
+                      menu.pinned ? tr('menu.unpin') : tr('menu.pin'),
+                    ),
+                    h(
+                      'button',
+                      {
+                        key: 'rename',
+                        type: 'button',
+                        className: 'drea-menu-item',
+                        onClick: () => {
+                          setDialog({ kind: 'rename-conversation', id: menu.id, value: menu.title })
+                          setMenu(null)
+                        },
+                      },
+                      tr('menu.rename'),
+                    ),
+                    h(
+                      'button',
+                      {
+                        key: 'archive',
+                        type: 'button',
+                        className: 'drea-menu-item',
+                        onClick: () => void patchConversation(menu.id, { archived: !menu.archived }),
+                      },
+                      menu.archived ? tr('menu.unarchive') : tr('menu.archive'),
+                    ),
+                    h(
+                      'button',
+                      {
+                        key: 'delete',
+                        type: 'button',
+                        className: 'drea-menu-item is-danger',
+                        onClick: () => {
+                          setDialog({ kind: 'delete-conversation', id: menu.id, title: menu.title })
+                          setMenu(null)
+                        },
+                      },
+                      tr('menu.deleteConversation'),
+                    ),
+                  ],
+            ),
+          )
+
+    const dialogModal =
+      dialog === null
+        ? null
+        : h(
+            'div',
+            { className: 'drea-modal-mask' },
+            h(
+              'div',
+              { className: 'drea-modal drea-confirm' },
+              h(
+                'div',
+                { className: 'drea-modal-head' },
+                h(
+                  'h3',
+                  { className: 'drea-modal-title' },
+                  dialog.kind === 'rename-workspace'
+                    ? tr('menu.renameWorkspace')
+                    : dialog.kind === 'rename-conversation'
+                      ? tr('menu.renameConversation')
+                      : tr('menu.confirmDelete'),
+                ),
+                h('button', { type: 'button', className: 'drea-btn', onClick: () => setDialog(null) }, tr('picker.close')),
+              ),
+              dialog.kind === 'rename-workspace' || dialog.kind === 'rename-conversation'
+                ? h('input', {
+                    className: 'drea-input',
+                    autoFocus: true,
+                    value: dialog.value,
+                    onChange: (event: InputEvent) =>
+                      setDialog({ ...dialog, value: event.target.value }),
+                    onKeyDown: (event: KeyboardEvent) => {
+                      if (event.key !== 'Enter' || dialog.value.trim() === '') return
+                      if (dialog.kind === 'rename-workspace') void renameWorkspaceTo(dialog.path, dialog.value)
+                      else void patchConversation(dialog.id, { title: dialog.value })
+                    },
+                  })
+                : h(
+                    'p',
+                    { className: 'drea-hint' },
+                    dialog.kind === 'delete-workspace'
+                      ? tr('menu.deleteWorkspaceHint', { name: dialog.name })
+                      : tr('menu.deleteConversationHint', { title: dialog.title }),
+                  ),
+              h(
+                'div',
+                { className: 'drea-toolbar drea-confirm-actions' },
+                h('button', { type: 'button', className: 'drea-btn', onClick: () => setDialog(null) }, tr('menu.cancel')),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'drea-btn drea-btn-primary',
+                    onClick: () => {
+                      if (dialog.kind === 'rename-workspace') void renameWorkspaceTo(dialog.path, dialog.value)
+                      else if (dialog.kind === 'rename-conversation') void patchConversation(dialog.id, { title: dialog.value })
+                      else if (dialog.kind === 'delete-workspace') void removeWorkspaceAt(dialog.path)
+                      else void removeConversation(dialog.id)
+                    },
+                  },
+                  dialog.kind === 'rename-workspace' || dialog.kind === 'rename-conversation'
+                    ? tr('menu.save')
+                    : tr('menu.delete'),
+                ),
+              ),
+            ),
+          )
+
     return h(
       'div',
       { className: 'drea-chat-page' },
-      h('div', { className: 'drea-chat-body' }, workspaceRail, thread, rail),
-      modelModal,
+      h('div', { className: 'drea-chat-body' }, thread, rail),
+      workspaceDrawer,
+      contextMenu,
+      dialogModal,
       picker === null ? null : h(FilePicker, { state: picker, onBrowse: browse, onClose: () => {
         setPicker(null)
         setPickerMode('target')
@@ -1299,6 +1534,110 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
+  /** Model assistant tab: pick the provider/model route used by the chat. */
+  function ModelPanel(props: {
+    catalog: ModelCatalogView | null
+    current: ModelChoice | null
+    onChange: (choice: ModelChoice | null) => void
+  }): ReactElement {
+    const providers = props.catalog?.providers ?? []
+    const initial = props.current ?? props.catalog?.current ?? { provider: '', model: '' }
+    const [draft, setDraft] = React.useState<ModelChoice>(initial)
+    const [notice, setNotice] = React.useState('')
+
+    React.useEffect(() => {
+      setDraft(props.current ?? props.catalog?.current ?? { provider: '', model: '' })
+    }, [props.current, props.catalog])
+
+    const models = providers.find(provider => provider.id === draft.provider)?.models ?? []
+    const activeName =
+      props.current === null
+        ? tr('model.default')
+        : `${props.current.provider} / ${props.current.model}`
+
+    return h(
+      Panel,
+      {
+        title: tr('model.title'),
+        hint: tr('model.hint'),
+        actions: h(
+          'span',
+          { className: 'drea-hint' },
+          `${tr('model.active')}: ${activeName}`,
+        ),
+      },
+      props.catalog === null
+        ? h('p', { className: 'drea-empty' }, tr('model.unavailable'))
+        : h(
+            'div',
+            { className: 'drea-model-page' },
+            h(
+              'div',
+              { className: 'drea-field' },
+              h('label', { className: 'drea-label' }, tr('model.provider')),
+              h(
+                'select',
+                {
+                  className: 'drea-select',
+                  value: draft.provider,
+                  onChange: (event: InputEvent) => {
+                    const providerId = event.target.value
+                    const first = providers.find(provider => provider.id === providerId)?.models[0]
+                    setDraft({ provider: providerId, model: first?.id ?? '' })
+                  },
+                },
+                ...providers.map(provider => h('option', { key: provider.id, value: provider.id }, provider.name)),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'drea-field' },
+              h('label', { className: 'drea-label' }, tr('model.model')),
+              h(
+                'select',
+                {
+                  className: 'drea-select',
+                  value: draft.model,
+                  onChange: (event: InputEvent) => setDraft({ ...draft, model: event.target.value }),
+                },
+                ...models.map(entry => h('option', { key: entry.id, value: entry.id }, entry.name)),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'drea-toolbar' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-btn drea-btn-primary',
+                  disabled: draft.provider === '' || draft.model === '',
+                  onClick: () => {
+                    props.onChange(draft)
+                    setNotice(tr('model.saved'))
+                  },
+                },
+                tr('model.save'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-btn',
+                  onClick: () => {
+                    props.onChange(null)
+                    setNotice(tr('model.followDefault'))
+                  },
+                },
+                tr('model.useDefault'),
+              ),
+              notice === '' ? null : h('span', { className: 'drea-hint' }, notice),
+            ),
+            h('p', { className: 'drea-hint' }, tr('model.pageHint')),
+          ),
+    )
+  }
+
   function Workbench(): ReactElement {
     const [status, setStatus] = React.useState<StatusSnapshot | null>(null)
     const [catalog, setCatalog] = React.useState<CatalogView | null>(null)
@@ -1307,6 +1646,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [tab, setTab] = React.useState<TabId>('chat')
     const [loading, setLoading] = React.useState(false)
     const [restarting, setRestarting] = React.useState(false)
+    const [workspaceOpen, setWorkspaceOpen] = React.useState(false)
+    const [modelCatalog, setModelCatalog] = React.useState<ModelCatalogView | null>(null)
+    const [modelChoice, setModelChoice] = React.useState<ModelChoice | null>(null)
 
     const load = React.useCallback(async (force = false): Promise<void> => {
       setLoading(true)
@@ -1330,6 +1672,28 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     React.useEffect(() => {
       void load(false)
     }, [load])
+
+    React.useEffect(() => {
+      let alive = true
+      void getModels(deps.fetchImpl)
+        .then(catalog => {
+          if (!alive) return
+          setModelCatalog(catalog)
+          setModelChoice(readStoredModel(catalog))
+        })
+        .catch(() => {
+          /* the model tab shows an unavailable state */
+        })
+      return () => {
+        alive = false
+      }
+    }, [])
+
+    const chooseModel = React.useCallback((choice: ModelChoice | null): void => {
+      setModelChoice(choice)
+      if (choice === null) clearStoredModel()
+      else writeStoredModel(choice)
+    }, [])
 
     const restart = React.useCallback(async (): Promise<void> => {
       setRestarting(true)
@@ -1357,6 +1721,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       { id: 'jobs', label: tr('tabs.jobs') },
       { id: 'engines', label: tr('tabs.engines') },
       { id: 'catalog', label: tr('tabs.catalog') },
+      { id: 'models', label: tr('tabs.models') },
     ]
     return h(
       'div',
@@ -1387,6 +1752,19 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       h(
         'div',
         { className: 'drea-tabs', role: 'tablist' },
+        tab === 'chat'
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: workspaceOpen ? 'drea-ws-trigger is-open' : 'drea-ws-trigger',
+                'aria-expanded': workspaceOpen ? 'true' : 'false',
+                onClick: () => setWorkspaceOpen(value => !value),
+              },
+              '☰',
+              h('span', null, tr('workspace.title')),
+            )
+          : null,
         ...tabs.map(item =>
           h(
             'button',
@@ -1414,7 +1792,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           )
         : null,
       tab === 'chat'
-        ? h(Thread, { status })
+        ? h(Thread, {
+            status,
+            workspaceOpen,
+            onWorkspaceClose: () => setWorkspaceOpen(false),
+            model: modelChoice,
+          })
         : h(
             'div',
             { className: 'drea-page' },
@@ -1427,7 +1810,13 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                     onRestart: () => void restart(),
                     restarting,
                   })
-                : h(Catalog, { catalog }),
+                : tab === 'models'
+                  ? h(ModelPanel, {
+                      catalog: modelCatalog,
+                      current: modelChoice,
+                      onChange: chooseModel,
+                    })
+                  : h(Catalog, { catalog }),
           ),
       h('span', { style: visuallyHidden }, 'dsh-rea'),
     )
@@ -1465,10 +1854,18 @@ export function workspaceFromTarget(target: string): string {
   return folder === '' ? '未分组' : folder
 }
 
+/** Last folder segment of a workspace path; `未分组` for the empty bucket. */
+export function workspaceNameOf(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '').trim()
+  if (trimmed === '' || trimmed === '未分组') return '未分组'
+  const cut = trimmed.replace(/\\/g, '/').split('/').pop()
+  return cut === undefined || cut === '' ? trimmed : cut
+}
+
 /** Group conversations by their workspace folder, newest workspace first. */
 export function groupByWorkspace(
   items: ConversationSummary[],
-): Array<{ workspace: string; items: ConversationSummary[] }> {
+): Array<{ workspace: string; name: string; items: ConversationSummary[] }> {
   const order: string[] = []
   const groups = new Map<string, ConversationSummary[]>()
   for (const item of items) {
@@ -1479,7 +1876,11 @@ export function groupByWorkspace(
     }
     groups.get(key)?.push(item)
   }
-  return order.map(workspace => ({ workspace, items: groups.get(workspace) ?? [] }))
+  return order.map(workspace => ({
+    workspace,
+    name: workspaceNameOf(workspace),
+    items: groups.get(workspace) ?? [],
+  }))
 }
 
 const MODEL_KEY = 'drea.model'
@@ -1545,6 +1946,13 @@ export function parentDir(path: string): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Last segment of a Windows path, used for search result labels. */
+function basenameOf(path: string): string {
+  const parts = path.replace(/\//g, '\\').replace(/\\+$/, '').split('\\')
+  const name = parts[parts.length - 1]
+  return name === undefined || name === '' ? path : name
 }
 
 /** Whether a job state is terminal (re-exported for the UI tests). */

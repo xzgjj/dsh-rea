@@ -7,7 +7,7 @@
  */
 
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
-export const CONTRACT_VERSION = 3
+export const CONTRACT_VERSION = 4
 
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
@@ -162,7 +162,40 @@ export interface ModelProviderView {
   models: Array<{ id: string; name: string }>
 }
 
-/** `GET /rea/api/models` payload. */
+export interface ConversationPatch {
+  id: string
+  title?: string
+  pinned?: boolean
+  archived?: boolean
+}
+
+export interface WorkspacePatch {
+  path: string
+  name?: string
+}
+
+/** One full-text match inside a conversation. */
+export interface ConversationSearchHit {
+  conversationId: string
+  title: string
+  workspaceName: string
+  role: 'user' | 'assistant'
+  snippet: string
+  at: number
+}
+
+/** One `git grep` match. */
+export interface GitSearchHit {
+  path: string
+  line: number
+  text: string
+}
+
+export interface GitSearchView {
+  dir: string
+  hits: GitSearchHit[]
+  truncated: boolean
+}
 export interface ModelCatalogView {
   current: ModelChoice | null
   providers: ModelProviderView[]
@@ -197,8 +230,12 @@ export interface ConversationSummary {
   title: string
   /** Folder the conversation is filed under; `未分组` when unknown. */
   workspace: string
+  /** Display name of the folder (last path segment unless renamed). */
+  workspaceName: string
   updatedAt: number
   turnCount: number
+  pinned: boolean
+  archived: boolean
 }
 
 /** `GET /rea/api/chat/history` payload. */
@@ -206,8 +243,11 @@ export interface ChatHistoryView {
   conversationId: string
   title: string
   workspace: string
+  workspaceName: string
   turns: StoredTurn[]
   updatedAt: number
+  pinned: boolean
+  archived: boolean
   conversations: ConversationSummary[]
 }
 

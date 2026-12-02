@@ -1,13 +1,18 @@
-# dsh-rea 接口契约（v3，2026-12-02 定稿）
+# dsh-rea 接口契约（v4，2026-12-02 定稿）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
-契约版本常量 `CONTRACT_VERSION`（当前 3）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
+契约版本常量 `CONTRACT_VERSION`（当前 4）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
 字段定义在 `src/shared/contract.ts`，两处必须同步。
 
-v3 变更：新增 `GET /rea/api/models`；`POST /rea/api/chat/history` 新建会话；
+v3 变更（保留）：新增 `GET /rea/api/models`；`POST /rea/api/chat/history` 新建会话；
 `GET|DELETE /rea/api/chat/history` 支持 `?conversation=`；`ChatRequest` 增加 `conversationId` 与
-`model`（单轮模型路由覆盖），`ChatHistoryView` 变成「当前会话 + 会话摘要列表」；布局改为
-「折叠工作区栏 + 对话 + 右侧控件栏」，新增 `@` 文件引用与「模型助手」设置。
+`model`（单轮模型路由覆盖），`ChatHistoryView` 变成「当前会话 + 会话摘要列表」；新增 `@` 文件引用。
+
+v4 变更：新增「模型助手」页签；工作区入口上移到页签行并使用覆盖式抽屉；删除 composer 下方
+「文件 / 计划」按钮；工作区显示名改为 `basename(path)` 或自定义名称；新增会话/工作区右键管理、
+会话全文搜索与 Git 搜索。`ConversationSummary` 增加 `workspaceName/pinned/archived`，
+`ChatHistoryView` 同步；新增 `PATCH|DELETE /rea/api/chat/conversation`、
+`PATCH|DELETE /rea/api/chat/workspace`、`GET /rea/api/chat/search`、`GET /rea/api/git/search`。
 
 v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tree`、`ChatResponse.turns` 与
 `JobView.target`；右侧「模型注释」列删除；配置新增 `dataDir`。
@@ -23,12 +28,17 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 
 ## 2. 页面功能区
 
+页签顺序固定为「对话 / 最近任务 / 引擎与运行时 / 工具目录 / 模型助手」；工作区触发器
+（`☰ 工作区`）固定在页签行最左侧，抽屉以遮罩覆盖内容区，不压缩对话宽度。
+
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| 对话（默认页） | 左侧默认折叠的「工作区」栏（按文件夹分组会话，展开 236px，折叠 38px）+ 中间对话 + 右侧 296px 控件栏；composer 支持 `/` 菜单、`@` 文件引用与「文件」按钮；「当前目录」旁为「模型助手」入口 | `GET /rea/api/models`、chat history、tree、jobs |
+| 对话（默认页） | 对话占主宽 + 右侧 296px 控件栏；composer 支持 `/` 菜单和 `@` 文件引用，下方不再有「文件 / 计划」按钮 | `GET /rea/api/models`、chat history、tree、jobs |
+| 工作区抽屉 | 文件夹按 `workspaceName` 显示；搜索框支持「对话 / Git」切换；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | search、workspace、conversation 接口 |
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
 | 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索） | `GET /rea/api/catalog` |
+| 模型助手 | 提供方/模型下拉，保存为当前浏览器的单轮模型路由；可「跟随 Harness 默认」 | `GET /rea/api/models` |
 
 ## 3. Host API（前缀 `/rea/api`）
 
@@ -47,6 +57,12 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | GET | `/rea/api/chat/history?conversation=` | 当前/指定会话 `{conversationId,title,workspace,turns,updatedAt,conversations[]}`；每个会话最多 200 轮 | 200 | — |
 | POST | `/rea/api/chat/history` | 新建会话 `{workspace?}`，返回同样的视图 | 200 | 400 |
 | DELETE | `/rea/api/chat/history?conversation=` | 清空指定/当前会话（保留会话条目） | 200 | — |
+| PATCH | `/rea/api/chat/conversation` | `{id,title?,pinned?,archived?}` 更新一个会话；置顶优先排序 | 200 | 400 |
+| DELETE | `/rea/api/chat/conversation?id=` | 永久删除会话，并切到邻接会话 | 200 | 400 |
+| PATCH | `/rea/api/chat/workspace` | `{path,name}` 修改工作区显示名（只改显示名） | 200 | 400 |
+| DELETE | `/rea/api/chat/workspace?path=` | 从工作区栏移除该文件夹分组及其会话；不删除磁盘目录 | 200 | 400 |
+| GET | `/rea/api/chat/search?q=` | 会话全文搜索（标题 + 全部轮次），最多 60 条 | 200 | — |
+| GET | `/rea/api/git/search?dir=&q=` | 在 `dir` 内执行 `git grep -n -I -F`，最多 60 条；非仓库返回空 | 200 | 400 / 404 / 504 |
 | GET | `/rea/api/models` | 模型路由目录 `{current,providers[{id,name,models[]}]}` | 200 | — |
 | GET | `/rea/api/tree?dir=` | 只读目录浏览（目录全部列出，文件按扩展名白名单） | 200 | 400 / 404 |
 | GET | `/rea/api/jobs` | 最近任务列表（新→旧） | 200 | — |
