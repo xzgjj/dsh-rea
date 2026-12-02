@@ -11,7 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
@@ -476,8 +476,9 @@ export class ConversationStore {
         this.activeId = record.id
       }
     } catch {
-      // Missing or unreadable state starts empty; the page shows an empty
-      // conversation rather than an error banner.
+      // Missing or unreadable state starts empty; keep a copy of the damaged
+      // bytes before the next persist replaces the file, so recovery is possible.
+      await this.quarantineCorrupt()
       this.conversations = []
       this.workspaceNames = {}
       this.workspaces = []
@@ -496,8 +497,24 @@ export class ConversationStore {
       workspaces: this.workspaces,
     }
     const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`
-    await writeFile(tmp, JSON.stringify(state), 'utf8')
-    await rename(tmp, this.file)
+    let renamed = false
+    try {
+      await writeFile(tmp, JSON.stringify(state), 'utf8')
+      await rename(tmp, this.file)
+      renamed = true
+    } finally {
+      if (!renamed) await rm(tmp, { force: true }).catch(() => undefined)
+    }
+  }
+
+  /** Preserve damaged bytes next to the state file; best effort, never throws. */
+  private async quarantineCorrupt(): Promise<void> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    try {
+      await copyFile(this.file, `${this.file}.corrupt-${stamp}.json`)
+    } catch {
+      // Missing file or a read-only directory: nothing to preserve or no room.
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -227,6 +227,10 @@ describe('ConversationStore', () => {
     const store = new ConversationStore(dir)
 
     expect((await store.read()).turns).toEqual([])
+    const backup = readdirSync(dir).find(name => name.startsWith('state.json.corrupt-'))
+    expect(backup).toBeDefined()
+    expect(readFileSync(join(dir, backup as string), 'utf8')).toBe('{not json')
+
     await store.append([{ role: 'user', text: 'fresh' }])
 
     const parsed = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as {
