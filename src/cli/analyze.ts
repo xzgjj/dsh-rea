@@ -1,14 +1,12 @@
 /**
- * `dsh-rea analyze`: run one REA command through the isolated runtime and
- * print a normalized result.
+ * `dsh-rea analyze`: execute the shared host analysis path and render its
+ * result. Target, argument and runtime checks live in `host/analysis.ts`; this
+ * module only maps outcomes to the documented CLI exit codes and text.
  */
 
-import { stat } from 'node:fs/promises'
-
 import { ERROR_CODES, ReaError, type JobRequest, type RuntimeInfo } from '../shared/contract.js'
-import { validateTargetInput } from '../shared/target.js'
 import type { ReaConfig } from '../host/config.js'
-import { runReaJob } from '../host/exec.js'
+import { runAnalysis, type AnalysisRun } from '../host/analysis.js'
 import { probeRuntime } from '../host/runtime.js'
 
 /** Injectable probe so tests do not depend on the machine's Node version. */
@@ -33,11 +31,12 @@ export interface CommandResult {
 }
 
 /**
- * Validate the target and run the analysis.
+ * Run one analysis through the shared host path.
  *
  * @param config - resolved config.
  * @param request - job request (target required).
  * @param json - emit a single JSON object.
+ * @param deps - injected runtime probe.
  * @returns exit code and the text to print.
  */
 export async function runAnalyze(
@@ -46,70 +45,27 @@ export async function runAnalyze(
   json: boolean,
   deps: AnalyzeDeps = {},
 ): Promise<CommandResult> {
-  const target = validateTargetInput(request.target)
-  if (!target.ok) return { code: EXIT.invalidTarget, output: `dsh-rea: ${target.reason}` }
-
-  let info: Awaited<ReturnType<typeof stat>>
   try {
-    info = await stat(target.path)
-  } catch (error) {
-    if ((error as { code?: unknown }).code === 'ENOENT') {
-      return {
-        code: EXIT.invalidTarget,
-        output: `dsh-rea: target not found or not a file: ${target.path}`,
-      }
-    }
-    throw new ReaError(
-      ERROR_CODES.INTERNAL,
-      `cannot inspect target ${target.path}: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-  if (!info.isFile()) {
-    return { code: EXIT.invalidTarget, output: `dsh-rea: target not found or not a file: ${target.path}` }
-  }
-
-  let runtime: RuntimeInfo
-  try {
-    runtime = await (deps.probe ?? probeRuntime)(config)
-  } catch (error) {
-    return {
-      code: EXIT.runtimeNotReady,
-      output: `dsh-rea: runtime probe failed: ${error instanceof Error ? error.message : String(error)}`,
-    }
-  }
-  if (!runtime.nodeCompatible) {
-    return {
-      code: EXIT.runtimeNotReady,
-      output: `dsh-rea: unsupported Node runtime ${runtime.nodeVersion ?? '(missing)'} at ${runtime.nodePath}`,
-    }
-  }
-  if (!runtime.reaInstalled) {
-    return { code: EXIT.runtimeNotReady, output: `dsh-rea: REA script not found: ${runtime.reaScript}` }
-  }
-  if (request.provider === 'ghidra' && !runtime.ghidraPresent) {
-    return {
-      code: EXIT.runtimeNotReady,
-      output: 'dsh-rea: ENGINE_MISSING: the requested Ghidra engine is not configured',
-    }
-  }
-
-  const started = Date.now()
-  try {
-    const outcome = await runReaJob(
+    const run: AnalysisRun = await runAnalysis(
       config,
-      { ...request, target: target.path },
-      { timeoutMs: config.jobTimeoutMs, signal: new AbortController().signal, maxOutputBytes: config.maxOutputChars * 4 },
+      request,
+      {
+        timeoutMs: config.jobTimeoutMs,
+        signal: new AbortController().signal,
+        maxOutputBytes: config.maxOutputChars * 4,
+      },
+      { runtime: () => (deps.probe ?? probeRuntime)(config) },
     )
     const payload = {
       ok: true as const,
-      provider: outcome.result.provider ?? null,
-      durationMs: Date.now() - started,
-      truncated: outcome.result.truncated,
-      text: outcome.result.text,
+      provider: run.outcome.result.provider ?? null,
+      durationMs: run.durationMs,
+      truncated: run.outcome.result.truncated,
+      text: run.outcome.result.text,
     }
     return {
       code: EXIT.ok,
-      output: json ? JSON.stringify(payload) : outcome.result.text,
+      output: json ? JSON.stringify(payload) : run.outcome.result.text,
     }
   } catch (error) {
     const rea =
@@ -117,10 +73,48 @@ export async function runAnalyze(
         ? error
         : new ReaError(ERROR_CODES.INTERNAL, error instanceof Error ? error.message : String(error))
     return {
-      code: EXIT.analysisFailed,
+      code: exitCodeForAnalysisError(rea),
       output: json
         ? JSON.stringify({ ok: false, error: rea.toPayload() })
-        : `dsh-rea: ${rea.code}: ${rea.message}`,
+        : `dsh-rea: ${describeAnalysisError(rea)}`,
     }
+  }
+}
+
+/** Map a preparation or execution error to a documented CLI exit code. */
+export function exitCodeForAnalysisError(error: ReaError): number {
+  switch (error.code) {
+    case ERROR_CODES.INVALID_TARGET:
+    case ERROR_CODES.TARGET_NOT_FOUND:
+    case ERROR_CODES.TARGET_NOT_FILE:
+      return EXIT.invalidTarget
+    case ERROR_CODES.INVALID_REQUEST:
+      return EXIT.usage
+    case ERROR_CODES.NODE_INCOMPATIBLE:
+    case ERROR_CODES.REA_NOT_INSTALLED:
+    case ERROR_CODES.ENGINE_MISSING:
+      return EXIT.runtimeNotReady
+    case ERROR_CODES.INTERNAL:
+      return error.details?.phase === 'runtime-probe' ? EXIT.runtimeNotReady : EXIT.analysisFailed
+    default:
+      return EXIT.analysisFailed
+  }
+}
+
+/** Human-readable line for one analysis error. */
+function describeAnalysisError(error: ReaError): string {
+  const details = error.details ?? {}
+  switch (error.code) {
+    case ERROR_CODES.TARGET_NOT_FOUND:
+    case ERROR_CODES.TARGET_NOT_FILE:
+      return `target not found or not a file: ${String(details.path ?? '')}`
+    case ERROR_CODES.NODE_INCOMPATIBLE:
+      return `unsupported Node runtime ${String(details.nodeVersion ?? '(missing)')} at ${String(details.nodePath ?? '')}`
+    case ERROR_CODES.REA_NOT_INSTALLED:
+      return `REA script not found: ${String(details.reaScript ?? '')}`
+    case ERROR_CODES.ENGINE_MISSING:
+      return `ENGINE_MISSING: ${error.message}`
+    default:
+      return `${error.code}: ${error.message}`
   }
 }

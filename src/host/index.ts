@@ -28,10 +28,10 @@ import {
   type McpInfo,
   type ModelCatalogView,
   type RuntimeInfo,
-  type TargetInfo,
 } from '../shared/contract.js'
-import { detectTargetKind, validateTargetInput } from '../shared/target.js'
+import { validateTargetInput } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
+import { inspectTarget } from './analysis.js'
 import { cancelAgentTurn, disposeAgents, runAgentTurn, type AgentFactoryLike } from './agent.js'
 import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
@@ -480,26 +480,6 @@ async function inspectDirectory(dir: string): Promise<DirView> {
 function extensionOf(name: string): string {
   const index = name.lastIndexOf('.')
   return index < 0 ? '' : name.slice(index).toLowerCase()
-}
-
-async function inspectTarget(path: string): Promise<TargetInfo> {
-  try {
-    const resolved = await withTimeout(realpath(path), STAT_TIMEOUT_MS)
-    const info = await withTimeout(stat(resolved), STAT_TIMEOUT_MS)
-    return {
-      path: resolved,
-      exists: true,
-      isDirectory: info.isDirectory(),
-      sizeBytes: info.size,
-      kind: detectTargetKind(resolved),
-    }
-  } catch (error) {
-    const code = (error as { code?: unknown }).code
-    if (code === 'ENOENT') return { path, exists: false, kind: detectTargetKind(path) }
-    throw new ReaError(ERROR_CODES.INVALID_TARGET, `cannot inspect target: ${String(code ?? 'unknown error')}`, {
-      path,
-    })
-  }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

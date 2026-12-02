@@ -102,7 +102,7 @@ describe('runAnalyze', () => {
   it('reports ENGINE_MISSING when Ghidra is explicitly requested but absent', async () => {
     const result = await runAnalyze(
       config(),
-      { kind: 'decompile', target: fixture, provider: 'ghidra' },
+      { kind: 'decompile', target: fixture, selector: 'main', provider: 'ghidra' },
       false,
       { probe: async () => ({ ...readyRuntime, ghidraPresent: false }) },
     )

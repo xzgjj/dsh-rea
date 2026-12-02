@@ -33,8 +33,8 @@ import {
   type SubagentListView,
   type TargetInfo,
 } from '../shared/contract.js'
-import { validateTargetInput } from '../shared/target.js'
-import { buildReaCommandArgs, REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
+import { REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
+import { prepareJob } from './analysis.js'
 import type { JobManager } from './jobs.js'
 import type { AppendResult, TurnInput } from './history.js'
 
@@ -352,45 +352,13 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   if (path === '/rea/api/jobs') {
     if (method === 'GET') return ok(deps.jobs.list())
     if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
-    const jobRequest = parseJobRequest(request.body)
-
-    if (jobRequest.kind !== 'doctor') {
-      const target = validateTargetInput(jobRequest.target)
-      if (!target.ok) throw new ReaError(ERROR_CODES.INVALID_TARGET, target.reason)
-      const info = await deps.targetInfo(target.path)
-      if (!info.exists) {
-        throw new ReaError(ERROR_CODES.TARGET_NOT_FOUND, 'target does not exist', { path: target.path })
-      }
-      if (info.isDirectory === true) {
-        throw new ReaError(ERROR_CODES.TARGET_NOT_FILE, 'target is a directory, not a file', {
-          path: target.path,
-        })
-      }
-      jobRequest.target = info.path
-    }
-    // Validate remaining arguments before accepting the job so a bad selector
-    // is a 400, not a 202 followed by an asynchronous failure.
-    buildReaCommandArgs(jobRequest)
-
-    const runtime = await deps.runtime()
-    if (!runtime.nodeCompatible) {
-      throw new ReaError(ERROR_CODES.NODE_INCOMPATIBLE, 'the configured Node runtime is not supported by REA', {
-        nodePath: runtime.nodePath,
-        nodeVersion: runtime.nodeVersion,
-      })
-    }
-    if (!runtime.reaInstalled) {
-      throw new ReaError(ERROR_CODES.REA_NOT_INSTALLED, 'REA entry script is missing', {
-        reaScript: runtime.reaScript,
-      })
-    }
-    // Only an explicit Ghidra request can be blocked here: the default provider
-    // is chosen by REA, so a missing Ghidra install must not reject every job.
-    if (jobRequest.provider === 'ghidra' && !runtime.ghidraPresent) {
-      throw new ReaError(ERROR_CODES.ENGINE_MISSING, 'the requested Ghidra engine is not configured', {
-        ghidraPath: runtime.ghidraPath,
-      })
-    }
+    let jobRequest = parseJobRequest(request.body)
+    // Shared with the CLI: target, selector and runtime checks have one order
+    // and one error exit, so the HTTP and command paths cannot drift.
+    jobRequest = (await prepareJob(jobRequest, {
+      runtime: deps.runtime,
+      inspectTarget: deps.targetInfo,
+    })).request
 
     const view = deps.jobs.start(jobRequest)
     return { status: 202, body: { ok: true, data: view } }
