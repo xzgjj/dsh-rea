@@ -38,7 +38,7 @@ export interface ApiResponse {
 
 /** Everything the routes read or mutate. */
 export interface RouteDeps {
-  runtime: () => Promise<RuntimeInfo>
+  runtime: (force?: boolean) => Promise<RuntimeInfo>
   mcp: () => Promise<McpInfo>
   jobs: Pick<JobManager, 'start' | 'get' | 'cancel' | 'list' | 'runningCount'>
   restart: () => Promise<void>
@@ -105,7 +105,8 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
 
   if (path === '/rea/api/status') {
     if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
-    const [runtime, mcp] = await Promise.all([deps.runtime(), deps.mcp()])
+    const force = new URL(request.url, 'http://dsh-rea.invalid').searchParams.get('refresh') === '1'
+    const [runtime, mcp] = await Promise.all([deps.runtime(force), deps.mcp()])
     const snapshot: StatusSnapshot = {
       ok: runtime.nodeCompatible && runtime.reaInstalled && runtime.reaSupported,
       contractVersion: CONTRACT_VERSION,

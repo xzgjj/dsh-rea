@@ -3,10 +3,10 @@
  *
  * Desktop profiles keep every `@deepseek-ai/dsh-mcp-client` Loader row
  * disabled, so the bundle does not rely on a row: it resolves the client from
- * the active profile's `node_modules` (Node package resolution, never an
- * argv-derived path), verifies the package name, and mounts it with
- * `ctx.plugin`. The returned handle is kept so a restart disposes the previous
- * client before mounting a new one.
+ * the active profile's `node_modules` (Node package resolution), then from the
+ * installation Node was launched with, verifies the package name, and mounts
+ * it with `ctx.plugin`. Mounts are generation-guarded so a restart can never
+ * leave two clients (or an unreachable previous handle) behind.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -23,6 +23,8 @@ export interface MountState {
   error?: string
   /** Disposer of the mounted client plugin, when the host returned one. */
   dispose?: () => void
+  /** Bumped by every mount/unmount so a late import cannot overwrite state. */
+  generation: number
 }
 
 /** Minimal host-context slice used for mounting. */
@@ -37,6 +39,9 @@ interface ServerView {
   name?: unknown
 }
 
+/** Resolver seam so tests do not depend on the machine's installation. */
+export type ClientResolver = () => string | undefined
+
 const CLIENT_PACKAGE = '@deepseek-ai/dsh-mcp-client'
 
 function profileDirCandidates(env: NodeJS.ProcessEnv): string[] {
@@ -50,20 +55,70 @@ function profileDirCandidates(env: NodeJS.ProcessEnv): string[] {
   return candidates
 }
 
-/**
- * Verify a resolved package root really is the MCP client, then return its
- * entry. The check keeps a stray `node_modules` on the search path from
- * becoming an arbitrary module load.
- */
-function verifyClientEntry(entry: string): string | undefined {
+function readManifest(dir: string): { name?: unknown; main?: unknown; exports?: unknown } | undefined {
   try {
-    const manifestPath = join(dirname(entry), '..', 'package.json')
-    if (!existsSync(manifestPath)) return undefined
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name?: unknown }
-    return manifest.name === CLIENT_PACKAGE ? entry : undefined
+    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      name?: unknown
+      main?: unknown
+      exports?: unknown
+    }
   } catch {
     return undefined
   }
+}
+
+/**
+ * Nearest package root above an entry path that names the expected package.
+ * Works for `lib/index.js`, `dist/esm/index.js`, and root-level entries.
+ */
+function packageDirOf(entry: string, expected: string): string | undefined {
+  let dir = dirname(entry)
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (existsSync(join(dir, 'package.json'))) {
+      const manifest = readManifest(dir)
+      if (manifest?.name === expected) return dir
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return undefined
+}
+
+/** Resolve the package entry from its manifest (exports string/object, or main). */
+function entryOf(packageDir: string): string | undefined {
+  const manifest = readManifest(packageDir)
+  if (manifest === undefined) return undefined
+  const exportsField = manifest.exports
+  let relative: string | undefined
+  if (typeof exportsField === 'string') relative = exportsField
+  else if (typeof exportsField === 'object' && exportsField !== null) {
+    const dot = (exportsField as Record<string, unknown>)['.']
+    if (typeof dot === 'string') relative = dot
+    else if (typeof dot === 'object' && dot !== null) {
+      const fallback = dot as Record<string, unknown>
+      if (typeof fallback.default === 'string') relative = fallback.default
+      else if (typeof fallback.import === 'string') relative = fallback.import
+    }
+  }
+  if (relative === undefined && typeof manifest.main === 'string') relative = manifest.main
+  if (relative === undefined) relative = 'lib/index.js'
+  const entry = join(packageDir, relative)
+  return existsSync(entry) ? entry : undefined
+}
+
+function findByPackageDir(dir: string): string | undefined {
+  const candidates = [
+    join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client'),
+    join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-mcp-client'),
+  ]
+  for (const packageDir of candidates) {
+    const manifest = readManifest(packageDir)
+    if (manifest?.name !== CLIENT_PACKAGE) continue
+    const entry = entryOf(packageDir)
+    if (entry !== undefined) return entry
+  }
+  return undefined
 }
 
 /** The script Node was launched with; not user data like other argv entries. */
@@ -72,13 +127,8 @@ function scriptAnchor(argv: readonly string[]): string | undefined {
   if (script === undefined || !/[\\/]/.test(script)) return undefined
   let dir = dirname(script)
   for (let depth = 0; depth < 9; depth += 1) {
-    for (const candidate of [
-      join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'),
-      join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'),
-    ]) {
-      const verified = verifyClientEntry(candidate)
-      if (verified !== undefined) return verified
-    }
+    const found = findByPackageDir(dir)
+    if (found !== undefined) return found
     const parent = dirname(dir)
     if (parent === dir) break
     dir = parent
@@ -89,9 +139,8 @@ function scriptAnchor(argv: readonly string[]): string | undefined {
 /**
  * Resolve the client entry.
  *
- * Order: the active profile's own `node_modules` (Node package resolution),
- * then the installation that launched this process (the script Node was
- * started with). Every candidate is verified by package name.
+ * Order: the active profile's own `node_modules`, then the installation that
+ * launched this process. Every candidate is verified by package name.
  *
  * @param options - environment and argv (injectable for tests).
  * @returns the entry path, or undefined when nothing provides the client.
@@ -103,8 +152,8 @@ export function resolveClientPath(
   for (const profileDir of profileDirCandidates(env)) {
     try {
       const requireFromProfile = createRequire(join(profileDir, 'package.json'))
-      const verified = verifyClientEntry(requireFromProfile.resolve(CLIENT_PACKAGE))
-      if (verified !== undefined) return verified
+      const entry = requireFromProfile.resolve(CLIENT_PACKAGE)
+      if (packageDirOf(entry, CLIENT_PACKAGE) !== undefined) return entry
     } catch {
       // try the next candidate
     }
@@ -144,9 +193,6 @@ function hasExternalRow(ctx: MountContext, serverName: string): boolean {
   }
 }
 
-/** Resolver seam so tests do not depend on the machine's installation. */
-export type ClientResolver = () => string | undefined
-
 /**
  * Mount the MCP client for one server.
  *
@@ -177,9 +223,12 @@ export function mountMcpClient(
     state.error = 'MCP client not found (profile or installation)'
     return
   }
+  const generation = state.generation + 1
+  state.generation = generation
   state.status = 'mounting'
   void import(pathToFileURL(clientPath).href)
     .then(module => {
+      if (state.generation !== generation) return
       const handle = ctx.plugin?.(module, {
         serverName: config.mcpServerName,
         transport: 'stdio',
@@ -192,23 +241,34 @@ export function mountMcpClient(
           REA_MCP_TOOL_CATALOG_PROFILE: 'hot-cold',
         },
       })
+      if (state.generation !== generation) {
+        try {
+          ;(handle as { dispose?: () => void })?.dispose?.()
+        } catch {
+          /* mounted then superseded; nothing else to do */
+        }
+        return
+      }
       if (typeof (handle as { dispose?: unknown })?.dispose === 'function') {
         state.dispose = (handle as { dispose: () => void }).dispose
       }
       state.status = 'mounted'
     })
     .catch((error: unknown) => {
+      if (state.generation !== generation) return
       state.status = 'failed'
       state.error = error instanceof Error ? error.message : String(error)
     })
 }
 
 /**
- * Dispose the mounted client, if any, and return to idle.
+ * Dispose the mounted client, if any, and return to idle. Bumps the generation
+ * so an import still in flight cannot publish a stale mount.
  *
  * @param state - mount state.
  */
 export function unmountMcpClient(state: MountState): void {
+  state.generation += 1
   try {
     state.dispose?.()
   } catch {

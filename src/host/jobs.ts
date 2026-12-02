@@ -196,17 +196,26 @@ export class JobManager {
       }
     } finally {
       clearTimeout(timer)
+      this.#prune()
     }
   }
 
   #prune(): void {
-    while (this.#order.length > this.#historyLimit + this.#options.maxJobs) {
-      const oldest = this.#order[0]
-      if (oldest === undefined) return
-      const job = this.#jobs.get(oldest)
-      if (job?.state === 'running') return
-      this.#order.shift()
-      this.#jobs.delete(oldest)
+    let completed = 0
+    for (const job of this.#jobs.values()) if (job.state !== 'running') completed += 1
+    let excess = completed - this.#historyLimit
+    if (excess <= 0) return
+    for (let index = 0; index < this.#order.length && excess > 0; ) {
+      const id = this.#order[index]
+      if (id === undefined) return
+      const job = this.#jobs.get(id)
+      if (job !== undefined && job.state === 'running') {
+        index += 1
+        continue
+      }
+      this.#order.splice(index, 1)
+      this.#jobs.delete(id)
+      excess -= 1
     }
   }
 }

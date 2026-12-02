@@ -87,7 +87,7 @@ const RUNTIME_CACHE_MS = 30_000
  */
 export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): void {
   const config = resolveConfig(rawConfig)
-  const mount: MountState = { status: 'idle' }
+  const mount: MountState = { status: 'idle', generation: 0 }
 
   const jobs = new JobManager({
     timeoutMs: config.jobTimeoutMs,
@@ -102,23 +102,39 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
   })
 
   let runtimeCache: { at: number; value: RuntimeInfo } | undefined
-  const runtime = async (): Promise<RuntimeInfo> => {
-    if (runtimeCache !== undefined && Date.now() - runtimeCache.at < RUNTIME_CACHE_MS) {
+  let runtimeInFlight: Promise<RuntimeInfo> | undefined
+  const runtime = async (force = false): Promise<RuntimeInfo> => {
+    if (!force && runtimeCache !== undefined && Date.now() - runtimeCache.at < RUNTIME_CACHE_MS) {
       return runtimeCache.value
     }
-    const value = await probeRuntime(config)
-    runtimeCache = { at: Date.now(), value }
-    return value
+    if (runtimeInFlight !== undefined) return runtimeInFlight
+    runtimeInFlight = probeRuntime(config)
+      .then(value => {
+        runtimeCache = { at: Date.now(), value }
+        return value
+      })
+      .finally(() => {
+        runtimeInFlight = undefined
+      })
+    return runtimeInFlight
+  }
+
+  let restartQueue: Promise<void> = Promise.resolve()
+  const enqueueRestart = (): Promise<void> => {
+    const run = restartQueue.then(async () => {
+      await restartServer(ctx, config, mount)
+    })
+    restartQueue = run.catch(() => {})
+    return run.finally(() => {
+      runtimeCache = undefined
+    })
   }
 
   const deps: RouteDeps = {
     runtime,
     mcp: async () => readMcp(ctx, config, mount),
     jobs,
-    restart: async () => {
-      await restartServer(ctx, config, mount)
-      runtimeCache = undefined
-    },
+    restart: enqueueRestart,
     catalog: () => readCatalog(ctx, config.mcpServerName),
     targetInfo: inspectTarget,
     maxJobs: config.maxJobs,
@@ -129,7 +145,10 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     path: '/rea/api',
     handler: createHandler(deps),
   })
-  ctx.effect?.(() => () => dispose())
+  ctx.effect?.(() => () => {
+    dispose()
+    unmountMcpClient(mount)
+  })
 
   mountMcpClient(ctx, config, mount)
 }
@@ -164,6 +183,13 @@ function createHandler(
               code: ERROR_CODES.INTERNAL,
               message: error instanceof Error ? error.message : String(error),
             }
+      // A 413 must reach the client before the socket closes; drain the rest
+      // of the request instead of destroying it first.
+      if (payload.code === ERROR_CODES.PAYLOAD_TOO_LARGE) {
+        writeJson(res, 413, { ok: false, error: payload }, { connection: 'close' })
+        req.resume()
+        return
+      }
       writeJson(res, error instanceof ReaError ? 400 : 500, { ok: false, error: payload })
     }
   }
@@ -180,7 +206,6 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += buffer.length
     if (size > MAX_BODY_BYTES) {
-      req.destroy()
       throw new ReaError(ERROR_CODES.PAYLOAD_TOO_LARGE, 'request body is too large')
     }
     chunks.push(buffer)
@@ -195,18 +220,24 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
+function writeJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): void {
   if (res.headersSent || res.writableEnded) return
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    ...extraHeaders,
   })
   res.end(JSON.stringify(body))
 }
 
 async function inspectTarget(path: string): Promise<TargetInfo> {
   try {
-    const resolved = await realpath(path)
+    const resolved = await withTimeout(realpath(path), STAT_TIMEOUT_MS)
     const info = await withTimeout(stat(resolved), STAT_TIMEOUT_MS)
     return {
       path: resolved,
@@ -215,8 +246,12 @@ async function inspectTarget(path: string): Promise<TargetInfo> {
       sizeBytes: info.size,
       kind: detectTargetKind(resolved),
     }
-  } catch {
-    return { path, exists: false, kind: detectTargetKind(path) }
+  } catch (error) {
+    const code = (error as { code?: unknown }).code
+    if (code === 'ENOENT') return { path, exists: false, kind: detectTargetKind(path) }
+    throw new ReaError(ERROR_CODES.INVALID_TARGET, `cannot inspect target: ${String(code ?? 'unknown error')}`, {
+      path,
+    })
   }
 }
 

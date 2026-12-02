@@ -55,8 +55,9 @@
 - 并发：`maxJobs`（默认 2），超出返回 `JOB_LIMIT`。
 - 结果：`{ provider?, text, truncated, meta? }`；`text` 超过 `maxOutputChars` 截断并置 `truncated=true`
   （按字节预算判断，跨过预算即标记）。
-- 历史：内存保留 20 条已完成任务 + 最多 2 条运行中；重启清空。
-- 取消：DELETE 发送终止信号，状态置 `canceled`；子进程整树终止后才释放并发槽位。
+- 历史：内存保留 20 条已完成任务 + 最多 `maxJobs` 条运行中；重启清空。
+- 取消：DELETE 发送终止信号，状态置 `canceled`；子进程整树终止后释放并发槽位。
+  若 `taskkill /T` 后 5s 内仍未收到 close，任务按 `TIMEOUT`/`CANCELED` 结束并释放槽位（记录该取舍）。
 
 ## 5. 配置（bundle 行 `config`）
 
@@ -110,12 +111,15 @@
 
 ## 9. 权限与安全
 
-- 浏览器信任栅栏（见 §3）是唯一访问控制；DSH webserver 本身无认证，本插件不新增端口。
-- 目标只接受本地盘符绝对路径；UNC/设备路径拒绝，避免 SMB 强制认证；stat 有 3s 超时。
+- 浏览器信任栅栏（见 §3）是唯一访问控制，**前提是 DSH 只绑定 loopback**；DSH webserver 本身无认证，
+  防护对象是页面（DNS rebinding / 跨站），不防护本机进程。Origin 要求 scheme、authority 一致且禁止 userinfo。
+- `/status?refresh=1` 绕过 30s 运行时缓存；`POST /restart` 在 finally 中清缓存。
+- 目标只接受本地盘符绝对路径；UNC/设备路径拒绝，避免 SMB 强制认证；realpath 与 stat 均有 3s 超时。
 - 目标文件只读，不写入目标目录；输出只进内存与页面。
 - 只执行配置里固定的 `nodeExecutable` / `reaScript`，参数以数组传递，不经 shell；selector 白名单校验。
 - 子进程环境最小化；超时/取消用 `taskkill /T` 杀进程树，失败回退 `kill()`，并在 close 后释放槽位。
-- MCP 客户端只从当前 profile 的 `node_modules` 用 Node 包解析加载并校验包名，不读取 argv 路径。
+- MCP 客户端只从当前 profile 的 `node_modules`（Node 包解析）或启动脚本所在安装加载，并校验包名；
+  不读取其它 argv 路径。挂载按 generation 串行，重启不会重复挂载或丢失旧句柄。
 
 ## 10. 错误模型
 

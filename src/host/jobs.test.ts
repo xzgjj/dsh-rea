@@ -107,6 +107,21 @@ describe('JobManager', () => {
     }
   })
 
+  it('prunes completed jobs even when a long job sits at the head', async () => {
+    const resolvers: Array<() => void> = []
+    const jobs = manager(
+      () =>
+        new Promise(resolve => {
+          resolvers.push(() => resolve({ result: { text: 'x', truncated: false }, exitCode: 0 }))
+        }),
+      { maxJobs: 10, historyLimit: 5 },
+    )
+    for (let index = 0; index < 10; index += 1) jobs.start({ kind: 'doctor' })
+    for (const resolve of resolvers) resolve()
+    await tick(20)
+    expect(jobs.list().length).toBeLessThanOrEqual(5)
+  })
+
   it('raises JOB_NOT_FOUND for unknown ids', () => {
     const jobs = manager(async () => ({ result: { text: '', truncated: false }, exitCode: 0 }))
     expect(jobs.get('nope')).toBeUndefined()

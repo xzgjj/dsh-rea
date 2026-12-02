@@ -60,7 +60,9 @@ export function isTrustedApiRequest(request: TrustRequest): boolean {
   if (origin === undefined) return true
   if (origin === 'null') return false
   try {
-    return new URL(origin).host === hostUrl.host
+    const originUrl = new URL(origin)
+    if (originUrl.username !== '' || originUrl.password !== '') return false
+    return originUrl.protocol === hostUrl.protocol && originUrl.host === hostUrl.host
   } catch {
     return false
   }

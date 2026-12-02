@@ -153,7 +153,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
-  function Engines(props: { status: StatusSnapshot | null; onRefresh: () => void; onRestart: () => void }): ReactElement {
+  function Engines(props: {
+    status: StatusSnapshot | null
+    onRefresh: () => void
+    onRestart: () => void
+    restarting: boolean
+  }): ReactElement {
     const runtime = props.status?.runtime
     return h(
       Card,
@@ -164,7 +169,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           { className: 'drea-toolbar' },
           h(
             'button',
-            { type: 'button', className: 'drea-btn', onClick: props.onRestart },
+            { type: 'button', className: 'drea-btn', onClick: props.onRestart, disabled: props.restarting },
             tr('engine.restart'),
           ),
           h(
@@ -258,10 +263,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     function cancel(): void {
       const current = job
-      if (current !== null && !isFinished(current)) {
-        void cancelJob(deps.fetchImpl, current.id).catch(() => {})
-      }
       abortRef.current?.abort()
+      if (current !== null && !isFinished(current)) {
+        void cancelJob(deps.fetchImpl, current.id)
+          .then(done => setJob(done))
+          .catch(() => {})
+      }
     }
 
     const result = job?.result
@@ -348,7 +355,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               'div',
               { className: 'drea-meta' },
               h('span', null, kindLabel(job.kind)),
-              h('span', null, job.state),
+              h('span', null, tr(`analyze.states.${job.state}`)),
               job.durationMs === undefined
                 ? null
                 : h('span', null, tr('analyze.duration', { duration: formatDuration(job.durationMs) })),
@@ -513,13 +520,14 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [jobs, setJobs] = React.useState<JobView[]>([])
     const [error, setError] = React.useState<string | null>(null)
     const [loading, setLoading] = React.useState(false)
+    const [restarting, setRestarting] = React.useState(false)
 
-    const load = React.useCallback(async (): Promise<void> => {
+    const load = React.useCallback(async (force = false): Promise<void> => {
       setLoading(true)
       setError(null)
       try {
         const [nextStatus, nextCatalog, nextJobs] = await Promise.all([
-          getStatus(deps.fetchImpl),
+          getStatus(deps.fetchImpl, force),
           getCatalog(deps.fetchImpl),
           listJobs(deps.fetchImpl),
         ])
@@ -534,16 +542,26 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     }, [])
 
     React.useEffect(() => {
-      void load()
+      void load(false)
     }, [load])
 
     const restart = React.useCallback(async (): Promise<void> => {
+      setRestarting(true)
       try {
         await restartServer(deps.fetchImpl)
+        // The stdio client reconnects in the background; poll until it is up
+        // (or give up) so the page does not show a stale "disconnected".
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          await new Promise<void>(resolve => setTimeout(resolve, 1500))
+          const next = await getStatus(deps.fetchImpl, true)
+          if (next.mcp.connected) break
+        }
       } catch (caught) {
         setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      } finally {
+        setRestarting(false)
       }
-      await load()
+      await load(true)
     }, [load])
 
     const mismatch = status !== null && status.contractVersion !== CONTRACT_VERSION
@@ -576,7 +594,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             {
               type: 'button',
               className: 'drea-btn',
-              onClick: () => void load(),
+              onClick: () => void load(true),
               disabled: loading,
             },
             tr('status.refresh'),
@@ -618,11 +636,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         h(
           'div',
           { className: 'drea-stack' },
-          h(Engines, { status, onRefresh: () => void load(), onRestart: () => void restart() }),
+          h(Engines, {
+            status,
+            onRefresh: () => void load(true),
+            onRestart: () => void restart(),
+            restarting,
+          }),
           h(PromptStarter),
         ),
       ),
-      h(Diagnostics, { jobs, onRefresh: () => void load() }),
+      h(Diagnostics, { jobs, onRefresh: () => void load(true) }),
       h('span', { style: visuallyHidden }, 'dsh-rea'),
     )
   }

@@ -62,10 +62,7 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
           documentRef.head.append(style)
 
           const effect: (callback: () => () => void) => () => void =
-            ctx.effect ?? (callback => {
-              callback()
-              return () => {}
-            })
+            ctx.effect ?? (callback => callback())
           effect(() => () => style.remove())
 
           const fetchImpl = options.fetchImpl ?? (globalThis.fetch.bind(globalThis) as FetchLike)

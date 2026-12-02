@@ -194,12 +194,14 @@ function runProcess(
     }
 
     const timer = setTimeout(() => {
+      if (settled || child.exitCode !== null) return
       timedOut = true
       killTree()
     }, options.timeoutMs)
     timer.unref?.()
 
     const onAbort = (): void => {
+      if (settled || child.exitCode !== null) return
       canceled = true
       killTree()
     }

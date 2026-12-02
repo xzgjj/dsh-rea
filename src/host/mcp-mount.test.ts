@@ -119,20 +119,20 @@ describe('resolveClientPath', () => {
 
 describe('mountMcpClient', () => {
   it('skips mounting when an external row already owns the name', () => {
-    const state: MountState = { status: 'idle' }
+    const state: MountState = { status: 'idle', generation: 0 }
     mountMcpClient(ctxWith({ views: [{ name: 'rea' }] }), baseConfig, state)
     expect(state.status).toBe('mounted')
   })
 
   it('fails cleanly when the client package is missing', () => {
-    const state: MountState = { status: 'idle' }
+    const state: MountState = { status: 'idle', generation: 0 }
     mountMcpClient(ctxWith({ plugin: () => undefined }), baseConfig, state, () => undefined)
     expect(state.status).toBe('failed')
     expect(state.error).toContain('MCP client not found')
   })
 
   it('mounts through ctx.plugin and disposes on unmount', async () => {
-    const state: MountState = { status: 'idle' }
+    const state: MountState = { status: 'idle', generation: 0 }
     const dispose = () => {}
     const plugin = (): { dispose: () => void } => ({ dispose })
     const profile = makeProfile(true)
@@ -147,4 +147,30 @@ describe('mountMcpClient', () => {
       rmSync(profile.dir, { recursive: true, force: true })
     }
   })
+
+  it('never publishes a mount superseded by unmount', async () => {
+    const state: MountState = { status: 'idle', generation: 0 }
+    let pluginCalls = 0
+    const profile = makeProfile(true)
+    try {
+      mountMcpClient(
+        ctxWith({
+          plugin: () => {
+            pluginCalls += 1
+            return { dispose: () => {} }
+          },
+        }),
+        baseConfig,
+        state,
+        () => profile.entry,
+      )
+      unmountMcpClient(state)
+      await tick(300)
+      expect(pluginCalls).toBe(0)
+      expect(state.status).toBe('idle')
+    } finally {
+      rmSync(profile.dir, { recursive: true, force: true })
+    }
+  })
 })
+
