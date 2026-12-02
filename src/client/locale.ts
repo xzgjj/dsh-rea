@@ -119,6 +119,7 @@ export const EN = {
     new: 'New',
     pickFolder: 'Choose a workspace folder with the system dialog',
     newChat: 'New chat',
+    newChatHere: 'New chat in this workspace',
     current: 'Current folder',
     ungrouped: 'Ungrouped',
     empty: 'No conversations yet.',
@@ -142,13 +143,9 @@ export const EN = {
     empty: 'No files in this folder. Type a path or browse.',
   },
   search: {
-    placeholder: 'Search conversations or Git…',
-    chat: 'Conversations',
-    git: 'Git',
+    placeholder: 'Search conversations…',
     searching: 'Searching…',
     empty: 'No conversation matches.',
-    gitEmpty: 'No Git matches.',
-    noWorkspace: 'Open a conversation filed under a folder before searching Git.',
   },
   picker: {
     title: 'Select a target file',
@@ -163,6 +160,16 @@ export const EN = {
   },
   history: {
     clear: 'Clear conversation',
+  },
+  record: {
+    title: 'Conversation records',
+    empty: 'No records in this conversation yet.',
+    user: 'You',
+    assistant: 'Assistant',
+    tool: 'Tool',
+    input: 'Input',
+    output: 'Output',
+    running: 'Running…',
   },
   run: {
     title: 'Run trace',
@@ -318,6 +325,7 @@ export const ZH = {
     new: '新建',
     pickFolder: '选择工作区文件夹（调用系统目录选择器）',
     newChat: '新对话',
+    newChatHere: '在此工作区新建对话',
     current: '当前目录',
     ungrouped: '未分组',
     empty: '还没有对话。',
@@ -341,13 +349,9 @@ export const ZH = {
     empty: '这个目录没有可选文件，可直接输入路径或浏览。',
   },
   search: {
-    placeholder: '搜索对话或 Git…',
-    chat: '对话',
-    git: 'Git',
+    placeholder: '搜索对话…',
     searching: '搜索中…',
     empty: '没有匹配的对话。',
-    gitEmpty: '没有匹配的 Git 结果。',
-    noWorkspace: '先在归档到文件夹的对话里进入，才能搜索 Git。',
   },
   picker: {
     title: '选择目标文件',
@@ -362,6 +366,16 @@ export const ZH = {
   },
   history: {
     clear: '清空对话',
+  },
+  record: {
+    title: '对话记录',
+    empty: '这个对话还没有记录。',
+    user: '你',
+    assistant: '助手',
+    tool: '工具',
+    input: '输入',
+    output: '输出',
+    running: '运行中…',
   },
   run: {
     title: '运行轨迹',

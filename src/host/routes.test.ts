@@ -95,7 +95,6 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
       removeWorkspace: vi.fn(async () => historyView()),
       search: vi.fn(async () => []),
     },
-    searchGit: vi.fn(async (dir: string) => ({ dir, hits: [], truncated: false })),
     listDir: vi.fn(async (dir: string) => ({ dir, parent: null, entries: [], truncated: false })),
     listDrives: vi.fn(async () => ({ drives: [], desktop: null })),
     pickFolder: vi.fn(async () => null),
@@ -119,7 +118,7 @@ describe('handleApi', () => {
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
-    expect(body.data.contractVersion).toBe(5)
+    expect(body.data.contractVersion).toBe(6)
     expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })
@@ -199,13 +198,6 @@ describe('handleApi', () => {
     const hits = await handleApi({ method: 'GET', url: '/rea/api/chat/search?q=needle' }, d)
     expect(hits.status).toBe(200)
     expect(d.history.search).toHaveBeenCalledWith('needle')
-
-    const git = await handleApi(
-      { method: 'GET', url: '/rea/api/git/search?dir=D%3A%5Csamples&q=needle' },
-      d,
-    )
-    expect(git.status).toBe(200)
-    expect(d.searchGit).toHaveBeenCalledWith('D:\\samples', 'needle')
   })
 
 

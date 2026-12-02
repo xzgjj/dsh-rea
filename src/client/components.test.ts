@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import {
   cachePercent,
+  conversationRecords,
   formatTokens,
   groupByWorkspace,
   isFinalState,
   mentionToken,
+  newConversationWorkspace,
   replyText,
   workspaceFromTarget,
 } from './components.js'
@@ -39,6 +41,19 @@ describe('workspaceFromTarget', () => {
 
   it('falls back to the ungrouped bucket', () => {
     expect(workspaceFromTarget('  ')).toBe('未分组')
+  })
+})
+
+describe('newConversationWorkspace', () => {
+  it('uses the clicked workspace group, including ungrouped', () => {
+    expect(newConversationWorkspace('D:\\tools', 'D:\\current', 'D:\\a\\b.exe')).toBe('D:\\tools')
+    expect(newConversationWorkspace('未分组', 'D:\\current', 'D:\\a\\b.exe')).toBe('未分组')
+  })
+
+  it('keeps the current folder, then follows the target', () => {
+    expect(newConversationWorkspace(undefined, 'D:\\current', 'D:\\a\\b.exe')).toBe('D:\\current')
+    expect(newConversationWorkspace(undefined, '未分组', 'D:\\a\\b.exe')).toBe('D:\\a')
+    expect(newConversationWorkspace(undefined, '', '')).toBe('未分组')
   })
 })
 
@@ -97,6 +112,36 @@ describe('replyText', () => {
     expect(replyText('## 结论\n**版本** = `0.2.2`\n- [来源](https://example.com)')).toBe(
       '结论\n版本 = 0.2.2\n- 来源（https://example.com）',
     )
+  })
+})
+
+describe('conversationRecords', () => {
+  it('keeps messages and tool calls in chronological order', () => {
+    const records = conversationRecords([
+      { id: 'u1', role: 'user', text: 'read the binary', at: 1 },
+      {
+        id: 'a1',
+        role: 'assistant',
+        text: 'done',
+        at: 2,
+        trace: [
+          { callId: 'c1', name: 'read_file', arguments: '{"path":"a.exe"}', result: 'MZ', ok: true },
+        ],
+      },
+    ])
+
+    expect(records.map(record => record.kind)).toEqual(['user', 'assistant', 'tool'])
+    expect(records[2]?.input).toContain('a.exe')
+    expect(records[2]?.output).toBe('MZ')
+  })
+
+  it('flattens whitespace and bounds the list summary', () => {
+    const records = conversationRecords([
+      { id: 'u1', role: 'user', text: `first\n\nsecond ${'x'.repeat(140)}`, at: 1 },
+    ])
+
+    expect(records[0]?.summary.startsWith('first second xxx')).toBe(true)
+    expect(records[0]?.summary.length).toBeLessThanOrEqual(93)
   })
 })
 

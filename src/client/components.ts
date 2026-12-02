@@ -23,7 +23,6 @@ import {
   type ConversationSummary,
   type DirView,
   type DriveListView,
-  type GitSearchView,
   type JobKind,
   type JobRequest,
   type JobView,
@@ -55,7 +54,6 @@ import {
   renameWorkspace,
   restartServer,
   searchConversations,
-  searchGit,
   startJob,
   updateConversation,
   waitForJob,
@@ -362,16 +360,17 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       | null
     >(null)
     const [search, setSearch] = React.useState('')
-    const [searchMode, setSearchMode] = React.useState<'chat' | 'git'>('chat')
     const [chatHits, setChatHits] = React.useState<ConversationSearchHit[]>([])
-    const [gitHits, setGitHits] = React.useState<GitSearchView | null>(null)
     const [searching, setSearching] = React.useState(false)
+    const [recordId, setRecordId] = React.useState('')
     const abortRef = React.useRef<AbortController | null>(null)
     const scrollRef = React.useRef<{ scrollTop: number; scrollHeight: number } | null>(null)
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
     const groups = groupByWorkspace(conversations, workspaces)
+    const records = conversationRecords(turns)
+    const selectedRecord = records.find(record => record.id === recordId) ?? null
 
     React.useEffect(() => {
       let alive = true
@@ -387,6 +386,17 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         alive = false
       }
     }, [])
+
+    React.useEffect(() => {
+      const current = conversationRecords(turns)
+      if (current.length === 0) {
+        setRecordId('')
+        return
+      }
+      if (!current.some(record => record.id === recordId)) {
+        setRecordId(current[current.length - 1]?.id ?? '')
+      }
+    }, [turns, recordId])
 
     React.useEffect(() => {
       const node = scrollRef.current
@@ -416,15 +426,17 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       }
     }
 
-    async function newConversation(): Promise<void> {
+    /**
+     * Create a conversation, optionally inside a specific workspace group.
+     *
+     * @param workspaceOverride - group path from the per-group plus button;
+     *   omitted keeps the current conversation's folder.
+     */
+    async function newConversation(workspaceOverride?: string): Promise<void> {
       if (sending || busy) return
       try {
-        const view = await createConversation(
-          deps.fetchImpl,
-          workspace !== '' && workspace !== '未分组'
-            ? workspace
-            : workspaceFromTarget(target),
-        )
+        const targetWorkspace = newConversationWorkspace(workspaceOverride, workspace, target)
+        const view = await createConversation(deps.fetchImpl, targetWorkspace)
         applyHistory(view)
         setTurns([])
         setJob(null)
@@ -506,24 +518,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       const query = search.trim()
       if (query === '') {
         setChatHits([])
-        setGitHits(null)
         setSearching(false)
         return
       }
       let alive = true
       setSearching(true)
       const timer = setTimeout(() => {
-        const task =
-          searchMode === 'chat'
-            ? searchConversations(deps.fetchImpl, query).then(hits => {
-                if (alive) setChatHits(hits)
-              })
-            : workspace === ''
-              ? Promise.reject(new ApiError('NO_WORKSPACE', tr('search.noWorkspace'), 400))
-              : searchGit(deps.fetchImpl, workspace, query).then(view => {
-                  if (alive) setGitHits(view)
-                })
-        void task
+        void searchConversations(deps.fetchImpl, query)
+          .then(hits => {
+            if (alive) setChatHits(hits)
+          })
           .catch(caught => {
             if (!alive) return
             setError(tr('errors.requestFailed', { message: messageOf(caught) }))
@@ -536,7 +540,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         alive = false
         clearTimeout(timer)
       }
-    }, [search, searchMode, workspace])
+    }, [search])
 
     function insertMention(path: string): void {
       const text = input.replace(/(^|\s)@[^\s@]*$/, `$1@${path} `)
@@ -1032,6 +1036,76 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           ),
       h(
         'div',
+        { className: 'drea-records' },
+        h(
+          'div',
+          { className: 'drea-record-head' },
+          h('span', { className: 'drea-record-title' }, tr('record.title')),
+          h('span', { className: 'drea-hint' }, `${records.length}`),
+        ),
+        records.length === 0
+          ? h('p', { className: 'drea-empty' }, tr('record.empty'))
+          : h(
+              'div',
+              { className: 'drea-record-list', role: 'list' },
+              ...records.map((record, index) =>
+                h(
+                  'button',
+                  {
+                    key: record.id,
+                    type: 'button',
+                    role: 'listitem',
+                    className: record.id === recordId ? 'drea-record-item is-active' : 'drea-record-item',
+                    onClick: () => setRecordId(record.id),
+                  },
+                  h('span', { className: 'drea-record-index' }, `${index + 1}`),
+                  h(
+                    'span',
+                    { className: 'drea-record-label' },
+                    record.kind === 'tool'
+                      ? `${tr('record.tool')} ${record.name ?? ''}`
+                      : record.kind === 'user'
+                        ? tr('record.user')
+                        : tr('record.assistant'),
+                  ),
+                  h('span', { className: 'drea-record-summary' }, record.summary),
+                ),
+              ),
+            ),
+        selectedRecord === null
+          ? null
+          : h(
+              'div',
+              { className: 'drea-record-detail' },
+              h(
+                'div',
+                { className: 'drea-record-detail-head' },
+                h(
+                  'span',
+                  { className: 'drea-record-detail-title' },
+                  selectedRecord.kind === 'tool'
+                    ? `${tr('record.tool')} ${selectedRecord.name ?? ''}`
+                    : selectedRecord.kind === 'user'
+                      ? tr('record.user')
+                      : tr('record.assistant'),
+                ),
+              ),
+              selectedRecord.kind === 'tool'
+                ? [
+                    h('div', { key: 'input', className: 'drea-record-section-label' }, tr('record.input')),
+                    h('pre', { key: 'input-body', className: 'drea-record-pre' }, selectedRecord.input ?? ''),
+                    h('div', { key: 'output', className: 'drea-record-section-label' }, tr('record.output')),
+                    h(
+                      'pre',
+                      { key: 'output-body', className: 'drea-record-pre', 'data-error': selectedRecord.ok === false || undefined },
+                      selectedRecord.output ?? tr('record.running'),
+                    ),
+                  ]
+                : h('pre', { className: 'drea-record-pre' }, selectedRecord.text),
+            ),
+      ),
+      h(
+        'div',
         { className: 'drea-field' },
         h('label', { className: 'drea-label' }, tr('analyze.target')),
         h(
@@ -1193,28 +1267,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                   placeholder: tr('search.placeholder'),
                   onChange: (event: InputEvent) => setSearch(event.target.value),
                 }),
-                h(
-                  'div',
-                  { className: 'drea-seg' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: searchMode === 'chat' ? 'drea-seg-item is-active' : 'drea-seg-item',
-                      onClick: () => setSearchMode('chat'),
-                    },
-                    tr('search.chat'),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: searchMode === 'git' ? 'drea-seg-item is-active' : 'drea-seg-item',
-                      onClick: () => setSearchMode('git'),
-                    },
-                    tr('search.git'),
-                  ),
-                ),
               ),
               search.trim() === ''
                 ? null
@@ -1222,44 +1274,34 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                     'div',
                     { className: 'drea-search-results' },
                     searching ? h('p', { className: 'drea-empty' }, tr('search.searching')) : null,
-                    searchMode === 'chat'
-                      ? chatHits.length === 0 && !searching
-                        ? h('p', { className: 'drea-empty' }, tr('search.empty'))
-                        : chatHits.map(hit =>
-                            h(
-                              'button',
-                              {
-                                key: `${hit.conversationId}-${hit.at}-${hit.role}`,
-                                type: 'button',
-                                className: 'drea-search-hit',
-                                onClick: () => void switchConversation(hit.conversationId),
-                              },
-                              h('span', { className: 'drea-search-title' }, hit.title),
-                              h('span', { className: 'drea-hint' }, `${hit.workspaceName} · ${hit.role}`),
-                              h('span', { className: 'drea-search-snippet' }, hit.snippet),
-                            ),
-                          )
-                      : gitHits === null
-                        ? h('p', { className: 'drea-empty' }, tr('search.noWorkspace'))
-                        : gitHits.hits.length === 0
-                          ? h('p', { className: 'drea-empty' }, tr('search.gitEmpty'))
-                          : gitHits.hits.map(hit =>
-                              h(
-                                'button',
-                                {
-                                  key: `${hit.path}-${hit.line}`,
-                                  type: 'button',
-                                  className: 'drea-search-hit',
-                                  onClick: () => {
-                                    setTarget(hit.path)
-                                    props.onWorkspaceClose()
-                                  },
-                                },
-                                h('span', { className: 'drea-search-title' }, `${basenameOf(hit.path)}:${hit.line}`),
-                                h('span', { className: 'drea-search-snippet' }, hit.text),
-                              ),
-                            ),
+                    chatHits.length === 0 && !searching
+                      ? h('p', { className: 'drea-empty' }, tr('search.empty'))
+                      : chatHits.map(hit =>
+                          h(
+                            'button',
+                            {
+                              key: `${hit.conversationId}-${hit.at}-${hit.role}`,
+                              type: 'button',
+                              className: 'drea-search-hit',
+                              onClick: () => void switchConversation(hit.conversationId),
+                            },
+                            h('span', { className: 'drea-search-title' }, hit.title),
+                            h('span', { className: 'drea-hint' }, `${hit.workspaceName} · ${hit.role}`),
+                            h('span', { className: 'drea-search-snippet' }, hit.snippet),
+                          ),
+                        ),
                   ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'drea-ws-newchat',
+                  onClick: () => void newConversation(),
+                  disabled: sending || busy,
+                },
+                `＋ ${tr('workspace.newChat')}`,
+              ),
+              h('div', { className: 'drea-ws-sep', role: 'separator' }),
               groups.length === 0
                 ? h('p', { className: 'drea-empty' }, tr('workspace.empty'))
                 : h(
@@ -1271,21 +1313,37 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                         { className: 'drea-ws-group', key: group.workspace },
                         h(
                           'div',
-                          {
-                            className: 'drea-ws-group-title',
-                            title: group.workspace,
-                            onContextMenu: (event: MouseEvent) => {
-                              event.preventDefault()
-                              setMenu({
-                                kind: 'workspace',
-                                path: group.workspace,
-                                name: group.name,
-                                x: event.clientX,
-                                y: event.clientY,
-                              })
+                          { className: 'drea-ws-group-title-row' },
+                          h(
+                            'div',
+                            {
+                              className: 'drea-ws-group-title',
+                              title: group.workspace,
+                              onContextMenu: (event: MouseEvent) => {
+                                event.preventDefault()
+                                setMenu({
+                                  kind: 'workspace',
+                                  path: group.workspace,
+                                  name: group.name,
+                                  x: event.clientX,
+                                  y: event.clientY,
+                                })
+                              },
                             },
-                          },
-                          `📁 ${group.name}`,
+                            `📁 ${group.name}`,
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'drea-ws-group-new',
+                              title: tr('workspace.newChatHere'),
+                              'aria-label': `${tr('workspace.newChatHere')}: ${group.name}`,
+                              onClick: () => void newConversation(group.workspace),
+                              disabled: sending || busy,
+                            },
+                            '＋',
+                          ),
                         ),
                         ...group.items.map(item =>
                           h(
@@ -1322,16 +1380,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                       ),
                     ),
                   ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'drea-ws-newchat',
-                  onClick: () => void newConversation(),
-                  disabled: sending || busy,
-                },
-                `＋ ${tr('workspace.newChat')}`,
-              ),
             ),
           ),
         )
@@ -2032,6 +2080,31 @@ export function workspaceFromTarget(target: string): string {
   return folder === '' ? '未分组' : folder
 }
 
+/**
+ * Resolve the folder for a new conversation.
+ *
+ * An explicit per-group override wins, including the ungrouped bucket; otherwise
+ * keep the current folder, then fall back to the target file's folder.
+ *
+ * @param override - workspace group clicked by the per-group plus button.
+ * @param current - workspace of the active conversation.
+ * @param target - current target file path.
+ * @returns a workspace path, or `未分组` for the ungrouped bucket.
+ */
+export function newConversationWorkspace(
+  override: string | undefined,
+  current: string,
+  target: string,
+): string {
+  if (override !== undefined) {
+    const requested = override.trim()
+    return requested === '' || requested === '未分组' ? '未分组' : requested
+  }
+  return current !== '' && current !== '未分组'
+    ? current
+    : workspaceFromTarget(target)
+}
+
 /** Last folder segment of a workspace path; `未分组` for the empty bucket. */
 export function workspaceNameOf(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, '').trim()
@@ -2069,6 +2142,61 @@ export function cachePercent(stats: RunStats): number {
   const prompt = stats.inputTokens + stats.cacheReadTokens
   if (prompt <= 0) return 0
   return Math.min(100, Math.round((stats.cacheReadTokens / prompt) * 100))
+}
+
+/** One row in the right-side conversation record list. */
+export interface ConversationRecord {
+  id: string
+  kind: 'user' | 'assistant' | 'tool'
+  /** Tool name for `kind: 'tool'`; absent on message records. */
+  name?: string
+  /** Single-line label shown in the list. */
+  summary: string
+  /** Full message text for user/assistant records. */
+  text: string
+  /** Tool arguments, when the record is a tool call. */
+  input?: string
+  /** Tool result, when the record is a tool call. */
+  output?: string
+  ok?: boolean
+}
+
+/**
+ * Flatten durable turns into the record rows DSH shows in its right details
+ * pane: each message plus each tool call, in chronological order.
+ *
+ * @param turns - stored conversation turns from the Host.
+ * @returns records with stable IDs derived from the turn and tool-call IDs.
+ */
+export function conversationRecords(turns: StoredTurn[]): ConversationRecord[] {
+  const records: ConversationRecord[] = []
+  for (const turn of turns) {
+    records.push({
+      id: `${turn.id}:message`,
+      kind: turn.role,
+      summary: oneLine(turn.text),
+      text: turn.text,
+    })
+    for (const tool of turn.trace ?? []) {
+      records.push({
+        id: `${turn.id}:${tool.callId}`,
+        kind: 'tool',
+        name: tool.name,
+        summary: oneLine(toolSummary(tool.name, tool.arguments || tool.result || '')) || tool.name,
+        text: '',
+        input: tool.arguments,
+        output: tool.result,
+        ok: tool.ok,
+      })
+    }
+  }
+  return records
+}
+
+/** Collapse whitespace and bound one summary line. */
+function oneLine(text: string, limit = 92): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`
 }
 
 /** Group conversations by workspace, preserving explicit empty workspaces. */

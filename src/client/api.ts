@@ -13,7 +13,6 @@ import type {
   ConversationSearchHit,
   DirView,
   DriveListView,
-  GitSearchView,
   JobRequest,
   JobView,
   ModelCatalogView,
@@ -310,14 +309,6 @@ export function listDrives(fetchImpl: FetchLike): Promise<DriveListView> {
 /** Full-text search over conversation titles and turns. */
 export function searchConversations(fetchImpl: FetchLike, query: string): Promise<ConversationSearchHit[]> {
   return call<ConversationSearchHit[]>(fetchImpl, `/rea/api/chat/search?q=${encodeURIComponent(query)}`)
-}
-
-/** `git grep` inside a folder. */
-export function searchGit(fetchImpl: FetchLike, dir: string, query: string): Promise<GitSearchView> {
-  return call<GitSearchView>(
-    fetchImpl,
-    `/rea/api/git/search?dir=${encodeURIComponent(dir)}&q=${encodeURIComponent(query)}`,
-  )
 }
 
 /** List one directory for the file picker. */

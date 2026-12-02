@@ -109,6 +109,7 @@
     "new": "New",
     "pickFolder": "Choose a workspace folder with the system dialog",
     "newChat": "New chat",
+    "newChatHere": "New chat in this workspace",
     "current": "Current folder",
     "ungrouped": "Ungrouped",
     "empty": "No conversations yet."
@@ -132,13 +133,9 @@
     "empty": "No files in this folder. Type a path or browse."
   },
   "search": {
-    "placeholder": "Search conversations or Git…",
-    "chat": "Conversations",
-    "git": "Git",
+    "placeholder": "Search conversations…",
     "searching": "Searching…",
-    "empty": "No conversation matches.",
-    "gitEmpty": "No Git matches.",
-    "noWorkspace": "Open a conversation filed under a folder before searching Git."
+    "empty": "No conversation matches."
   },
   "picker": {
     "title": "Select a target file",
@@ -153,6 +150,16 @@
   },
   "history": {
     "clear": "Clear conversation"
+  },
+  "record": {
+    "title": "Conversation records",
+    "empty": "No records in this conversation yet.",
+    "user": "You",
+    "assistant": "Assistant",
+    "tool": "Tool",
+    "input": "Input",
+    "output": "Output",
+    "running": "Running…"
   },
   "run": {
     "title": "Run trace",

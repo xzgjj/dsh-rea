@@ -7,7 +7,7 @@
  */
 
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
-export const CONTRACT_VERSION = 5
+export const CONTRACT_VERSION = 6
 
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
@@ -184,18 +184,6 @@ export interface ConversationSearchHit {
   at: number
 }
 
-/** One `git grep` match. */
-export interface GitSearchHit {
-  path: string
-  line: number
-  text: string
-}
-
-export interface GitSearchView {
-  dir: string
-  hits: GitSearchHit[]
-  truncated: boolean
-}
 export interface ModelCatalogView {
   current: ModelChoice | null
   providers: ModelProviderView[]

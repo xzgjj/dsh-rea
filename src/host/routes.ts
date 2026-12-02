@@ -21,7 +21,6 @@ import {
   type ChatTurn,
   type DirView,
   type DriveListView,
-  type GitSearchView,
   type JobRequest,
   type McpInfo,
   type ModelCatalogView,
@@ -90,7 +89,6 @@ export interface RouteDeps {
   restart: () => Promise<void>
   catalog: () => CatalogView
   models: () => Promise<ModelCatalogView>
-  searchGit: (dir: string, query: string) => Promise<GitSearchView>
   targetInfo: (path: string) => Promise<TargetInfo>
   chat: (request: ChatRequest) => Promise<ChatResponse>
   chatStream: (request: ChatRequest, hooks: ChatHooks) => Promise<ChatResponse>
@@ -269,16 +267,6 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
     if (query === '') return ok([] as ConversationSearchHit[])
     return ok(await deps.history.search(query))
-  }
-
-  if (path === '/rea/api/git/search') {
-    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
-    const query = (url.searchParams.get('q') ?? '').trim().slice(0, 200)
-    const dir = (url.searchParams.get('dir') ?? '').trim()
-    if (query === '' || dir === '') {
-      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'q and dir are required')
-    }
-    return ok(await deps.searchGit(dir, query))
   }
 
   if (path === '/rea/api/models') {

@@ -109,6 +109,7 @@
     "new": "新建",
     "pickFolder": "选择工作区文件夹（调用系统目录选择器）",
     "newChat": "新对话",
+    "newChatHere": "在此工作区新建对话",
     "current": "当前目录",
     "ungrouped": "未分组",
     "empty": "还没有对话。"
@@ -132,13 +133,9 @@
     "empty": "这个目录没有可选文件，可直接输入路径或浏览。"
   },
   "search": {
-    "placeholder": "搜索对话或 Git…",
-    "chat": "对话",
-    "git": "Git",
+    "placeholder": "搜索对话…",
     "searching": "搜索中…",
-    "empty": "没有匹配的对话。",
-    "gitEmpty": "没有匹配的 Git 结果。",
-    "noWorkspace": "先在归档到文件夹的对话里进入，才能搜索 Git。"
+    "empty": "没有匹配的对话。"
   },
   "picker": {
     "title": "选择目标文件",
@@ -153,6 +150,16 @@
   },
   "history": {
     "clear": "清空对话"
+  },
+  "record": {
+    "title": "对话记录",
+    "empty": "这个对话还没有记录。",
+    "user": "你",
+    "assistant": "助手",
+    "tool": "工具",
+    "input": "输入",
+    "output": "输出",
+    "running": "运行中…"
   },
   "run": {
     "title": "运行轨迹",

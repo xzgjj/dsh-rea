@@ -6,10 +6,11 @@
 ## 0. 一句话现状
 
 `dsh-rea` 是 DSH 桌面版（Electron）的 client 插件：Host 半提供 `/rea/api/*`、REA 任务、模型对话与
-持久化；Client 半在左栏注册「REA 工作台」并渲染整页工作台。v5 页签仍为
+持久化；Client 半在左栏注册「REA 工作台」并渲染整页工作台。v6 页签仍为
 「对话 / 最近任务 / 引擎与运行时 / 工具目录 / 模型助手」，工作区入口位于页签行最左，以覆盖式抽屉
 展开，不压缩对话宽度。对话已升级为 DSH Harness Agent：多轮上下文、连续步骤、工具调用、运行轨迹与
-联网工具；`npm run ci`（typecheck + 33 文件 / 213 用例 + build + verify）全绿。
+联网工具；右栏新增对话记录。原生文件夹选择器优先走 DSH `ctx.directoryPicker`。`npm run ci`
+（typecheck + 34 文件 / 224 用例 + build + verify）全绿。
 
 **已实测的事实（2026-12-02）：**
 
@@ -18,8 +19,11 @@
 - 唯一硬边界：页面加载时插件若处于停用，client 模块不在 boot graph，首次启用仍需刷新一次页面。
 - 示例 exe `esbuild.exe` 经桌面实例「概览」分析成功（约 198–213 秒，8413 函数 / 18853 字符串）。
 - v5 Agent 实例：多轮记忆、重启续聊、累计统计、MCP 9 次工具调用、在线搜索 + 原文抓取均成功。
-- v5 UI：工作区抽屉顶部「＋」、组下方「＋ 新对话」、文件选择器盘符/桌面切换均已在 headless Edge
-  中截图验收；桌面 Electron 的**原生**文件夹对话框需在真实桌面实例点击一次确认。
+- v6 UI：工作区顶部「＋ 新对话」+ 分隔线、每个分组标题右侧「＋」、只搜索对话、盘符纵向三条
+  完整横条、右栏「对话记录」均已在 headless Edge 截图验收。
+- v6 原生目录选择：`rea-e2e` Host（3081）调用 `POST /rea/api/folder/pick` 时，系统弹出
+  `Select Workspace Directory` 原生对话框；按 Esc 取消后返回，证明 `ctx.directoryPicker` native
+  分支在真实 Host 可用。
 
 ---
 
@@ -27,7 +31,7 @@
 
 | 东西 | 路径 | 说明 |
 |---|---|---|
-| 本插件源码 | `D:\dsh\plugins\dsh-rea` | git 仓库；A/B 提交 `fe8f8da`，C 提交未落 |
+| 本插件源码 | `D:\dsh\plugins\dsh-rea` | git 仓库；v5 提交 `02abacd`，v6 提交待落 |
 | 构建产物 | `D:\dsh\plugins\dsh-rea\lib` | `host/index.js`、`client.js`、`cli.js`；不入库 |
 | 桌面 profile | `C:\Users\72440\.dsh\profiles\desktop` | 受保护区；`node_modules\dsh-rea` 为目录 junction |
 | 桌面 profile patch | `...\profiles\desktop\cordis.patch.yml` | 改前备份；v4 重载备份 `.bak-20261202-pre-v4-reload` |
@@ -59,7 +63,7 @@
 | main slot | `name:'main'` + `key:'rea-workbench'` |
 | 左栏注册 | `id:'rea-workbench'`、`order:6` |
 | 路由前缀 | `/rea/api` |
-| HTTP 契约版本 | `CONTRACT_VERSION = 5` |
+| HTTP 契约版本 | `CONTRACT_VERSION = 6` |
 | MCP serverName | `rea`（工具 `mcp__rea__*`） |
 | 错误码 | `src/shared/contract.ts` 的 `ERROR_CODES` |
 
@@ -78,22 +82,29 @@ dispose 时移除。不要在模块顶层做副作用。
   - 文件夹：重命名显示名、从工作区移除（逻辑删除，不删磁盘目录）。
   - 会话：置顶/取消置顶、重命名、归档/取消归档、删除（物理删除该会话记录）。
   - 菜单与确认弹窗均为自绘；成功后关闭遮罩，失败在原位显示错误。
-- **搜索**：抽屉搜索框可切「对话 / Git」。对话搜索标题 + 全部轮次；Git 搜索在目标目录执行
-  `git grep -n -I -F`，结果展示 `文件:行`。非 Git 目录返回空，不报错。
+- **搜索（v4 历史）**：v4 抽屉搜索框曾有「对话 / Git」切换；v6 已删除 Git 分支，搜索只检索对话。
+  当前行为以 §3.1 为准。
 - **模型助手**：读取 Host 模型目录，选择提供方/模型后保存在当前浏览器路由（不写 Host 全局），
   之后每轮请求携带该路由；「跟随 Harness 默认」清除覆盖。
 - **composer**：仅保留 `/` 菜单与 `@` 文件引用；「文件 / 计划」按钮已删除，功能仍可通过 `/` 调用。
 
-## 3.1 v5 行为说明
+## 3.1 v5 / v6 行为说明
 
-- **工作区顶部「＋」**：调用 `chooseWorkspace()` → `POST /rea/api/folder/pick`，由 Host 用 Electron
-  `dialog.showOpenDialog({properties:['openDirectory']})` 选目录；取消不产生任何会话。非 Electron
-  Host（CLI/headless）返回 `PROVIDER_ERROR`，页面原位提示，不静默失败。
-- **新建对话**：工作区组底部独立按钮「＋ 新对话」，点它才 `POST /rea/api/chat/history`；默认工作区为
-  当前工作区，未分组时退回目标文件目录。顶部「＋」永远不再新建对话。
-- **文件选择器**：路径输入右侧「⇅」→ `GET /rea/api/drives`，菜单列出所有可读盘符 + 桌面；点选后
-  `GET /rea/api/tree` 浏览该根。桌面探测顺序 `Desktop` → `OneDrive\Desktop` → `桌面`。
-  网络盘/不可读盘自动隐藏；盘符根 `D:\` 保留反斜杠，不裁成 `D:`。
+- **工作区顶部「＋」**：调用 `chooseWorkspace()` → `POST /rea/api/folder/pick`。Host 依次尝试
+  1) `ctx.directoryPicker.capability().pick(signal)`（DSH native seam）；2) Electron
+  `dialog.showOpenDialog`；3) Windows PowerShell + WinForms。取消不产生任何会话；全部不可用时
+  返回 `PROVIDER_ERROR`，页面原位提示，不静默失败。
+- **新建对话**：抽屉搜索框下方置顶「＋ 新对话」，随后是一条分隔线，再往下才是工作区分组；
+  每个分组标题右侧另有圆形「＋」，点击会在**该工作区内部**新建对话（`POST /rea/api/chat/history`
+  带 `workspace`）。顶部全局「＋ 新对话」沿用当前工作区或目标文件目录，未分组时落入未分组。
+- **搜索**：只搜索对话（标题 + 全部轮次）；v5 的「对话 / Git」切换与 `GET /rea/api/git/search`
+  已删除。
+- **文件选择器**：路径输入右侧「⇅」→ `GET /rea/api/drives`，菜单在右侧纵向排列，C:/D:/桌面
+  每项都是完整横条；点选后 `GET /rea/api/tree` 浏览该根。桌面探测顺序
+  `Desktop` → `OneDrive\Desktop` → `桌面`。网络盘/不可读盘自动隐藏；盘符根 `D:\` 保留反斜杠。
+- **对话记录（右栏）**：运行轨迹下方按时间列出每条用户/助手消息与每个工具调用；点选后消息显示全文，
+  工具显示「输入 / 输出」，失败输出标红，工具结果为空时显示「运行中…」。数据源是
+  `turns[].text` 与 `turns[].trace`，不新增 Host 接口。
 - **Agent**：一个插件会话 = 一个 DSH session（`conversationId` 即 `sessionId`）。首轮
   `agents.resume` 失败回退 `agents.create`；同一会话跨轮复用 live handle；并发第二轮返回
   `INVALID_REQUEST`；取消走 `agent.cancel` 并映射 `CANCELED`。
@@ -131,7 +142,7 @@ dispose 时移除。不要在模块顶层做副作用。
 
 Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/models`、`jobs` 增删查、
 `chat`、`chat/stream`、`chat/history`、`chat/workspace`（POST 添加空工作区 / PATCH / DELETE）、
-`folder/pick`、`drives`、`chat/conversation`（PATCH/DELETE）、`chat/search`、`git/search`、`tree`。
+`folder/pick`、`drives`、`chat/conversation`（PATCH/DELETE）、`chat/search`、`tree`。
 所有请求过浏览器信任栅栏（loopback、Origin 同源、cross-site 拒绝）。
 
 数据：任务历史在内存（20 条 + 运行中）；对话持久化到 `<dataDir>/state.json`
@@ -145,7 +156,7 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 **已实现：**
 
 - 五页签工作台；对话 + 296px 控件栏；SSE 流式；多会话 + workspace 分组。
-- 工作区抽屉、文件夹/会话右键管理、会话全文搜索、Git 搜索。
+- 工作区抽屉、文件夹/会话右键管理、会话全文搜索、原生文件夹选择、盘符纵向菜单、右栏对话记录。
 - 模型目录与浏览器级单轮路由；`@` 文件引用；`/` 命令菜单；只读目录选择器。
 - REA 任务：六种 kind、并发上限、超时/取消杀进程树、结果截断、最近任务。
 - 桌面插件启停与 3 秒心跳；v4 契约、路由与 UI 对齐。
@@ -164,8 +175,8 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 7. CLI 行为未变；`docs/CLI.md` 的命令、参数与示例仍需 owner 逐项确认后冻结。
 8. 联网搜索复用 360 公开结果页；它不保证 SLA，结果可能含噪音，Agent 被要求用
    `rea_web_fetch` 打开权威原文核对并在回答中附 URL。无 key 的 Google/Bing/DDG 在当前网络不可用。
-9. 桌面实例仍是 v4 进程；新构建需重启 DSH 桌面应用后加载 `contractVersion=5`。API 与 headless
-   Edge 页面已按 v5 验证，原生文件夹对话框只能在桌面实例点击确认。
+9. 桌面实例在 v6 代码落盘后仍需重启 DSH 桌面应用或重载 Host 才能加载 `contractVersion=6`；3081
+   临时实例已按 v6 验证，原生文件夹对话框由 `ctx.directoryPicker` 弹窗实测，桌面实例点击仍需复验。
 10. agent-scoped 工具依赖 `agentCtx.tools.register`；若安装版 Harness 不暴露 tools，Agent 仍可运行，
     只是没有联网工具（注册失败被隔离，不影响创建会话）。
 
@@ -175,8 +186,9 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 
 ```
 src/host/
-  index.ts        apply：路由、JobManager、runtime 缓存、restart、chat 依赖、searchGit、drives/pick
-  routes.ts       handleApi：路由/校验/错误映射（含 v5 workspace/pick/drives/run 帧）
+  index.ts        apply：路由、JobManager、runtime 缓存、restart、chat 依赖、directoryPicker、drives/pick
+  routes.ts       handleApi：路由/校验/错误映射（含 v6 workspace/pick/drives/run 帧）
+  folder-picker.ts 目录选择：Harness native → Electron → PowerShell 回退
   agent.ts        复用 DSH AgentLoop：resume/create、事件投影、统计、取消、并发与 live handle
   web-tools.ts    agent-scoped 联网工具：360 搜索、受限 HTTP 抓取、重定向/私网校验
   chat.ts         annotate 的 Host llm 路径；普通对话已交由 agent.ts
@@ -189,8 +201,8 @@ src/host/
   rea-adapter.ts  REA 版本/命令/退出码/mcp 常量
 src/client/
   entry.ts        入口：locale 命名空间、样式、mount/unmount、3s 心跳
-  components.ts   五页签、对话+控件栏、抽屉、右键菜单/弹窗、文件选择
-  api.ts          fetch 封装（含 v4 会话/工作区/搜索）
+  components.ts   五页签、对话+控件栏、抽屉置顶新对话/分组加号、右栏对话记录、文件选择
+  api.ts          fetch 封装（会话/工作区/对话搜索/目录选择）
   locale.ts/JSON  扁平词典
   styles.ts       drea-* 样式与动画（白底、无渐变、reduced-motion）
 src/shared/       contract.ts、commands.ts、target.ts、result.ts、reply-stream.ts
@@ -204,7 +216,7 @@ test/             真实 HTTP 与子进程集成测试
 
 ```powershell
 cd D:\dsh\plugins\dsh-rea
-npm run ci          # typecheck → vitest（213 用例）→ build → verify
+npm run ci          # typecheck → vitest（224 用例）→ build → verify
 ```
 
 - 单测与集成分层、必配用例见 `docs/testing.md`。
@@ -215,7 +227,7 @@ npm run ci          # typecheck → vitest（213 用例）→ build → verify
   ```
 - 桌面实例 API 必须带 `Origin: http://127.0.0.1:53939`（端口以实际为准）。
 - 改 Host 后重载桌面实例：备份 `cordis.patch.yml` → 临时禁用 → 确认 404 → 恢复 → 等 8s →
-  确认 `/status` 返回 `contractVersion=5`。
+  确认 `/status` 返回 `contractVersion=6`。
 
 ---
 
@@ -237,7 +249,9 @@ npm run ci          # typecheck → vitest（213 用例）→ build → verify
 - MCP 挂载按 generation 串行，避免重复挂载/旧句柄丢失。
 - MCP 握手超时后关闭 stdin，异步补发帧可能触发 `ERR_STREAM_WRITE_AFTER_END`；`send` 必须做
   可写性判断，fixture 也要监听 stdout error。
-- `git grep` 只搜索已跟踪/已暂存内容；临时仓库测试要先 `git add`。
+- 目录选择不要只 `require('electron')`：安装版 Desktop 的 Host 是 Node Host，取不到 Electron
+  `dialog`；先走 `ctx.directoryPicker`，否则会复现 `the operating-system folder dialog is only
+  available in the desktop Host`。
 
 ---
 
@@ -246,6 +260,6 @@ npm run ci          # typecheck → vitest（213 用例）→ build → verify
 1. `git status` 干净，`npm run ci` 绿。
 2. 确认桌面插件启用；刷新页面验证左栏入口。
 3. 停用 3s → 入口消失；启用 3s → 出现。
-4. 打开工作台，逐项点页签、工作区抽屉、右键管理、对话/Git 搜索。
+4. 打开工作台，逐项点页签、工作区抽屉、分组「＋」、右键管理、对话搜索、右栏对话记录。
 5. 用仓库内 `esbuild.exe` 跑一次「概览」，确认状态到 `succeeded`。
 6. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI。

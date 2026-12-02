@@ -29,7 +29,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 33 文件 / 213 用例
+npm run test        # vitest run，当前 34 文件 / 224 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci          # 以上四步串联，提交前必跑
@@ -44,17 +44,18 @@ npm run ci          # 以上四步串联，提交前必跑
 3. 持久化：刷新页面后同一对话仍在；切换工作区会话后内容独立；`DELETE /rea/api/chat/history` 后清空。
 4. 文件选择：右栏「选择」打开目录，可输入绝对路径回车跳转，选中文件回填目标。
 5. 工作区：页签行左侧 `☰ 工作区` 打开覆盖式抽屉，对话宽度不变；文件夹名为 basename；右键文件夹可重命名/移除，右键会话可置顶/重命名/归档/删除。
-6. 工作区「＋」：点击调用操作系统文件夹对话框（Electron 桌面），取消不新建会话；选中后空工作区出现在抽屉。组下方「＋ 新对话」才创建会话，且保存到当前默认工作区。
-7. 文件选择器：路径右侧「⇅」列出所有可读盘符 + 桌面；点 `C:` 后路径变 `C:\` 并列出 C 盘，点「🖥 桌面」后路径变用户桌面并列出桌面文件。
+6. 工作区「＋」：点击调用操作系统文件夹对话框；Host 优先走 `ctx.directoryPicker` native，取消不新建会话；选中后空工作区出现在抽屉。搜索框下方「＋ 新对话」才创建全局会话；每个分组标题右侧的「＋」必须把新会话落在该工作区。
+7. 文件选择器：路径右侧「⇅」纵向列出所有可读盘符 + 桌面，每项为完整横条；点 `C:` 后路径变 `C:\` 并列出 C 盘，点「🖥 桌面」后路径变用户桌面并列出桌面文件。
 8. Agent 多轮：同一会话连续两轮，第二轮能引用第一轮事实；刷新或重启 Host 后继续追问仍记得。
 9. Agent 工具与轨迹：发一条需要 MCP 工具的任务，SSE 出现 `run` 的 `tool` call/result；右栏显示轮/步/tok\/s/token/缓存/上下文，完成后正文不包含英文思考草稿。
 10. 联网：发一条需要最新外部信息的任务，Agent 调用 `rea_web_search` 后至少一次 `rea_web_fetch`，回答附可点击 URL，且不谎称未调用的工具。
 11. `@` 引用：在 composer 输入 `@ls` 弹文件列表，点击后把 `@路径` 插入消息。
 12. 模型助手：页签「工具目录」右侧的「模型助手」页显示 Host 模型目录，可保存单轮路由或跟随默认。
-13. 搜索：抽屉内「对话」可搜标题与正文；「Git」在当前文件夹执行 `git grep` 并显示文件:行。
-14. 真实 exe：对 `D:\dsh\plugins\dsh-rea\node_modules\@esbuild\win32-x64\esbuild.exe` 跑「概览」，状态到 `succeeded`，结果卡显示时长与文本。
-15. 官方启停：插件页开关停用后 8s 内 `/rea/api/status` 404、左栏入口消失；启用后恢复 200 并挂回。
-16. 截图留档到 `.e2e/`（gitignore），交付说明附路径。`v5-chat-ui.png`、`v5-drawer-ui.png`、`v5-picker-desktop.png` 已覆盖对话、抽屉与桌面切换。
+13. 搜索：抽屉内只检索对话（标题 + 正文）；不再有「Git」切换或 `git grep` 结果。
+14. 对话记录：右栏「对话记录」列出每条消息与工具调用；点消息看全文，点工具看「输入 / 输出」，失败输出标红，工具无结果时显示「运行中…」。
+15. 真实 exe：对 `D:\dsh\plugins\dsh-rea\node_modules\@esbuild\win32-x64\esbuild.exe` 跑「概览」，状态到 `succeeded`，结果卡显示时长与文本。
+16. 官方启停：插件页开关停用后 8s 内 `/rea/api/status` 404、左栏入口消失；启用后恢复 200 并挂回。
+17. 截图留档到 `.e2e/`（gitignore），交付说明附路径。v6 截图：`v6-chat-ui.png`、`v6-drawer-ui.png`、`v6-picker-ui.png`；v5 历史截图保留。
 
 已知环境约束：REA 的 Windows 原生自检要求调用进程拥有普通用户令牌。在受限/沙箱终端里
 `rea doctor` 会报 `windows-native-authority-unavailable`（protected DACL 拒绝访问），
@@ -62,17 +63,20 @@ npm run ci          # 以上四步串联，提交前必跑
 
 ## 5. 覆盖基线
 
-全量 `npm run test`：33 文件 / 213 例（2026-12-02 v5）。
+全量 `npm run test`：34 文件 / 224 例（2026-12-02 v6）。
 
 - 路由与错误映射：`routes.test.ts` 23 例；契约/结果/命令：`contract/result/commands` 共 22 例。
 - 持久化：`history.test.ts` 18 例（含空工作区、盘符根、stats/trace 持久化）。
+- 原生目录：`folder-picker.test.ts` 8 例（Harness native 优先、取消、capability 抛错回退、Electron、
+  PowerShell、非 Windows 不可用、命令启动失败）。
 - Agent：`agent.test.ts` 9 例（delta/工具/统计、resume 回退与 prior 注入、跨轮复用、并发拒绝、取消、
   dispose、无 session log 累计、无 callId 结果、priorStats 续接、reasoning 块不泄漏）。
 - 联网：`web-tools.test.ts` 12 例（搜索结果解析、HTML 清洗、公网校验、文本类型、限读、注册降级）。
 - 流式解析：`reply-stream.test.ts` 7 例。
-- Client：`components.test.ts` 10 例（显式空工作区、formatTokens、缓存命中率、正文清洗、`@` 解析、分组）。
+- Client：`components.test.ts` 14 例（显式空工作区、新会话工作区解析、formatTokens、缓存命中率、
+  正文清洗、`@` 解析、分组、对话记录扁平化）。
 - 真实子进程：`exec.integration.test.ts` 5 例（含超时杀进程树、取消）。
 - MCP：`mcp-mount.test.ts` 8 例（含 generation 防重复挂载、卸载竞态）。
-- HTTP carrier：`http.integration.test.ts` 7 例（含 Origin/信任栅栏、drives、无 Electron 时 pick 降级）。
+- HTTP carrier：`http.integration.test.ts` 6 例（含 Origin/信任栅栏、drives、native pick seam）。
 
 新增用例后同步更新本节的数字与文件清单。

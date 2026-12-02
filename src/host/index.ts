@@ -13,7 +13,6 @@
 
 import { execFile } from 'node:child_process'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -26,7 +25,6 @@ import {
   type DirView,
   type DriveEntry,
   type DriveListView,
-  type GitSearchView,
   type McpInfo,
   type ModelCatalogView,
   type RuntimeInfo,
@@ -37,6 +35,7 @@ import { resolveConfig, type ReaConfig } from './config.js'
 import { disposeAgents, runAgentTurn, type AgentFactoryLike } from './agent.js'
 import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
+import { pickFolder, type NativeDirectoryPicker } from './folder-picker.js'
 import { ConversationStore } from './history.js'
 import { JobManager } from './jobs.js'
 import {
@@ -80,6 +79,7 @@ interface HostContext {
   get(name: 'llm'): LlmLike | undefined
   get(name: 'agentDefaultModel'): DefaultModelLike | undefined
   get(name: 'agents'): AgentFactoryLike | undefined
+  get(name: 'directoryPicker'): NativeDirectoryPicker | undefined
   plugin?(plugin: unknown, config?: unknown): unknown
   effect?(callback: () => () => void): () => void
 }
@@ -98,8 +98,6 @@ const MAX_BODY_BYTES = 1 << 20
 const STAT_TIMEOUT_MS = 3_000
 const RUNTIME_CACHE_MS = 30_000
 const MAX_DIR_ENTRIES = 300
-const GIT_SEARCH_TIMEOUT_MS = 8_000
-const MAX_GIT_HITS = 60
 const runFile = promisify(execFile)
 
 /** Extensions the picker offers: formats REA documents it can open. */
@@ -188,7 +186,6 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     restart: enqueueRestart,
     catalog: () => readCatalog(ctx, config.mcpServerName),
     models: () => readModels(llm, llmDeps.selection),
-    searchGit,
     targetInfo: inspectTarget,
     chat: request => runChat(llmDeps, request),
     chatStream: (request, hooks) => {
@@ -213,7 +210,8 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     history: store,
     listDir: inspectDirectory,
     listDrives: inspectDrives,
-    pickFolder: pickNativeFolder,
+    pickFolder: (defaultPath?: string) =>
+      pickFolder(defaultPath, { directoryPicker: ctx.get('directoryPicker') }),
     maxJobs: config.maxJobs,
   }
 
@@ -406,77 +404,6 @@ async function inspectDrives(): Promise<DriveListView> {
 }
 
 /**
- * Open the operating-system folder dialog from the Electron Host.
- *
- * In a plain CLI process `require('electron')` resolves to the binary path
- * string, so a missing `dialog` service is reported as an unsupported Host
- * capability instead of crashing.
- *
- * @param defaultPath - optional folder the dialog starts in.
- * @returns the selected absolute path, or null when canceled.
- * @throws ReaError `PROVIDER_ERROR` when no native dialog is available.
- */
-async function pickNativeFolder(defaultPath?: string): Promise<string | null> {
-  const electron = loadElectronDialog()
-  if (electron === null) {
-    throw new ReaError(
-      ERROR_CODES.PROVIDER_ERROR,
-      'the operating-system folder dialog is only available in the desktop Host',
-    )
-  }
-  const options = {
-    title: '选择工作区文件夹',
-    properties: ['openDirectory', 'createDirectory'],
-    ...(defaultPath === undefined ? {} : { defaultPath }),
-  }
-  const parent = electron.parentWindow()
-  const result = parent === null
-    ? await electron.dialog.showOpenDialog(options)
-    : await electron.dialog.showOpenDialog(parent, options)
-  if (result.canceled || result.filePaths.length === 0) return null
-  return result.filePaths[0] ?? null
-}
-
-interface ElectronDialogHost {
-  dialog: {
-    showOpenDialog(
-      options: Record<string, unknown>,
-    ): Promise<{ canceled: boolean; filePaths: string[] }>
-    showOpenDialog(
-      parent: unknown,
-      options: Record<string, unknown>,
-    ): Promise<{ canceled: boolean; filePaths: string[] }>
-  }
-  parentWindow(): unknown | null
-}
-
-function loadElectronDialog(): ElectronDialogHost | null {
-  try {
-    const electron = createRequire(import.meta.url)('electron') as {
-      dialog?: { showOpenDialog?: unknown }
-      BrowserWindow?: {
-        getFocusedWindow?: () => unknown
-        getAllWindows?: () => unknown[]
-      }
-    }
-    if (typeof electron?.dialog?.showOpenDialog !== 'function') return null
-    const browserWindow = electron.BrowserWindow
-    return {
-      dialog: electron.dialog as ElectronDialogHost['dialog'],
-      parentWindow: () => {
-        if (browserWindow?.getFocusedWindow === undefined) return null
-        const focused = browserWindow.getFocusedWindow()
-        if (focused !== null && focused !== undefined) return focused
-        const windows = browserWindow.getAllWindows?.() ?? []
-        return windows[0] ?? null
-      },
-    }
-  } catch {
-    return null
-  }
-}
-
-/**
  * Read-only directory listing for the page's file picker.
  *
  * Directories are always listed; files are limited to the extensions REA can
@@ -536,64 +463,6 @@ async function inspectDirectory(dir: string): Promise<DirView> {
 function extensionOf(name: string): string {
   const index = name.lastIndexOf('.')
   return index < 0 ? '' : name.slice(index).toLowerCase()
-}
-
-/**
- * `git grep` inside a repository folder.
- *
- * The pattern goes after `-e` so a leading dash is data, not an option; the
- * working directory is validated first. Exit code 1 means "no matches" and is
- * not an error.
- */
-async function searchGit(dir: string, query: string): Promise<GitSearchView> {
-  let resolved: string
-  try {
-    resolved = await realpath(dir)
-    if (!(await stat(resolved)).isDirectory()) {
-      throw new ReaError(ERROR_CODES.INVALID_TARGET, 'search folder is not a directory', { path: dir })
-    }
-  } catch (error) {
-    if (error instanceof ReaError) throw error
-    throw new ReaError(ERROR_CODES.INVALID_TARGET, 'search folder does not exist', { path: dir })
-  }
-
-  try {
-    const result = await runFile('git', ['grep', '-n', '-I', '-F', '--no-color', '-m', '20', '-e', query], {
-      cwd: resolved,
-      timeout: GIT_SEARCH_TIMEOUT_MS,
-      maxBuffer: 2 * 1024 * 1024,
-      windowsHide: true,
-    })
-    return parseGitGrep(resolved, result.stdout)
-  } catch (error) {
-    const failure = error as { code?: unknown; stdout?: unknown; stderr?: unknown; killed?: unknown }
-    if (failure.code === 1) return { dir: resolved, hits: [], truncated: false }
-    if (failure.killed === true) {
-      throw new ReaError(ERROR_CODES.TIMEOUT, 'git search timed out', { dir: resolved })
-    }
-    const detail = typeof failure.stderr === 'string' && failure.stderr.trim() !== ''
-      ? failure.stderr.trim().slice(0, 300)
-      : 'git grep failed'
-    throw new ReaError(ERROR_CODES.INVALID_REQUEST, detail, { dir: resolved })
-  }
-}
-
-function parseGitGrep(dir: string, stdout: string): GitSearchView {
-  const hits = stdout
-    .split(/\r?\n/)
-    .filter(line => line !== '')
-    .slice(0, MAX_GIT_HITS)
-    .map(line => {
-      const match = /^(.*?):(\d+):(.*)$/.exec(line)
-      if (match === null) return null
-      return {
-        path: join(dir, match[1] as string),
-        line: Number(match[2]),
-        text: (match[3] as string).slice(0, 400),
-      }
-    })
-    .filter((hit): hit is NonNullable<typeof hit> => hit !== null)
-  return { dir, hits, truncated: stdout.split(/\r?\n/).length > MAX_GIT_HITS }
 }
 
 async function inspectTarget(path: string): Promise<TargetInfo> {

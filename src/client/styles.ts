@@ -198,8 +198,7 @@ export const WORKBENCH_CSS = `
 .drea-ws-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .drea-ws-newchat {
   width: 100%;
-  min-height: 32px;
-  margin-top: 4px;
+  min-height: 34px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
@@ -211,24 +210,12 @@ export const WORKBENCH_CSS = `
 }
 .drea-ws-newchat:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
 .drea-ws-newchat:disabled { opacity: 0.45; cursor: default; }
+.drea-ws-sep { height: 1px; flex: none; background: var(--dsw-alias-border-l1); }
 .drea-ws-workspace { display: flex; flex-direction: column; gap: 3px; border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 8px; }
 .drea-ws-workspace-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 .drea-ws-workspace-value { font-size: 13px; font-weight: 600; word-break: break-all; line-height: 1.45; }
 .drea-ws-path { word-break: break-all; line-height: 1.4; }
 .drea-ws-search { display: flex; flex-direction: column; gap: 6px; }
-.drea-seg { display: flex; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; overflow: hidden; }
-.drea-seg-item {
-  flex: 1;
-  height: 28px;
-  border: 0;
-  background: var(--dsw-alias-bg-layer-1);
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.drea-seg-item + .drea-seg-item { border-left: 1px solid var(--dsw-alias-border-l2); }
-.drea-seg-item.is-active { background: var(--dsw-alias-bg-layer-2); font-weight: 600; }
 .drea-search-results {
   display: flex;
   flex-direction: column;
@@ -260,7 +247,40 @@ export const WORKBENCH_CSS = `
 .drea-search-snippet { color: var(--dsw-alias-label-secondary); line-height: 1.4; word-break: break-all; }
 .drea-ws-groups { display: flex; flex-direction: column; gap: 10px; }
 .drea-ws-group { display: flex; flex-direction: column; gap: 2px; }
-.drea-ws-group-title { font-size: 11.5px; color: var(--dsw-alias-label-secondary); padding: 2px 4px; word-break: break-all; line-height: 1.45; }
+.drea-ws-group-title-row { display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 0 2px 0 4px; }
+.drea-ws-group-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drea-ws-group-new {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+.drea-ws-group:hover .drea-ws-group-new,
+.drea-ws-group-new:focus-visible { opacity: 1; }
+.drea-ws-group-new:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.drea-ws-group-new:disabled { opacity: 0.3; cursor: default; }
 .drea-ws-item {
   display: flex;
   align-items: center;
@@ -589,6 +609,82 @@ export const WORKBENCH_CSS = `
   overflow: hidden;
   word-break: break-all;
 }
+.drea-record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  padding: 4px;
+}
+.drea-records {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  padding-bottom: 10px;
+}
+.drea-record-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drea-record-title { font-size: 11.5px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.drea-record-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 1px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.drea-record-item:hover { background: var(--dsw-alias-bg-layer-2); }
+.drea-record-item.is-active { background: var(--dsw-alias-bg-layer-2); }
+.drea-record-index {
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.drea-record-label { font-size: 11.5px; font-weight: 600; }
+.drea-record-summary {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drea-record-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--dsw-alias-bg-base);
+}
+.drea-record-detail-head { display: flex; align-items: flex-start; gap: 6px; }
+.drea-record-detail-title { font-size: 11px; line-height: 1.45; color: var(--dsw-alias-label-secondary); word-break: break-word; }
+.drea-record-section-label { font-size: 10.5px; color: var(--dsw-alias-label-secondary); margin-top: 4px; }
+.drea-record-pre {
+  margin: 0;
+  max-height: 190px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+.drea-record-pre[data-error] { color: #b3261e; }
 .drea-clear { margin-top: auto; }
 .drea-rail-foot { line-height: 1.6; }
 
@@ -657,14 +753,24 @@ export const WORKBENCH_CSS = `
   top: calc(100% + 4px);
   right: 0;
   z-index: 2;
-  min-width: 160px;
+  width: 180px;
   max-height: 260px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
   box-shadow: 0 10px 26px rgba(20, 20, 20, 0.14);
+}
+.drea-root-menu .drea-menu-item {
+  width: 100%;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  text-align: left;
 }
 .drea-picker-list { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; }
 .drea-picker-row {

@@ -1,9 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -66,7 +62,10 @@ beforeAll(async () => {
         return () => {}
       },
     },
-    get: () => undefined,
+    get: (name: string) =>
+      name === 'directoryPicker'
+        ? { capability: () => ({ kind: 'native', pick: async () => 'D:\\samples' }) }
+        : undefined,
     effect: (callback: () => () => void) => {
       callback()
       return () => {}
@@ -115,13 +114,13 @@ describe('HTTP carrier', () => {
     const status = await send({ method: 'GET', path: '/rea/api/status' })
     expect(status.status).toBe(200)
     const payload = JSON.parse(status.body) as { data: { contractVersion: number } }
-    expect(payload.data.contractVersion).toBe(5)
+    expect(payload.data.contractVersion).toBe(6)
 
     const jobs = await send({ method: 'GET', path: '/rea/api/jobs' })
     expect(jobs.status).toBe(200)
   })
 
-  it('lists roots and reports a missing native dialog outside the desktop Host', async () => {
+  it('lists roots and delegates folder picking to the Harness native seam', async () => {
     const roots = await send({ method: 'GET', path: '/rea/api/drives' })
     expect(roots.status).toBe(200)
     const payload = JSON.parse(roots.body) as {
@@ -136,33 +135,11 @@ describe('HTTP carrier', () => {
       headers: json(),
       body: '{}',
     })
-    expect(pick.status).toBe(500)
-    expect(JSON.parse(pick.body) as { error: { code: string } }).toMatchObject({
-      error: { code: 'PROVIDER_ERROR' },
+    expect(pick.status).toBe(200)
+    expect(JSON.parse(pick.body) as { data: { path: string } }).toMatchObject({
+      data: { path: 'D:\\samples' },
     })
   })
-
-  it('searches a real Git repository through the route', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-rea-git-'))
-    try {
-      execFileSync('git', ['init', '-q'], { cwd: dir })
-      writeFileSync(join(dir, 'note.txt'), 'needle line\nother line\n', 'utf8')
-      execFileSync('git', ['add', 'note.txt'], { cwd: dir })
-      const reply = await send({
-        method: 'GET',
-        path: `/rea/api/git/search?dir=${encodeURIComponent(dir)}&q=needle`,
-      })
-      expect(reply.status).toBe(200)
-      const payload = JSON.parse(reply.body) as {
-        data: { hits: Array<{ path: string; line: number }> }
-      }
-      expect(payload.data.hits[0]?.path.endsWith('note.txt')).toBe(true)
-      expect(payload.data.hits[0]?.line).toBe(1)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
 
   it('returns 405 for a wrong method and 404 for an unknown route', async () => {
     expect((await send({ method: 'DELETE', path: '/rea/api/status' })).status).toBe(405)
