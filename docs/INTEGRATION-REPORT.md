@@ -18,7 +18,7 @@ Host 的 fetch 直接读取。
 - **需 owner 确认**：远端文档范围、sourcemap 发布、未知 CLI 异常退出码、`Content-Type`
   缺省口径、`--root` 参数。
 
-`npm run ci` 在本阶段修改后全绿：**42 文件 / 294 例 + build + verify**。未改动 profile、
+`npm run ci` 在本阶段修改后全绿：**42 文件 / 295 例 + build + verify**。未改动 profile、
 `cordis.patch.yml` insert 语义、`CONTRACT_VERSION=8`、既有 `ERROR_CODES` 值、HTTP 路由前缀与
 MCP `serverName`。
 
@@ -76,7 +76,7 @@ Time-of-Use，检查与使用时间差），彻底消除需要自定义 `undici`
 | BUILD-01 | 构建 | `verify` 用 `process.cwd()` 作包根 | 已修：`packageRoot()` 从 `import.meta.url` 向上找 `package.json`；实测 `C:\` 下通过 | `main.test` + 手工跨 cwd |
 | BUILD-02 | 构建 | `lib` 缺失时假阳性，无新鲜度检查 | 已修：CLI 始终 `requireBuild=true`；比较 `src` 最新 mtime 与三个产物，产物旧则 FAIL | `verify.test` 过期用例 |
 | BUILD-04/06/07 | 构建 | 三趟直写 `lib`，失败留半成品；路径相对 cwd | 已重写 `scripts/build.mjs`：包根锚定、`.lib-staging/` 构建、成功后原子换 `lib/`、失败清理暂存 | `npm run build` + 检查无 `.lib-staging`/`.lib-backup` |
-| BUILD-05 | 文档 | `testing.md` 计数/明细漏列 | 已同步为 42 文件 / 294 例，补 CLI/Client/Host 全清单 | 文档与实测一致 |
+| BUILD-05 | 文档 | `testing.md` 计数/明细漏列 | 已同步为 42 文件 / 295 例，补 CLI/Client/Host 全清单 | 文档与实测一致 |
 | ERROR-01 | 错误出口 | `ENGINE_MISSING` 不可达但契约称可达 | 已修：仅显式 `provider=ghidra` 且 `ghidraPresent=false` 时抛 503；CLI 同路径 exit 3 | `routes.test` 503、`analyze.test` exit 3 |
 | ERROR-02/ALGO-11 | 内存 | 导入 base64 先拷贝再校验，峰值 3–4 份 | 已修：原始长度预检、仅含空白才 `replace`、解码后再校验字节上限；尾点/设备名清洗 | `imports.test` 5 例（超限、尾点、CON） |
 | ERROR-04 | 载体 | catch 未摘 close 监听、一律 400 | 已修：`finally` 摘监听；复用 `statusForError` 查表；413 先写后 drain | 载体集成 6 例全绿 |
@@ -157,6 +157,11 @@ Host 路由前缀、MCP `serverName`、`CONTRACT_VERSION`。Harness 侧看到的
 7. `perf(client): memoize derived transcript and cache Markdown`（ALGO-01）
 8. `docs: publish contract, errors, integration report and CLI alignment`（ARCH-01/02/05/12/15、BUILD-03/05/11/12、ERRORS）
 9. `ci: add Windows workflow`（ARCH-04）
+10. `fix(host): abort the run when the SSE consumer detaches`（ERROR-08 补充）
+11. `fix(security): block Teredo tunnels in rea_web_fetch`（R1 评审补强）
+12. `fix(cli): ignore test files in bundle freshness`（R3 评审修正）
+
+实际提交列表以 `git log --oneline main..HEAD` 为准；每个提交只含一个意图，均未 push。
 
 每个提交前跑 `npm run ci`；不 push。最终 push 需 owner 明确同意；阶段完成后下一阶段从
 `stage-14` 之后新建 `stage-15` 分支，不直接在 `main` 继续。
@@ -183,7 +188,7 @@ Host 路由前缀、MCP `serverName`、`CONTRACT_VERSION`。Harness 侧看到的
 
 ## 9. 验收证据
 
-- `npm run ci`：42 文件 / 294 例通过 + build + verify（2026-12-03）。
+- `npm run ci`：42 文件 / 295 例通过 + build + verify（2026-12-03）。
 - `npm run build` 后 `.lib-staging`/`.lib-backup` 均不存在；`npm run verify` 38 项全 ok。
 - `cd C:\; node D:\dsh\plugins\dsh-rea\lib\cli.js verify --json` 返回 `{"ok":true,...}`。
 - `checkPublicUrl('http://[::ffff:127.0.0.1]:3000/')` 返回私网错误；fetch 工具在请求前返回
