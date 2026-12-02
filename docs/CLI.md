@@ -18,9 +18,9 @@ CLI 不读写 DSH profile，不修改全局环境。
 
 | 命令 | 用途 | 关键参数 | 退出码 |
 |---|---|---|---|
-| `doctor` | 检查 Node / REA / Ghidra / JDK 就绪状态 | `--json` | 0 就绪 / 1 未就绪 |
+| `doctor` | 检查 Node / REA / Ghidra / JDK 就绪状态 | `--json` `--config` | 0 就绪 / 1 未就绪 |
 | `verify` | 校验 bundle 清单、文件、locale、icon、构建产物 | `--json` | 0 通过 / 1 失败 |
-| `plan` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） | `--json` | 0 |
+| `plan` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） | `--json` `--config` | 0 |
 | `analyze` | 通过隔离 Node 调用 REA CLI 执行一次分析 | `<target>` `--kind` `--selector` `--provider` `--timeout` `--config` `--json` | 0 / 2 / 3 / 4 / 5 |
 | `catalog` | 打印 MCP 工具列表 | `--timeout` `--config` `--json` | 0 / 5 |
 
@@ -29,7 +29,7 @@ CLI 不读写 DSH profile，不修改全局环境。
 ### doctor
 
 ```text
-dsh-rea doctor [--json]
+dsh-rea doctor [--json] [--config <file>]
 ```
 
 检查项：Node 路径与版本（是否满足 REA 要求）、REA 入口脚本存在、Ghidra 目录与
@@ -47,7 +47,7 @@ dsh-rea verify [--json]
 ### plan
 
 ```text
-dsh-rea plan [--json]
+dsh-rea plan [--json] [--config <file>]
 ```
 
 输出一段可直接粘贴的 YAML：`dsh-rea` 行（插件 config）。MCP 客户端由 Host 半内部挂载，
