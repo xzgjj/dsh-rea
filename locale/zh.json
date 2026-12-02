@@ -61,9 +61,8 @@
       "instructions": "汇编"
     },
     "intentPlaceholder": "用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。",
-    "intentHint": "本地识别路径与操作，不调用模型；识别不了就手动填。",
-    "intentFill": "识别并填充",
-    "intentNoMatch": "没识别出路径或操作，请手动填写。"
+    "intentHint": "开始后会自动从这段话里识别目标路径，并给出建议操作。",
+    "selectorRequired": "这个操作需要函数名或地址。"
   },
   "catalog": {
     "title": "工具目录",

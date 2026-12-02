@@ -61,9 +61,8 @@
       "instructions": "Instructions"
     },
     "intentPlaceholder": "Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.",
-    "intentHint": "Parsed locally: extracts the path and suggests an operation. No model call.",
-    "intentFill": "Fill from text",
-    "intentNoMatch": "No path or operation recognized; please fill the fields manually."
+    "intentHint": "After you start, the target and a suggested operation are filled from this text automatically.",
+    "selectorRequired": "This operation needs a function name or address."
   },
   "catalog": {
     "title": "Tool catalog",

@@ -23,6 +23,6 @@ describe('workbench render', () => {
     expect(html).toContain('analyze.title')
     expect(html).toContain('catalog.title')
     expect(html).toContain('analyze.intentPlaceholder')
-  expect(html).toContain('catalog.collapsedHint')
+  expect(html).toContain('catalog.empty')
   })
 })

@@ -236,26 +236,35 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
 
-    function fillFromIntent(): void {
-      const draft = parseIntent(intent)
-      if (draft.target !== undefined) setTarget(draft.target)
-      if (draft.kind !== undefined) setKind(draft.kind)
-      if (draft.target === undefined && draft.kind === undefined) {
-        setError(tr('analyze.intentNoMatch'))
-        return
-      }
-      setError(null)
-    }
-
     async function run(): Promise<void> {
+      // The task starts first; the target/operation are filled from the intent
+      // when they are still empty, so the user does not have to press a
+      // separate "recognize" button.
+      let nextTarget = target
+      let nextKind = kind
+      if (intent.trim() !== '') {
+        const draft = parseIntent(intent)
+        if (nextTarget.trim() === '' && draft.target !== undefined) {
+          nextTarget = draft.target
+          setTarget(draft.target)
+        }
+        if (draft.kind !== undefined && nextTarget.trim() !== '') nextKind = draft.kind
+      }
+      if (nextKind !== kind) {
+        setKind(nextKind)
+        if (SELECTOR_KINDS.has(nextKind) && selector.trim() === '') {
+          setError(tr('analyze.selectorRequired'))
+          return
+        }
+      }
       const controller = new AbortController()
       abortRef.current = controller
       setBusy(true)
       setError(null)
       setJob(null)
-      const request: JobRequest = { kind }
-      if (needsTarget) request.target = target.trim()
-      if (needsSelector) request.selector = selector.trim()
+      const request: JobRequest = { kind: nextKind }
+      if (nextKind !== 'doctor') request.target = nextTarget.trim()
+      if (SELECTOR_KINDS.has(nextKind)) request.selector = selector.trim()
       if (provider.trim() !== '') request.provider = provider.trim()
       try {
         const created = await startJob(deps.fetchImpl, request)
@@ -315,21 +324,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           rows: 3,
           onChange: (event: { target: { value: string } }) => setIntent(event.target.value),
         }),
-        h(
-          'div',
-          { className: 'drea-intent-actions' },
-          h('span', { className: 'drea-hint' }, tr('analyze.intentHint')),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'drea-btn',
-              onClick: fillFromIntent,
-              disabled: intent.trim() === '' || busy,
-            },
-            tr('analyze.intentFill'),
-          ),
-        ),
+        h('p', { className: 'drea-hint' }, tr('analyze.intentHint')),
       ),
       h(
         'div',
@@ -417,7 +412,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   function Catalog(props: { catalog: CatalogView | null }): ReactElement {
-    const [open, setOpen] = React.useState(false)
+    const [open, setOpen] = React.useState(true)
     const [filter, setFilter] = React.useState('')
     const families = props.catalog?.families ?? []
     const tools = families.flatMap(family => family.tools)
@@ -639,13 +634,13 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         h(
           'div',
           { className: 'drea-stack' },
+          h(Diagnostics, { jobs, onRefresh: () => void load(true) }),
           h(Engines, {
             status,
             onRefresh: () => void load(true),
             onRestart: () => void restart(),
             restarting,
           }),
-          h(Diagnostics, { jobs, onRefresh: () => void load(true) }),
         ),
       ),
       h(Catalog, { catalog }),

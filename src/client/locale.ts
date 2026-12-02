@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Client dictionaries.
  *
  * `locale/*.json` carries the Plugin Manager display metadata and stays nested;
@@ -45,9 +45,9 @@ export const EN = {
     targetPlaceholder: 'D:\\path\\to\\binary.exe',
     intentPlaceholder:
       'Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.',
-    intentHint: 'Parsed locally: extracts the path and suggests an operation. No model call.',
-    intentFill: 'Fill from text',
-    intentNoMatch: 'No path or operation recognized; please fill the fields manually.',
+    intentHint:
+      'After you start, the target and a suggested operation are filled from this text automatically.',
+    selectorRequired: 'This operation needs a function name or address.',
     operation: 'Operation',
     selector: 'Function name or address',
     selectorPlaceholder: 'main or 0x1000',
@@ -132,9 +132,8 @@ export const ZH = {
     target: '目标路径',
     targetPlaceholder: 'D:\\path\\to\\binary.exe',
     intentPlaceholder: '用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。',
-    intentHint: '本地识别路径与操作，不调用模型；识别不了就手动填。',
-    intentFill: '识别并填充',
-    intentNoMatch: '没识别出路径或操作，请手动填写。',
+    intentHint: '开始后会自动从这段话里识别目标路径，并给出建议操作。',
+    selectorRequired: '这个操作需要函数名或地址。',
     operation: '操作',
     selector: '函数名或地址',
     selectorPlaceholder: 'main 或 0x1000',
