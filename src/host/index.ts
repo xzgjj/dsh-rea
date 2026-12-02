@@ -1,29 +1,218 @@
 /**
  * Host half of the dsh-rea bundle.
  *
- * Registers `/rea/api/*` routes and the workbench service. Implementation is
- * added incrementally; see docs/CONTRACT.md for the public contract.
+ * Mounts the `/rea/api/*` routes used by the workbench and the CLI. The MCP
+ * server itself is a separate Loader row declared in `cordis.patch.yml`.
  */
 
-/** Cordis host context slice this plugin uses. */
-export interface HostContext {
-  webServer?: {
-    register(route: {
-      kind: 'prefix' | 'exact' | 'fallback'
-      path: string
-      handler: (req: unknown, res: unknown) => void | Promise<void>
-    }): () => void
-  }
-  mcpManager?: unknown
-  effect?: (callback: () => void | (() => void)) => () => void
+import { stat } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+
+import { ERROR_CODES, ReaError, type CatalogView, type McpInfo, type TargetInfo } from '../shared/contract.js'
+import { detectTargetKind } from '../shared/target.js'
+import { resolveConfig, type ReaConfig } from './config.js'
+import { runReaJob } from './exec.js'
+import { JobManager } from './jobs.js'
+import { probeRuntime } from './runtime.js'
+import { handleApi, type RouteDeps } from './routes.js'
+
+interface WebRoute {
+  kind: 'prefix' | 'exact' | 'fallback'
+  path: string
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
 }
+
+interface HostContext {
+  webServer?: {
+    register(route: WebRoute): () => void
+  }
+  mcpManager?: {
+    list(): readonly unknown[]
+    restart(name: string): Promise<void>
+  }
+  tools?: {
+    schemas(): ReadonlyArray<{ name: string; description?: string }>
+  }
+  effect?: (callback: () => () => void) => () => void
+}
+
+interface McpView {
+  name?: unknown
+  status?: {
+    state?: unknown
+    toolCount?: unknown
+    lastError?: unknown
+    reason?: unknown
+  }
+}
+
+const MAX_BODY_BYTES = 1 << 20
 
 /**
- * Mount the bundle's host half.
+ * Mount the Host half.
  *
- * @param _ctx - the Cordis host context.
- * @param _config - the row's config mapping.
+ * @param ctx - Cordis host context.
+ * @param rawConfig - the row's `config` mapping.
+ * @throws ReaError `INVALID_REQUEST` when the config is malformed.
  */
-export function apply(_ctx: HostContext, _config?: Record<string, unknown>): void {
-  // Routes and job manager land in the next stage.
+export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): void {
+  const config = resolveConfig(rawConfig)
+
+  const jobs = new JobManager({
+    timeoutMs: config.jobTimeoutMs,
+    maxJobs: config.maxJobs,
+    maxOutputChars: config.maxOutputChars,
+    run: (request, context) =>
+      runReaJob(config, request, {
+        timeoutMs: context.timeoutMs,
+        signal: context.signal,
+        maxOutputBytes: config.maxOutputChars * 4,
+      }),
+  })
+
+  const deps: RouteDeps = {
+    runtime: () => probeRuntime(config),
+    mcp: async () => readMcp(ctx, config.mcpServerName),
+    jobs,
+    restart: async () => {
+      await restartServer(ctx, config.mcpServerName)
+    },
+    catalog: () => readCatalog(ctx, config.mcpServerName),
+    targetInfo: inspectTarget,
+    maxJobs: config.maxJobs,
+  }
+
+  const server = ctx.webServer
+  if (server === undefined) return
+  const dispose = server.register({
+    kind: 'prefix',
+    path: '/rea/api',
+    handler: createHandler(deps),
+  })
+  ctx.effect?.(() => () => dispose())
 }
+
+function createHandler(
+  deps: RouteDeps,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    try {
+      const body = await readJsonBody(req)
+      const response = await handleApi(
+        {
+          method: req.method ?? 'GET',
+          url: req.url ?? '/',
+          ...(body === undefined ? {} : { body }),
+        },
+        deps,
+      )
+      writeJson(res, response.status, response.body)
+    } catch (error) {
+      const payload =
+        error instanceof ReaError
+          ? error.toPayload()
+          : { code: ERROR_CODES.INTERNAL, message: error instanceof Error ? error.message : String(error) }
+      writeJson(res, error instanceof ReaError ? 400 : 500, { ok: false, error: payload })
+    }
+  }
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buffer.length
+    if (size > MAX_BODY_BYTES) {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'request body is too large')
+    }
+    chunks.push(buffer)
+  }
+  if (chunks.length === 0) return undefined
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  if (text === '') return undefined
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'request body is not valid JSON')
+  }
+}
+
+function writeJson(res: ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent || res.writableEnded) return
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  })
+  res.end(JSON.stringify(body))
+}
+
+function inspectTarget(path: string): Promise<TargetInfo> {
+  return stat(path).then(
+    info => ({ path, exists: info.isFile(), sizeBytes: info.size, kind: detectTargetKind(path) }),
+    () => ({ path, exists: false, kind: detectTargetKind(path) }),
+  )
+}
+
+function readMcp(ctx: HostContext, serverName: string): McpInfo {
+  const manager = ctx.mcpManager
+  if (manager === undefined) {
+    return { serverName, connected: false, toolCount: 0, error: 'mcpManager is not available' }
+  }
+  let views: readonly unknown[]
+  try {
+    views = manager.list()
+  } catch {
+    return { serverName, connected: false, toolCount: 0, error: 'mcpManager.list() failed' }
+  }
+  const view = views
+    .map(item => item as McpView)
+    .find(item => item.name === serverName)
+  if (view === undefined) {
+    return { serverName, connected: false, toolCount: 0, error: 'server is not registered' }
+  }
+  const status = view.status ?? {}
+  if (status.state === 'connected') {
+    const toolCount = typeof status.toolCount === 'number' ? status.toolCount : 0
+    return { serverName, connected: true, toolCount }
+  }
+  const reason =
+    typeof status.lastError === 'string'
+      ? status.lastError
+      : typeof status.reason === 'string'
+        ? status.reason
+        : String(status.state ?? 'unknown')
+  return { serverName, connected: false, toolCount: 0, error: reason }
+}
+
+async function restartServer(ctx: HostContext, serverName: string): Promise<void> {
+  const manager = ctx.mcpManager
+  if (manager === undefined) {
+    throw new ReaError(ERROR_CODES.ENGINE_MISSING, 'mcpManager is not available')
+  }
+  await manager.restart(serverName)
+}
+
+function readCatalog(ctx: HostContext, serverName: string): CatalogView {
+  const prefix = `mcp__${serverName}__`
+  const tools = ctx.tools?.schemas?.() ?? []
+  return {
+    generatedFor: 'runtime',
+    families: [
+      {
+        id: 'loaded',
+        name: 'Loaded tools',
+        summary: 'Tools currently registered from the REA MCP server',
+        tools: tools
+          .filter(tool => typeof tool.name === 'string' && tool.name.startsWith(prefix))
+          .map(tool => ({
+            name: tool.name.slice(prefix.length),
+            summary: typeof tool.description === 'string' ? tool.description : '',
+          })),
+      },
+    ],
+  }
+}
+
+/** Exposed for tests. */
+export type { ReaConfig }

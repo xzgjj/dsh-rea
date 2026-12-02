@@ -1,0 +1,155 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { ERROR_CODES, ReaError, type CatalogView, type RuntimeInfo } from '../shared/contract.js'
+import { handleApi, type RouteDeps } from './routes.js'
+
+const runtime: RuntimeInfo = {
+  nodePath: 'D:/n/node.exe',
+  nodeVersion: 'v22.23.5',
+  nodeCompatible: true,
+  reaScript: 'D:/rea/scripts/rea.mjs',
+  reaInstalled: true,
+  reaVersion: '7.0.0',
+  ghidraPath: 'D:/ghidra',
+  ghidraPresent: true,
+  ghidraVersion: '12.2',
+  javaPath: 'D:/jdk',
+  javaPresent: true,
+  javaVersion: '25.0.5.1',
+}
+
+const catalog: CatalogView = { generatedFor: 'test', families: [] }
+
+function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
+  return {
+    runtime: async () => runtime,
+    mcp: async () => ({ serverName: 'rea', connected: true, toolCount: 3 }),
+    jobs: {
+      start: vi.fn(request => ({
+        id: 'job-1',
+        kind: request.kind,
+        state: 'running' as const,
+        createdAt: 1,
+      })),
+      get: vi.fn(() => undefined),
+      cancel: vi.fn(() => ({
+        id: 'job-1',
+        kind: 'doctor' as const,
+        state: 'canceled' as const,
+        createdAt: 1,
+      })),
+      runningCount: 1,
+    },
+    restart: vi.fn(async () => {}),
+    catalog: () => catalog,
+    targetInfo: async path => ({ path, exists: true, sizeBytes: 10, kind: 'binary' }),
+    maxJobs: 2,
+    ...overrides,
+  }
+}
+
+describe('handleApi', () => {
+  it('serves the status snapshot', async () => {
+    const response = await handleApi({ method: 'GET', url: '/rea/api/status' }, deps())
+    expect(response.status).toBe(200)
+    const body = response.body as {
+      ok: boolean
+      data: { ok: boolean; jobs: { running: number; limit: number } }
+    }
+    expect(body.ok).toBe(true)
+    expect(body.data.ok).toBe(true)
+    expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
+  })
+
+  it('returns 404 for unknown routes', async () => {
+    const response = await handleApi({ method: 'GET', url: '/rea/api/nope' }, deps())
+    expect(response.status).toBe(404)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.NOT_FOUND)
+  })
+
+  it('rejects an unknown job kind', async () => {
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/jobs', body: { kind: 'nope' } },
+      deps(),
+    )
+    expect(response.status).toBe(400)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_REQUEST)
+  })
+
+  it('rejects a missing target', async () => {
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/jobs', body: { kind: 'analyze' } },
+      deps(),
+    )
+    expect(response.status).toBe(400)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_TARGET)
+  })
+
+  it('rejects a target that does not exist', async () => {
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/jobs', body: { kind: 'analyze', target: 'D:/missing.exe' } },
+      deps({ targetInfo: async path => ({ path, exists: false, kind: 'unknown' }) }),
+    )
+    expect(response.status).toBe(404)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.TARGET_NOT_FOUND)
+  })
+
+  it('starts a job for a valid request', async () => {
+    const routeDeps = deps()
+    const response = await handleApi(
+      {
+        method: 'POST',
+        url: '/rea/api/jobs',
+        body: { kind: 'decompile', target: 'D:/a.exe', selector: 'main' },
+      },
+      routeDeps,
+    )
+    expect(response.status).toBe(202)
+    expect(routeDeps.jobs.start).toHaveBeenCalledWith({
+      kind: 'decompile',
+      target: 'D:/a.exe',
+      selector: 'main',
+    })
+  })
+
+  it('looks up and cancels jobs', async () => {
+    const missing = await handleApi({ method: 'GET', url: '/rea/api/jobs/job-1' }, deps())
+    expect(missing.status).toBe(404)
+
+    const canceled = await handleApi({ method: 'DELETE', url: '/rea/api/jobs/job-1' }, deps())
+    expect(canceled.status).toBe(200)
+    expect((canceled.body as { data: { state: string } }).data.state).toBe('canceled')
+  })
+
+  it('restarts the MCP connection', async () => {
+    const routeDeps = deps()
+    const response = await handleApi({ method: 'POST', url: '/rea/api/restart' }, routeDeps)
+    expect(routeDeps.restart).toHaveBeenCalledTimes(1)
+    expect(response.status).toBe(200)
+  })
+
+  it('maps an unexpected error to INTERNAL', async () => {
+    const response = await handleApi(
+      { method: 'GET', url: '/rea/api/status' },
+      deps({
+        runtime: async () => {
+          throw new Error('boom')
+        },
+      }),
+    )
+    expect(response.status).toBe(500)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INTERNAL)
+  })
+
+  it('maps a typed ReaError status', async () => {
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/restart' },
+      deps({
+        restart: async () => {
+          throw new ReaError(ERROR_CODES.JOB_LIMIT, 'busy')
+        },
+      }),
+    )
+    expect(response.status).toBe(429)
+  })
+})

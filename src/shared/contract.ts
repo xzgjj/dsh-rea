@@ -92,8 +92,10 @@ export interface RuntimeInfo {
   reaVersion?: string
   ghidraPath: string
   ghidraPresent: boolean
+  ghidraVersion?: string
   javaPath: string
   javaPresent: boolean
+  javaVersion?: string
 }
 
 /** MCP side effect observed through `mcpManager`. */
@@ -146,6 +148,7 @@ export const ERROR_CODES = {
   ENGINE_MISSING: 'ENGINE_MISSING',
   JOB_NOT_FOUND: 'JOB_NOT_FOUND',
   JOB_LIMIT: 'JOB_LIMIT',
+  NOT_FOUND: 'NOT_FOUND',
   TIMEOUT: 'TIMEOUT',
   CANCELED: 'CANCELED',
   SPAWN_FAILED: 'SPAWN_FAILED',

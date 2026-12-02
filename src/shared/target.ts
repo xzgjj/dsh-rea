@@ -6,6 +6,7 @@
  */
 
 import type { TargetKind } from './contract.js'
+import { ERROR_CODES, ReaError } from './contract.js'
 
 const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/
 const UNC_ABSOLUTE = /^\\\\[^\\]/
@@ -73,7 +74,7 @@ export function detectTargetKind(path: string): TargetKind {
 export function providerArgs(provider: string | undefined): string[] {
   if (provider === undefined || provider.trim() === '') return []
   if (!/^[a-z0-9_-]{1,32}$/i.test(provider)) {
-    throw new Error(`invalid provider id: ${provider}`)
+    throw new ReaError(ERROR_CODES.INVALID_REQUEST, `invalid provider id: ${provider}`)
   }
   return ['--provider', provider]
 }
