@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "REA 工作台",
-    "description": "用 REA 逆向上千种二进制、应用与安装包：在 DeepSeek Harness 里检查引擎就绪状态，并直接在工作台内做分析。"
+    "description": "用 REA 逆向二进制、应用与安装包：在 DeepSeek Harness 里检查引擎就绪状态，并直接在工作台内做分析。"
   },
   "tab": {
     "label": "REA 工作台"
@@ -13,7 +13,8 @@
     "tools": "{count} 个工具",
     "reaVersion": "REA {version}",
     "node": "Node {version}",
-    "nodeIncompatible": "Node 版本不被 REA 支持"
+    "nodeIncompatible": "Node 版本不被 REA 支持",
+    "refresh": "刷新"
   },
   "engine": {
     "title": "引擎与运行时",
@@ -40,6 +41,7 @@
     "empty": "结果会显示在这里。",
     "duration": "耗时 {duration}",
     "truncated": "输出已截断到 {chars} 字符。",
+    "canceled": "已取消。",
     "kinds": {
       "doctor": "环境自检",
       "analyze": "概览",
@@ -52,7 +54,8 @@
   "catalog": {
     "title": "工具目录",
     "search": "筛选工具",
-    "families": "{count} 个族"
+    "families": "{count} 个族",
+    "empty": "暂无已注册工具。"
   },
   "prompt": {
     "title": "提示词启动器",

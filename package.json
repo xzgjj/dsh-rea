@@ -26,7 +26,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "node scripts/verify-bundle.mjs",
+    "verify": "node lib/cli.js verify",
     "ci": "npm run typecheck && npm run test && npm run build && npm run verify"
   },
   "dsh": {
@@ -43,6 +43,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

@@ -13,7 +13,8 @@
     "tools": "{count} tools",
     "reaVersion": "REA {version}",
     "node": "Node {version}",
-    "nodeIncompatible": "Node version is not supported by REA"
+    "nodeIncompatible": "Node version is not supported by REA",
+    "refresh": "Refresh"
   },
   "engine": {
     "title": "Engines and runtime",
@@ -40,6 +41,7 @@
     "empty": "Results appear here.",
     "duration": "Finished in {duration}",
     "truncated": "Output truncated to {chars} characters.",
+    "canceled": "Canceled.",
     "kinds": {
       "doctor": "Doctor",
       "analyze": "Overview",
@@ -52,7 +54,8 @@
   "catalog": {
     "title": "Tool catalog",
     "search": "Filter tools",
-    "families": "{count} families"
+    "families": "{count} families",
+    "empty": "No tools registered yet."
   },
   "prompt": {
     "title": "Prompt starter",

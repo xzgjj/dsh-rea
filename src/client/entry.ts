@@ -1,13 +1,25 @@
-/**
- * Client half of the dsh-rea bundle.
- *
- * The workbench is registered as a tab of the Plugins page. The first stage
- * only loads the module; UI lands in a later stage.
- */
+/** dsh-rea client entry: registers the workbench tab of the Plugins page. */
+import { createWorkbench, type ReactApi } from './components.js'
+import { EN, ZH } from './locale.js'
+import { WORKBENCH_CSS } from './styles.js'
 
-/** The loader contract the host page exposes to client modules. */
+interface ClientContext {
+  slots: {
+    inject(key: string, callback: () => () => void): () => void
+    register(options: Record<string, unknown>, component: unknown): () => void
+  }
+  locale: {
+    register(namespace: string, dicts: Record<string, unknown>): () => void
+    bind(namespace: string): (key: string, params?: Record<string, unknown>) => string
+  }
+  effect?(callback: () => () => void): () => void
+}
+
 interface ModuleLoader {
-  load(definition: { id: string; factory(require: (id: string) => unknown): unknown }): void
+  load(definition: {
+    id: string
+    factory(require: (id: string) => unknown): unknown
+  }): void
 }
 
 declare global {
@@ -16,13 +28,43 @@ declare global {
   }
 }
 
+const NAMESPACE = 'dsh-rea'
+const TAB_ID = 'rea-workbench'
+
 window.__ModuleLoader__.load({
-  id: 'dsh-rea',
-  factory() {
+  id: NAMESPACE,
+  factory(require) {
+    const React = require('react') as ReactApi
     return {
-      inject: ['slots'],
-      apply(): void {
-        // Tab and workbench UI are registered in the next stage.
+      inject: ['slots', 'locale'],
+      apply(ctx: ClientContext): void {
+        ctx.locale.register(NAMESPACE, { en: EN, zh: ZH })
+        const t = ctx.locale.bind(NAMESPACE)
+
+        const style = document.createElement('style')
+        style.dataset.dshRea = ''
+        style.textContent = WORKBENCH_CSS
+        document.head.append(style)
+        ctx.effect?.(() => () => style.remove())
+
+        const Workbench = createWorkbench(React, {
+          fetchImpl: globalThis.fetch.bind(globalThis),
+          t,
+        })
+
+        ctx.slots.inject('plugins.tab', () =>
+          ctx.slots.register(
+            {
+              name: 'plugins.tab',
+              id: TAB_ID,
+              order: 20,
+              label: () => t('tab.label'),
+              locale: NAMESPACE,
+              inject: () => ({ t }),
+            },
+            Workbench,
+          ),
+        )
       },
     }
   },

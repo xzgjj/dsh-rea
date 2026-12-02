@@ -80,9 +80,10 @@ dsh-rea catalog [--json]
 
 ## 4. Profile / 配置加载机制
 
-CLI **不读取** DSH profile；它只读本包的 `cordis.patch.yml` 与 `package.json`。
+CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `package.json`（版本）并使用
+与 Host 半相同的默认配置常量。
 
-优先级（高 → 低）：命令行参数 → `DSH_REA_*` 环境变量 → `--config` 文件 → bundle 默认值。
+优先级（高 → 低）：命令行参数 → `DSH_REA_*` 环境变量 → `--config` 文件 → 内置默认值。
 
 | 键 | 环境变量 | 默认 |
 |---|---|---|

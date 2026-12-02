@@ -1,0 +1,553 @@
+/**
+ * Workbench UI, rendered as a tab of the Plugins page.
+ *
+ * The component tree is built with the host-provided React runtime; the module
+ * itself never imports React at runtime. Every visible string goes through the
+ * bound locale translator.
+ */
+
+import type { CSSProperties, FC, ReactElement, ReactNode } from 'react'
+import type * as ReactNamespace from 'react'
+
+import {
+  JOB_KINDS,
+  formatDuration,
+  type CatalogView,
+  type JobKind,
+  type JobRequest,
+  type JobView,
+  type StatusSnapshot,
+  type TargetKind,
+} from '../shared/contract.js'
+import { detectTargetKind } from '../shared/target.js'
+import {
+  ApiError,
+  cancelJob,
+  getCatalog,
+  getStatus,
+  isFinished,
+  startJob,
+  waitForJob,
+  type FetchLike,
+} from './api.js'
+import { buildPrompt } from './prompt.js'
+
+/** The host-provided React runtime. */
+export type ReactApi = typeof ReactNamespace
+
+/** Translator bound to the plugin namespace. */
+export type Translate = (key: string, params?: Record<string, unknown>) => string
+
+/** Dependencies the workbench needs from the plugin half. */
+export interface WorkbenchDeps {
+  fetchImpl: FetchLike
+  t: Translate
+}
+
+const SELECTOR_KINDS: ReadonlySet<JobKind> = new Set<JobKind>([
+  'function',
+  'decompile',
+  'search',
+  'instructions',
+])
+
+const DONE_STATES = new Set(['succeeded', 'failed', 'canceled'])
+
+/** Inline style helper for the few properties classes cannot express. */
+const visuallyHidden: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+}
+
+/**
+ * Build the workbench component.
+ *
+ * @param React - host React runtime.
+ * @param deps - fetch and translator.
+ * @returns the component registered as the Plugins tab body.
+ */
+export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
+  const h = React.createElement
+  const tr: Translate = (key, params) => {
+    const template = deps.t(key)
+    if (params === undefined) return template
+    return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+      params[name] === undefined ? `{${name}}` : String(params[name]),
+    )
+  }
+
+  function Card(props: {
+    title: string
+    hint?: string
+    actions?: ReactNode
+    children?: ReactNode
+  }): ReactElement {
+    return h(
+      'section',
+      { className: 'drea-card' },
+      h(
+        'div',
+        { className: 'drea-card-head' },
+        h(
+          'div',
+          null,
+          h('h2', { className: 'drea-card-title' }, props.title),
+          props.hint === undefined ? null : h('p', { className: 'drea-hint' }, props.hint),
+        ),
+        props.actions ?? null,
+      ),
+      props.children,
+    )
+  }
+
+  function Pill(props: { tone: 'ok' | 'warn' | 'err' | 'idle'; label: string }): ReactElement {
+    return h(
+      'span',
+      { className: 'drea-pill' },
+      h('span', { className: `drea-dot ${props.tone}` }),
+      props.label,
+    )
+  }
+
+  function Stat(props: { label: string; value: string }): ReactElement {
+    return h(
+      'div',
+      { className: 'drea-stat' },
+      h('div', { className: 'drea-stat-k' }, props.label),
+      h('div', { className: 'drea-stat-v' }, props.value),
+    )
+  }
+
+  function EngineRow(props: {
+    label: string
+    ok: boolean
+    detail: string
+    path: string
+  }): ReactElement {
+    return h(
+      'div',
+      { className: 'drea-engine' },
+      h(
+        'div',
+        { style: { minWidth: 0 } },
+        h(
+          'div',
+          { className: 'drea-engine-name' },
+          h('span', { className: `drea-dot ${props.ok ? 'ok' : 'err'}` }),
+          props.label,
+        ),
+        h('div', { className: 'drea-engine-path' }, props.path),
+      ),
+      h(
+        'span',
+        { className: 'drea-hint', style: { whiteSpace: 'nowrap' } },
+        props.ok ? props.detail : tr('engine.missing'),
+      ),
+    )
+  }
+
+  function Engines(props: { status: StatusSnapshot | null; onRefresh: () => void }): ReactElement {
+    const runtime = props.status?.runtime
+    return h(
+      Card,
+      {
+        title: tr('engine.title'),
+        actions: h(
+          'button',
+          { type: 'button', className: 'drea-btn', onClick: props.onRefresh },
+          tr('engine.recheck'),
+        ),
+      },
+      runtime === undefined || runtime === null
+        ? h('p', { className: 'drea-empty' }, '—')
+        : h(
+            'div',
+            null,
+            h(EngineRow, {
+              label: tr('engine.node'),
+              ok: runtime.nodeCompatible,
+              detail: `${runtime.nodeVersion ?? '—'}`,
+              path: runtime.nodePath,
+            }),
+            h(EngineRow, {
+              label: tr('engine.rea'),
+              ok: runtime.reaInstalled,
+              detail: `${runtime.reaVersion ?? '—'}`,
+              path: runtime.reaScript,
+            }),
+            h(EngineRow, {
+              label: tr('engine.ghidra'),
+              ok: runtime.ghidraPresent,
+              detail: `${runtime.ghidraVersion ?? '—'}`,
+              path: runtime.ghidraPath,
+            }),
+            h(EngineRow, {
+              label: tr('engine.java'),
+              ok: runtime.javaPresent,
+              detail: `${runtime.javaVersion ?? '—'}`,
+              path: runtime.javaPath,
+            }),
+          ),
+    )
+  }
+
+  function Analyzer(): ReactElement {
+    const [target, setTarget] = React.useState('')
+    const [kind, setKind] = React.useState<JobKind>('analyze')
+    const [selector, setSelector] = React.useState('')
+    const [provider, setProvider] = React.useState('')
+    const [job, setJob] = React.useState<JobView | null>(null)
+    const [busy, setBusy] = React.useState(false)
+    const [error, setError] = React.useState<string | null>(null)
+    const abortRef = React.useRef<AbortController | null>(null)
+
+    const needsTarget = kind !== 'doctor'
+    const needsSelector = SELECTOR_KINDS.has(kind)
+    const canRun =
+      !busy &&
+      (!needsTarget || target.trim() !== '') &&
+      (!needsSelector || selector.trim() !== '')
+
+    const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
+
+    async function run(): Promise<void> {
+      const controller = new AbortController()
+      abortRef.current = controller
+      setBusy(true)
+      setError(null)
+      setJob(null)
+      const request: JobRequest = { kind }
+      if (needsTarget) request.target = target.trim()
+      if (needsSelector) request.selector = selector.trim()
+      if (provider.trim() !== '') request.provider = provider.trim()
+      try {
+        const created = await startJob(deps.fetchImpl, request)
+        setJob(created)
+        const finished = await waitForJob(deps.fetchImpl, created.id, { signal: controller.signal })
+        setJob(finished)
+      } catch (caught) {
+        if (!(caught instanceof ApiError && caught.code === 'CANCELED')) {
+          setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+        }
+      } finally {
+        abortRef.current = null
+        setBusy(false)
+      }
+    }
+
+    function cancel(): void {
+      const current = job
+      if (current !== null && !isFinished(current)) {
+        void cancelJob(deps.fetchImpl, current.id).catch(() => {})
+      }
+      abortRef.current?.abort()
+    }
+
+    const result = job?.result
+    return h(
+      Card,
+      {
+        title: tr('analyze.title'),
+        hint: tr('analyze.operation'),
+        actions: busy
+          ? h(
+              'button',
+              { type: 'button', className: 'drea-btn', onClick: cancel },
+              tr('analyze.cancel'),
+            )
+          : h(
+              'button',
+              {
+                type: 'button',
+                className: 'drea-btn drea-btn-primary',
+                onClick: () => void run(),
+                disabled: !canRun,
+              },
+              tr('analyze.run'),
+            ),
+      },
+      h(
+        'div',
+        { className: 'drea-form' },
+        h(
+          'label',
+          { className: 'drea-field' },
+          h('span', { className: 'drea-label' }, tr('analyze.target')),
+          h('input', {
+            className: 'drea-input',
+            value: target,
+            placeholder: tr('analyze.targetPlaceholder'),
+            onChange: (event: { target: { value: string } }) => setTarget(event.target.value),
+          }),
+        ),
+        h(
+          'label',
+          { className: 'drea-field' },
+          h('span', { className: 'drea-label' }, tr('analyze.operation')),
+          h(
+            'select',
+            {
+              className: 'drea-select',
+              value: kind,
+              onChange: (event: { target: { value: string } }) => setKind(event.target.value as JobKind),
+            },
+            ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
+          ),
+        ),
+        h(
+          'label',
+          { className: 'drea-field' },
+          h('span', { className: 'drea-label' }, tr('analyze.selector')),
+          h('input', {
+            className: 'drea-input',
+            value: selector,
+            placeholder: tr('analyze.selectorPlaceholder'),
+            onChange: (event: { target: { value: string } }) => setSelector(event.target.value),
+          }),
+        ),
+        h(
+          'label',
+          { className: 'drea-field' },
+          h('span', { className: 'drea-label' }, tr('analyze.provider')),
+          h('input', {
+            className: 'drea-input',
+            value: provider,
+            placeholder: 'ghidra',
+            onChange: (event: { target: { value: string } }) => setProvider(event.target.value),
+          }),
+        ),
+      ),
+      error === null ? null : h('p', { className: 'drea-error' }, error),
+      job === null
+        ? h('p', { className: 'drea-empty' }, tr('analyze.empty'))
+        : h(
+            'div',
+            null,
+            h(
+              'div',
+              { className: 'drea-meta' },
+              h('span', null, kindLabel(job.kind)),
+              h('span', null, job.state),
+              job.durationMs === undefined
+                ? null
+                : h('span', null, tr('analyze.duration', { duration: formatDuration(job.durationMs) })),
+              result?.provider === undefined ? null : h('span', null, result.provider),
+            ),
+            job.state === 'canceled'
+              ? h('p', { className: 'drea-empty' }, tr('analyze.canceled'))
+              : job.error !== undefined
+                ? h('p', { className: 'drea-error' }, `${job.error.code}: ${job.error.message}`)
+                : result !== undefined
+                  ? h('pre', { className: 'drea-pre' }, result.text === '' ? tr('analyze.empty') : result.text)
+                  : h('p', { className: 'drea-empty' }, tr('analyze.running')),
+            result?.truncated === true
+              ? h(
+                  'p',
+                  { className: 'drea-hint' },
+                  tr('analyze.truncated', { chars: result.text.length }),
+                )
+              : null,
+          ),
+    )
+  }
+
+  function Catalog(props: { catalog: CatalogView | null }): ReactElement {
+    const [filter, setFilter] = React.useState('')
+    const families = props.catalog?.families ?? []
+    const tools = families.flatMap(family => family.tools)
+    const needle = filter.trim().toLowerCase()
+    const visible = needle === ''
+      ? tools
+      : tools.filter(
+          tool =>
+            tool.name.toLowerCase().includes(needle) || tool.summary.toLowerCase().includes(needle),
+        )
+    return h(
+      Card,
+      {
+        title: tr('catalog.title'),
+        hint: tr('catalog.families', { count: families.length }),
+        actions: h('input', {
+          className: 'drea-input drea-search',
+          value: filter,
+          placeholder: tr('catalog.search'),
+          onChange: (event: { target: { value: string } }) => setFilter(event.target.value),
+          style: { maxWidth: 180 },
+        }),
+      },
+      visible.length === 0
+        ? h('p', { className: 'drea-empty' }, tr('catalog.empty'))
+        : h(
+            'div',
+            { className: 'drea-list' },
+            ...visible.map(tool =>
+              h(
+                'div',
+                { className: 'drea-tool', key: tool.name },
+                h('span', { className: 'drea-tool-name' }, tool.name),
+                h('span', { className: 'drea-tool-desc' }, tool.summary),
+              ),
+            ),
+          ),
+    )
+  }
+
+  function PromptStarter(): ReactElement {
+    const [path, setPath] = React.useState('')
+    const [copied, setCopied] = React.useState(false)
+    const kind: TargetKind = detectTargetKind(path)
+    const prompt = path.trim() === '' ? '' : buildPrompt(kind, path.trim())
+
+    async function copy(): Promise<void> {
+      if (prompt === '') return
+      try {
+        await navigator.clipboard.writeText(prompt)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      } catch {
+        setCopied(false)
+      }
+    }
+
+    return h(
+      Card,
+      {
+        title: tr('prompt.title'),
+        actions: h(
+          'button',
+          {
+            type: 'button',
+            className: 'drea-btn',
+            onClick: () => void copy(),
+            disabled: prompt === '',
+          },
+          copied ? tr('prompt.copied') : tr('prompt.copy'),
+        ),
+      },
+      h(
+        'label',
+        { className: 'drea-field' },
+        h('span', { className: 'drea-label' }, tr('analyze.target')),
+        h('input', {
+          className: 'drea-input',
+          value: path,
+          placeholder: tr('analyze.targetPlaceholder'),
+          onChange: (event: { target: { value: string } }) => setPath(event.target.value),
+        }),
+      ),
+      h('textarea', {
+        className: 'drea-textarea',
+        value: prompt,
+        readOnly: true,
+        placeholder: tr('analyze.empty'),
+        style: { marginTop: 12 },
+      }),
+    )
+  }
+
+  function Workbench(): ReactElement {
+    const [status, setStatus] = React.useState<StatusSnapshot | null>(null)
+    const [catalog, setCatalog] = React.useState<CatalogView | null>(null)
+    const [error, setError] = React.useState<string | null>(null)
+    const [loading, setLoading] = React.useState(false)
+
+    const load = React.useCallback(async (): Promise<void> => {
+      setLoading(true)
+      setError(null)
+      try {
+        const [nextStatus, nextCatalog] = await Promise.all([
+          getStatus(deps.fetchImpl),
+          getCatalog(deps.fetchImpl),
+        ])
+        setStatus(nextStatus)
+        setCatalog(nextCatalog)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      } finally {
+        setLoading(false)
+      }
+    }, [])
+
+    React.useEffect(() => {
+      void load()
+    }, [load])
+
+    const mcp = status?.mcp
+    const runtime = status?.runtime
+    return h(
+      'div',
+      { className: 'drea-root' },
+      h(
+        'header',
+        { className: 'drea-header' },
+        h(
+          'div',
+          null,
+          h('h1', { className: 'drea-title' }, tr('tab.label')),
+          h('p', { className: 'drea-sub' }, tr('meta.description')),
+        ),
+        h(
+          'div',
+          { className: 'drea-toolbar' },
+          h(
+            Pill,
+            {
+              tone: mcp?.connected === true ? 'ok' : status === null ? 'idle' : 'warn',
+              label: mcp?.connected === true ? tr('status.connected') : tr('status.disconnected'),
+            },
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'drea-btn',
+              onClick: () => void load(),
+              disabled: loading,
+            },
+            tr('status.refresh'),
+          ),
+        ),
+      ),
+      error === null ? null : h('p', { className: 'drea-error' }, error),
+      h(
+        'div',
+        { className: 'drea-stats' },
+        h(Stat, {
+          label: tr('status.title'),
+          value: mcp?.connected === true ? tr('status.connected') : tr('status.disconnected'),
+        }),
+        h(Stat, { label: tr('catalog.title'), value: tr('status.tools', { count: mcp?.toolCount ?? 0 }) }),
+        h(Stat, {
+          label: tr('engine.rea'),
+          value: runtime?.reaVersion === undefined ? '—' : tr('status.reaVersion', { version: runtime.reaVersion }),
+        }),
+        h(Stat, {
+          label: tr('engine.node'),
+          value: runtime?.nodeVersion === undefined ? '—' : tr('status.node', { version: runtime.nodeVersion }),
+        }),
+      ),
+      h(
+        'div',
+        { className: 'drea-grid' },
+        h('div', { className: 'drea-stack' }, h(Analyzer), h(Catalog, { catalog })),
+        h('div', { className: 'drea-stack' }, h(Engines, { status, onRefresh: () => void load() }), h(PromptStarter)),
+      ),
+      h('span', { style: visuallyHidden }, 'dsh-rea'),
+    )
+  }
+
+  return Workbench
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** Whether a job state is terminal (re-exported for the UI tests). */
+export function isFinalState(state: JobView['state']): boolean {
+  return DONE_STATES.has(state)
+}

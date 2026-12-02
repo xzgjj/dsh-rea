@@ -1,0 +1,109 @@
+/**
+ * Workbench stylesheet.
+ *
+ * Only `--dsw-alias-*` theme tokens are used for colors, borders, and text so
+ * light and dark themes both come from the host. Class names are prefixed with
+ * `drea-` to stay out of the host's namespace.
+ */
+export const WORKBENCH_CSS = `
+.drea-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px 40px;
+  max-width: 1180px;
+  margin: 0 auto;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.drea-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.drea-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.drea-sub { margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.drea-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .drea-grid { grid-template-columns: 1fr; } }
+.drea-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.drea-card {
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  padding: 18px 20px;
+  min-width: 0;
+}
+.drea-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.drea-card-title { margin: 0; font-size: 14px; font-weight: 600; }
+.drea-hint { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.drea-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .drea-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.drea-stat { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 12px 14px; background: var(--dsw-alias-bg-layer-1); min-width: 0; }
+.drea-stat-k { font-size: 11.5px; color: var(--dsw-alias-label-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
+.drea-stat-v { margin-top: 6px; font-size: 15px; font-weight: 600; word-break: break-word; }
+.drea-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.drea-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
+.drea-dot.ok { background: var(--dsw-alias-state-success-primary); }
+.drea-dot.warn { background: var(--dsw-alias-state-warn-primary); }
+.drea-dot.err { background: var(--dsw-alias-state-error-primary); }
+.drea-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 720px) { .drea-form { grid-template-columns: 1fr; } }
+.drea-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.drea-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.drea-input, .drea-select, .drea-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.drea-input:focus, .drea-select:focus, .drea-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
+.drea-textarea { min-height: 132px; resize: vertical; line-height: 1.6; font-size: 12.5px; }
+.drea-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.drea-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.drea-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.drea-btn:disabled { opacity: 0.5; cursor: default; }
+.drea-btn-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); font-weight: 600; }
+.drea-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-brand-primary); opacity: 0.92; }
+.drea-engine { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+.drea-engine:first-child { border-top: 0; padding-top: 0; }
+.drea-engine-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.drea-engine-path { margin-top: 3px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--dsw-alias-label-secondary); word-break: break-all; }
+.drea-pre {
+  margin: 12px 0 0;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  padding: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 420px;
+  overflow: auto;
+}
+.drea-meta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.drea-list { display: flex; flex-direction: column; max-height: 340px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; }
+.drea-tool { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.drea-tool:first-child { border-top: 0; }
+.drea-tool-name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+.drea-tool-desc { font-size: 12px; color: var(--dsw-alias-label-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.drea-empty { padding: 14px 4px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.drea-error { margin-top: 10px; color: var(--dsw-alias-state-error-primary); font-size: 12.5px; word-break: break-word; }
+.drea-toolbar { display: flex; align-items: center; gap: 8px; }
+.drea-search { min-height: 30px; height: 30px; }
+`

@@ -1,0 +1,146 @@
+/**
+ * Client dictionaries.
+ *
+ * `locale/*.json` carries the Plugin Manager display metadata and is the
+ * source of truth for the same strings; `locale.test.ts` keeps both in sync.
+ */
+
+export const EN = {
+  meta: {
+    title: 'REA workbench',
+    description:
+      'Reverse-engineer binaries, applications and packages with REA: check engine readiness and run page-side analysis without leaving DeepSeek Harness.',
+  },
+  tab: { label: 'REA workbench' },
+  status: {
+    title: 'Status',
+    connected: 'MCP connected',
+    disconnected: 'MCP not connected',
+    tools: '{count} tools',
+    reaVersion: 'REA {version}',
+    node: 'Node {version}',
+    nodeIncompatible: 'Node version is not supported by REA',
+    refresh: 'Refresh',
+  },
+  engine: {
+    title: 'Engines and runtime',
+    ready: 'Ready',
+    missing: 'Not found',
+    path: 'Path',
+    ghidra: 'Ghidra',
+    java: 'JDK',
+    node: 'Node runtime',
+    rea: 'REA package',
+    recheck: 'Re-check',
+  },
+  analyze: {
+    title: 'Analyze a target',
+    target: 'Target path',
+    targetPlaceholder: 'D:\\path\\to\\binary.exe',
+    operation: 'Operation',
+    selector: 'Function name or address',
+    selectorPlaceholder: 'main or 0x1000',
+    provider: 'Provider',
+    run: 'Run',
+    cancel: 'Cancel',
+    running: 'Running…',
+    empty: 'Results appear here.',
+    duration: 'Finished in {duration}',
+    truncated: 'Output truncated to {chars} characters.',
+    canceled: 'Canceled.',
+    kinds: {
+      doctor: 'Doctor',
+      analyze: 'Overview',
+      function: 'Function dossier',
+      decompile: 'Decompile',
+      search: 'Search',
+      instructions: 'Instructions',
+    },
+  },
+  catalog: {
+    title: 'Tool catalog',
+    search: 'Filter tools',
+    families: '{count} families',
+    empty: 'No tools registered yet.',
+  },
+  prompt: {
+    title: 'Prompt starter',
+    copy: 'Copy prompt',
+    copied: 'Copied',
+  },
+  errors: {
+    title: 'Diagnostics',
+    none: 'No errors',
+    requestFailed: 'Request failed: {message}',
+  },
+} as const
+
+export const ZH = {
+  meta: {
+    title: 'REA 工作台',
+    description:
+      '用 REA 逆向二进制、应用与安装包：在 DeepSeek Harness 里检查引擎就绪状态，并直接在工作台内做分析。',
+  },
+  tab: { label: 'REA 工作台' },
+  status: {
+    title: '状态',
+    connected: 'MCP 已连接',
+    disconnected: 'MCP 未连接',
+    tools: '{count} 个工具',
+    reaVersion: 'REA {version}',
+    node: 'Node {version}',
+    nodeIncompatible: 'Node 版本不被 REA 支持',
+    refresh: '刷新',
+  },
+  engine: {
+    title: '引擎与运行时',
+    ready: '就绪',
+    missing: '未找到',
+    path: '路径',
+    ghidra: 'Ghidra',
+    java: 'JDK',
+    node: 'Node 运行时',
+    rea: 'REA 包',
+    recheck: '重新检查',
+  },
+  analyze: {
+    title: '分析目标',
+    target: '目标路径',
+    targetPlaceholder: 'D:\\path\\to\\binary.exe',
+    operation: '操作',
+    selector: '函数名或地址',
+    selectorPlaceholder: 'main 或 0x1000',
+    provider: '分析引擎',
+    run: '运行',
+    cancel: '取消',
+    running: '运行中…',
+    empty: '结果会显示在这里。',
+    duration: '耗时 {duration}',
+    truncated: '输出已截断到 {chars} 字符。',
+    canceled: '已取消。',
+    kinds: {
+      doctor: '环境自检',
+      analyze: '概览',
+      function: '函数档案',
+      decompile: '反编译',
+      search: '搜索',
+      instructions: '汇编',
+    },
+  },
+  catalog: {
+    title: '工具目录',
+    search: '筛选工具',
+    families: '{count} 个族',
+    empty: '暂无已注册工具。',
+  },
+  prompt: {
+    title: '提示词启动器',
+    copy: '复制提示词',
+    copied: '已复制',
+  },
+  errors: {
+    title: '诊断',
+    none: '没有错误',
+    requestFailed: '请求失败：{message}',
+  },
+} as const
