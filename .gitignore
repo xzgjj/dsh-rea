@@ -9,3 +9,6 @@ samples/*.json
 samples/*.err
 samples/micro/
 samples/micro-direct.txt
+docs/*
+!docs/CLI.md
+!docs/testing.md

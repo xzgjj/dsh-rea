@@ -15,7 +15,7 @@ export interface BundleCheck {
   detail?: string
 }
 
-const REQUIRED_DOCS = ['docs/CONTRACT.md', 'docs/CLI.md', 'docs/ROLLBACK.md', 'docs/COMPAT.md']
+const REQUIRED_DOCS = ['docs/CLI.md', 'docs/testing.md']
 const BUILD_OUTPUTS = ['lib/host/index.js', 'lib/client.js', 'lib/cli.js']
 
 async function readJson(path: string): Promise<unknown> {

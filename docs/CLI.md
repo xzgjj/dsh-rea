@@ -143,7 +143,7 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 - REA 子进程使用最小白名单环境 + 配置注入的 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`。
 - 只执行配置里固定的 `nodeExecutable` 与 `reaScript`；参数数组传递，不经 shell。
 - 目标文件只读；不创建临时文件、不写目标目录。
-- Host 的 HTTP 入口仅监听 loopback，另有跨站/Origin 栅栏（见 `docs/CONTRACT.md` §9）。
+- Host 的 HTTP 入口仅监听 loopback，另有跨站/Origin 栅栏。
 
 ## 7. 典型示例
 

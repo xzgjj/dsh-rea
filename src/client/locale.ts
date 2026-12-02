@@ -12,7 +12,7 @@ export const EN = {
     title: 'REA workbench',
     description:
       'Reverse-engineer binaries, applications and packages with REA: check engine readiness and run page-side analysis without leaving DeepSeek Harness.',
-    detail: 'docs/DETAIL.md',
+    detail: 'docs/CLI.md',
   },
   tab: { label: 'REA workbench' },
   tabs: {
@@ -287,7 +287,7 @@ export const ZH = {
     title: 'REA 工作台',
     description:
       '用 REA 逆向二进制、应用与安装包：在 DeepSeek Harness 里检查引擎就绪状态，并直接在工作台内做分析。',
-    detail: 'docs/DETAIL.md',
+    detail: 'docs/CLI.md',
   },
   tab: { label: 'REA 工作台' },
   tabs: {

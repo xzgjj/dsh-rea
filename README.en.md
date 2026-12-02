@@ -4,9 +4,9 @@
 
 # dsh-rea
 
-### A full-page REA reverse-engineering workbench inside DeepSeek Harness
+###  REA reverse-engineering, packaged as a DeepSeek Harness plugin
 
-Saw a feature you want to understand? Go from binary and installer to runtime behavior: pick a target, hit Run, read the evidence.
+From binaries and installers to runtime behavior: pick a target in the workbench, hit Run, read the evidence, and reverse-engineer. The workbench flow is more controllable and effective than MCP or direct commands, and lets you adjust the plugin to fit the case.
 
 [![DeepSeek Harness plugin](https://img.shields.io/badge/DeepSeek%20Harness-plugin-4493F8?style=flat-square)](https://github.com/deepseek-ai)
 [![REA](https://img.shields.io/badge/REA-v7-000000?style=flat-square)](https://rea.tools/)
@@ -14,54 +14,41 @@ Saw a feature you want to understand? Go from binary and installer to runtime be
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 
-[Quick start](#quick-start) · [Features](#features) · [File drop](#file-drop) · [Architecture](#architecture) · [Configuration](#configuration) · [FAQ](#faq) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Features](#features) · [File drop](#file-drop) · [Architecture](#architecture) · [Configuration](#configuration) · [FAQ](#faq) · [Documentation](docs/CLI.md)
 
 <code>npm run ci</code>
 
 </div>
 
 > [!IMPORTANT]
-> This repository is a **third-party DeepSeek Harness (DSH) plugin**, not an official REA product.
-> The reverse-engineering capability comes from [REA](https://rea.tools/) (the `rea-agents` npm package); this plugin owns the page, job orchestration, diagnostics and chat workbench.
+> This repository is a **third-party DeepSeek Harness (DSH) plugin**.
+> The reverse-engineering capability comes from [REA](https://rea.tools/) (the `rea-agents` npm package); this plugin owns the page, job orchestration, status diagnostics and the chat workbench.
 
-DSH ships a general chat surface. Reverse engineering is a long-running, tool-heavy task with lots of evidence, so plain chat cannot show engine state or let you repeatedly pick a target, action and engine. `dsh-rea` wraps REA's MCP tools and CLI in a three-tab workbench — **Chat, Trajectory, Stats** — with a persistent analysis rail on the right.
 
-Everything runs locally. Conclusions carry evidence and limits; inference is not dressed up as proof.
+
+Analysis runs entirely on this machine. Every conclusion carries evidence and its limits; inference is never dressed up as proof.
 
 ## Features
 
-### v8.1 workbench
+### Workbench
 
-- **Full-page workbench** opened from the sidebar entry, not a modal or drawer.
-- **Chat**: transcript on the left, a ~22% analysis rail on the right (target, action, engine), a compact **Run** button at the bottom, and a run summary under the composer (turns, steps, tok/s, tokens, cache, context).
-- **Trajectory**: a role-colored timeline that keeps tool calls, assistant replies and context injection separate.
-- **Stats**: a 27% sub-agent rail with status, tokens and duration. With no data it shows only "No sub-agents."; a failed poll keeps the last snapshot instead of flashing an error.
-- **Collapsible activity**: a tool turn opens as "Running · N steps", then settles into "Finished in Xs · N steps · context · tools". The collapsed state survives a full page reload.
-- **Contract self-healing**: the page polls `/rea/api/status` every 5s with `cache: 'no-store'`; the contract warning clears after a Host reload.
+- **Full-page workbench**: opens from the sidebar "REA Workbench", not a modal or a side drawer.
+- **Chat page**: streaming chat; follows familiar usage habits.
+- **Trajectory page**: a role-colored timeline that separates tool calls, assistant replies and context injection instead of mixing them into chat bubbles.
+- **Contract self-healing**: the page polls `/rea/api/status` every 5 seconds with `cache: 'no-store'`; after a Host reload the contract warning at the top disappears by itself.
 
-### v8.1 conversation
+### Chat experience
 
-- **Markdown answers**: paragraphs, H2–H4 headings, ordered/unordered lists, quotes, fenced code, bold, inline code and links. No more flattening `**bold**` and `## headings` into plain text.
-- **Structured system prompt**: lead with the conclusion, then short paragraphs; bold key numbers, use lists for parallel points; tables stay forbidden.
-- **Whole-page file drop**: any file type, including `.exe`, not just images.
+Work and Q&A can both be a minimal-loop agent.
 
-## File drop
 
-Drag a file anywhere onto the workbench. A "Drop to add to the conversation" overlay appears. On release:
 
-1. the page reads the bytes and calls `POST /rea/api/files/import`;
-2. the Host writes a copy to `<dataDir>/imports/drea-<timestamp>-<name>`;
-3. the Host returns an absolute path; the composer inserts `@<path>` (`@"<path>"` when the path has spaces);
-4. on the next turn the Agent can pass that path to REA tools or read it with its own tools.
+Details and limits:
 
-Behavior and limits:
-
-- **Types**: no extension filter. DSH Harness only accepts `image/png`, `image/jpeg`, `image/webp` and `image/gif`; this plugin accepts any type and is a strict superset. `.exe` has been verified byte-for-byte (a 12.3 MiB `micro.exe` kept the same SHA-256 before and after import).
-- **Size**: up to **64 MiB** per file; the import endpoint accepts a 96 MiB body (about 86 MiB after base64 encoding).
-- **Why copy to disk**: the DSH renderer exposes no Electron `File.path`, `window.webUtils` or `window.require`, so the page cannot read the native absolute path. Sending bytes back to the local Host is the only way to give the Agent a real path without an external upload.
-- **Not an upload**: files stay under the local `imports/` directory.
-- **Refused while running**: drops are ignored during `busy`, `sending` or `stopping`.
-- **Cleanup**: copies are not deleted automatically; remove them when no longer needed.
+- **Types**: no extension filter. Native DSH Harness drag-and-drop only accepts `image/png`, `image/jpeg`, `image/webp` and `image/gif`; this plugin accepts any type, a strict superset. `.exe` has been verified byte-identical (a 12.3 MiB `micro.exe` kept the same SHA-256 before and after import).
+- **Size**: up to **64 MiB** per file; the import endpoint accepts a request body up to 96 MiB (about 86 MiB after base64 encoding).
+- **Refused while running**: `busy`, `sending` and `stopping` reject drops, so files are not injected into a running turn.
+- **Cleanup**: copies under `imports/` are not deleted automatically; clean them up when no longer needed.
 
 ## Quick start
 
@@ -69,8 +56,8 @@ Prerequisites:
 
 - a working **DeepSeek Harness** desktop app;
 - **Node.js ≥ 22**;
-- a usable **REA CLI** (`rea-agents`) and at least one analysis engine (Ghidra, IDA, Hopper or Kuna);
-- optional: JDK 25 for Ghidra, plus engine paths for your platform.
+- a usable **REA CLI** (`rea-agents`) and at least one reverse-engineering engine (one of Ghidra, IDA, Hopper or Kuna);
+- optional: JDK 25 (required by Ghidra) and engine paths for your platform.
 
 ### 1. Prepare REA
 
@@ -79,15 +66,15 @@ npm install --global rea-agents
 rea --help
 ```
 
-You can skip the global install and point `reaScript` at the `rea.mjs` inside your `npx` cache; the real path depends on how you installed it.
+You can skip the global install and point `reaScript` at the `rea.mjs` inside your `npx` cache. The real path depends on how you installed it; trust your machine.
 
 ### 2. Install the plugin
 
-DSH → Plugins → Add plugin → select this repository directory (`D:\dsh\plugins\dsh-rea`). Refresh the page afterwards; the client module registers on page load.
+DSH → Plugins → Add plugin → select this repository directory `D:\dsh\plugins\dsh-rea`. Refresh the page afterwards; the client module registers on page load.
 
 ### 3. Check the environment
 
-Open **REA Workbench**. `MCP connected` in the header means the Host half and the REA MCP server are healthy. If a contract warning appears, wait up to 5s for the page to self-heal; if it persists, toggle the plugin off and on.
+Open "REA Workbench" in the sidebar → `MCP connected` in the header means the Host half and the REA MCP server are healthy. If a contract warning appears, wait up to 5 seconds for the page to self-heal; if it persists, toggle the plugin off and on again on the Plugins page.
 
 Or verify from a terminal:
 
@@ -99,15 +86,15 @@ npm run verify
 
 ### Workbench chat
 
-1. Enter a target path, or click **Select** to browse;
-2. choose an action (overview, binary analysis, Qt project, …) and an engine (auto / Ghidra / IDA / Hopper / Kuna);
-3. click **Run**, or type a question and press Enter;
-4. while a tool turn runs, an expandable process summary sits above the answer; it collapses when the turn settles;
-5. click **Finished** to inspect context, reasoning and tool calls.
+1. Enter a target path in "Analysis settings", or click "Select" to browse for a directory;
+2. choose an action (overview, binary analysis, Qt project, etc.) and an engine (auto / Ghidra / IDA / Hopper / Kuna);
+3. click "Run", or type a question in the input box and press Enter;
+4. while a tool turn runs, an expandable process summary sits above the assistant row; it collapses automatically when the turn ends;
+5. open "Finished" when you need details: context, reasoning and tool calls.
 
 ### Through MCP
 
-The plugin registers REA as a stdio MCP server (`serverName = rea`) and exposes tools as `mcp__rea__*`, so the Agent can choose tools itself instead of following a fixed form.
+The plugin registers REA as a stdio MCP server (`serverName = rea`) and exposes its tools to the Agent as `mcp__rea__*`. This suits an Agent that chooses tools itself instead of following a fixed form.
 
 ### Through the CLI
 
@@ -118,7 +105,7 @@ node lib/cli.js doctor     # environment diagnostics
 node lib/cli.js verify     # contract and build checks
 node lib/cli.js plan       # inspect an analysis plan
 node lib/cli.js analyze    # run one analysis
-node lib/cli.js catalog    # list tools/commands
+node lib/cli.js catalog    # list available tools/commands
 ```
 
 See [docs/CLI.md](docs/CLI.md) for all flags.
@@ -126,28 +113,28 @@ See [docs/CLI.md](docs/CLI.md) for all flags.
 ## Architecture
 
 ```
-src/shared    Pure functions and contracts: version, DTOs, commands, targets, activity projection
+src/shared    Pure functions and contracts: contract version, DTOs, commands, target resolution, activity projection
 src/host      Host half: config, runtime probe, jobs, history, MCP mount, /rea/api routes
 src/host/rea-adapter.ts   REA CLI adapter boundary (version range, command mapping)
 src/client    Sidebar entry + full-page workbench (chat / trajectory / stats)
 src/cli       Operations CLI (doctor / verify / plan / analyze / catalog)
-docs          Contract, architecture, CLI, compatibility, rollback, design, acceptance
+docs          CLI and testing conventions
 ```
 
-The Host half exposes status, history, jobs, folder picking, sub-agents and file import through `/rea/api/*`. The Client half depends only on DTOs and SSE; it never touches engine processes. The contract version is **8**; v8.1 only adds backward-compatible optional fields.
+The Host half exposes status, history, jobs, folder picking, sub-agents and file import through `/rea/api/*`; the Client half depends only on DTOs and SSE and never touches engine processes directly. The contract version is **8**; v8.1 only adds backward-compatible optional fields.
 
-See [docs/CONTRACT.md](docs/CONTRACT.md) for the API, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) / [docs/SPEC-v8.1.md](docs/SPEC-v8.1.md) for design decisions.
+See [docs/CLI.md](docs/CLI.md) for CLI usage and [docs/testing.md](docs/testing.md) for the test conventions.
 
 ## Configuration
 
-Defaults target a local Windows setup; override them in the plugin config:
+Defaults target a local Windows setup; override them in the plugin config as needed:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `engineRoot` | `D:/rea-engines` | Root for engines and the bundled Node |
 | `nodeExecutable` | `<engineRoot>/node-v22.23.5-win-x64/node.exe` | Node used by the plugin |
 | `reaScript` | `.../rea-agents/scripts/rea.mjs` | REA CLI entry |
-| `ghidraHome` | `<engineRoot>/ghidra_12.2_PUBLIC` | Ghidra install |
+| `ghidraHome` | `<engineRoot>/ghidra_12.2_PUBLIC` | Ghidra install directory |
 | `javaHome` | `<engineRoot>/jdk-25` | JDK used by Ghidra |
 | `mcpServerName` | `rea` | MCP server name |
 | `jobTimeoutMs` | `330000` | Per-job timeout |
@@ -161,55 +148,42 @@ Engine and Node paths are injected into the REA child process only; the global `
 
 ```bash
 npm install
-npm run ci:fast    # typecheck + tests
+npm run ci:fast    # typecheck + 279 cases
 npm run ci         # ci:fast + build + verify (required before commit)
 ```
 
-Tests cover dropped-file import (`.exe` byte equality, path sanitizing, empty/invalid base64, size limit), Markdown parsing (paragraphs, headings, lists, bold, inline code, links, no false italics on snake_case), plus the existing routes, history, MCP and UI projection.
+Tests cover dropped-file import (including `.exe` byte equality, path sanitizing, empty/invalid base64 and size limits), Markdown parsing (paragraphs, headings, lists, bold, inline code, links, no false positives on snake_case) plus the existing routes, history, MCP and UI projection.
 
 Build output goes to `lib/`; no other build directory is kept before delivery.
 
 ## FAQ
 
-**Will an `.exe` drop fail?**
-No. Neither the page nor the Host filters by extension; `.exe` bytes have been verified identical. Only empty or oversized files are rejected.
+**Will dropping an `.exe` fail?**
+No. The front end does not filter by extension and the Host does not validate the type; `.exe` bytes have been verified identical. Only size and empty files are rejected.
 
-**Why is my file copied into `imports/`?**
-The DSH page cannot read the native absolute path of a dropped file, so the Host stores a local copy and hands the Agent a stable path.
+**Why is the file copied into `imports/`?**
+Because the DSH page cannot obtain the native absolute path of a dropped file. Copying it into a local directory gives the Agent a stable path.
 
-**Old answers still look dense.**
-Markdown rendering applies to new answers only; turns already persisted as plain text are not reflowed. Ask again to see the new format.
+**Old answers still have no paragraphs?**
+Markdown rendering only affects new answers; turns already persisted as plain text are not reflowed. Ask again to see the new format.
 
-**MCP says disconnected.**
-Check the Node/Ghidra/JDK diagnostics on the Runtime tab, then confirm `reaScript` is executable. `npm run verify` checks the contract and build.
+**What if MCP shows disconnected?**
+First check the Node, Ghidra and JDK diagnostics on the "Engines and runtime" page; then confirm the `reaScript` path is executable. `npm run verify` checks the contract and the build.
 
-**Does the plugin install REA or engines for me?**
+**Does this plugin install REA or engines for me?**
 No. REA, Ghidra and the JDK are yours to install; the plugin only probes, orchestrates and displays.
 
 **Which platforms are supported?**
-The Host half is Node and is portable in principle; defaults and real-device acceptance currently target Windows. On macOS/Linux, adjust engine paths and executable names.
+The Host half is Node and portable in principle; current defaults and real-device acceptance target Windows. On macOS/Linux, adjust the engine paths and executable names yourself.
 
-## Documentation
 
-- [Contract](docs/CONTRACT.md)
-- [Workbench design](docs/WORKBENCH-DESIGN.md)
-- [Chat UX](docs/WORKBENCH-CHAT-UX.md)
-- [Agent design](docs/AGENT-DESIGN.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Compatibility](docs/COMPAT.md)
-- [CLI](docs/CLI.md)
-- [Snapshot & recovery](docs/SNAPSHOT.md)
-- [Rollback](docs/ROLLBACK.md)
-- [Testing](docs/testing.md)
-- [v8.1 spec](docs/SPEC-v8.1.md)
-- [Handoff](docs/HANDOFF.md)
 
 ## Credits & license
 
-- Reverse-engineering capability, MCP tools and CLI belong to [REA](https://github.com/morluto/rea) and are used under its MIT license.
-- This plugin is released under the **Apache License 2.0**; see [LICENSE](LICENSE).
+- The reverse-engineering capability, MCP tools and CLI belong to [REA](https://github.com/morluto/rea) and are used under its MIT license.
+- This plugin is released under the **Apache License 2.0**; see [LICENSE](LICENSE) for the full text.
 - DeepSeek Harness and its client UI belong to their respective authors.
 
 ## Disclaimer
 
-Use this tool only on software you own or are authorized to analyze. Do not use it to bypass authorization, crack commercial software or evade legal protection. Results may be incomplete; trust the evidence.
+Use this tool only on software you own or are authorized to analyze. Do not use it to bypass authorization, crack commercial software or evade legal protection. Analysis results may be incomplete; conclusions should rest on evidence.

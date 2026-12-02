@@ -29,10 +29,8 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
   write('cordis.patch.yml', "id: dsh-rea\nname: 'dsh-rea'\nmcpServerName: rea\n")
   write('locale/en.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
   write('locale/zh.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
-  write('docs/CONTRACT.md', '# c')
   write('docs/CLI.md', '# cli')
-  write('docs/ROLLBACK.md', '# rollback')
-  write('docs/COMPAT.md', '# compat')
+  write('docs/testing.md', '# testing')
   write('bin/dsh-rea.mjs', '#!/usr/bin/env node\n')
   if (options.withIcon !== false) write('icon.svg', '<svg/>')
   if (options.withLib !== false) {

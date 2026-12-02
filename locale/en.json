@@ -2,7 +2,7 @@
   "meta": {
     "title": "REA workbench",
     "description": "Reverse-engineer binaries, applications and packages with REA: check engine readiness and run page-side analysis without leaving DeepSeek Harness.",
-    "detail": "docs/DETAIL.md"
+    "detail": "docs/CLI.md"
   },
   "tab": {
     "label": "REA workbench"

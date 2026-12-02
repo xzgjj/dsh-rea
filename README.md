@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 
-[快速开始](#快速开始) · [功能](#功能) · [拖拽文件](#拖拽文件) · [架构](#架构) · [配置](#配置) · [FAQ](#faq) · [文档](#文档)
+[快速开始](#快速开始) · [功能](#功能) · [拖拽文件](#拖拽文件) · [架构](#架构) · [配置](#配置) · [FAQ](#faq) · [文档](docs/CLI.md)
 
 <code>npm run ci</code>
 
@@ -119,12 +119,12 @@ src/host      Host 半：配置、运行时探测、任务、历史、MCP 挂载
 src/host/rea-adapter.ts   REA CLI 适配边界（版本范围、命令映射）
 src/client    左栏入口 + 整页工作台（对话 / 轨迹 / 统计）
 src/cli       运维 CLI（doctor / verify / plan / analyze / catalog）
-docs          契约、架构、CLI、版本适配、回滚、设计与验收
+docs          CLI 与测试规范
 ```
 
 Host 半通过 `/rea/api/*` 暴露状态、历史、任务、目录选择、子代理与文件导入；Client 半只依赖 DTO 与 SSE，不直接碰引擎进程。契约版本当前为 **8**，v8.1 只做向后兼容的可选增补。
 
-接口细节见 [docs/CONTRACT.md](docs/CONTRACT.md)，设计取舍见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/SPEC-v8.1.md](docs/SPEC-v8.1.md)。
+CLI 用法见 [docs/CLI.md](docs/CLI.md)，测试规范见 [docs/testing.md](docs/testing.md)。
 
 ## 配置
 
