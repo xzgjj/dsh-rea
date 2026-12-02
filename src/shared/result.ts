@@ -103,6 +103,7 @@ export interface ParsedReaError {
   message: string
   code?: string
   remediation?: string
+  requestedProviderId?: string
   rejections?: ParsedReaRejection[]
 }
 
@@ -162,5 +163,9 @@ export function parseReaError(raw: string): ParsedReaError | undefined {
   if (remediation !== undefined) failure.remediation = remediation
   const rejections = readRejections(envelope.details) ?? readRejections(parsed.details)
   if (rejections !== undefined) failure.rejections = rejections
+  const details = isRecord(envelope.details) ? envelope.details : isRecord(parsed.details) ? parsed.details : undefined
+  if (details !== undefined && typeof details.requested_provider_id === 'string') {
+    failure.requestedProviderId = details.requested_provider_id
+  }
   return failure
 }

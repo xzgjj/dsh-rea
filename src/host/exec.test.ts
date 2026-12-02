@@ -34,7 +34,13 @@ describe('runReaJob error surfacing', () => {
       message: 'Provider selection failed local readiness checks.',
       remediation: { action: 'Update JAVA_HOME to a full JDK 25.' },
       details: {
+        requested_provider_id: 'ghidra',
         rejections: [
+          {
+            provider_id: 'hopper',
+            code: 'unsupported_host',
+            reason: 'Hopper integration is not supported on win32.',
+          },
           {
             provider_id: 'ghidra',
             code: 'runtime_unavailable',
@@ -53,7 +59,13 @@ describe('runReaJob error surfacing', () => {
         details: {
           reaCode: 'provider_unavailable',
           remediation: 'Update JAVA_HOME to a full JDK 25.',
+          requestedProviderId: 'ghidra',
           rejections: [
+            {
+              providerId: 'hopper',
+              code: 'unsupported_host',
+              reason: 'Hopper integration is not supported on win32.',
+            },
             {
               providerId: 'ghidra',
               code: 'runtime_unavailable',

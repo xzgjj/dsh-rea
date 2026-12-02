@@ -49,6 +49,7 @@ describe('parseReaError', () => {
       message: 'Provider selection failed local readiness checks.',
       remediation: { action: 'Update JAVA_HOME to the root of a full JDK 25.' },
       details: {
+        requested_provider_id: 'ghidra',
         rejections: [
           {
             provider_id: 'ghidra',
@@ -62,6 +63,7 @@ describe('parseReaError', () => {
     expect(parsed?.message).toBe('Provider selection failed local readiness checks.')
     expect(parsed?.code).toBe('provider_unavailable')
     expect(parsed?.remediation).toBe('Update JAVA_HOME to the root of a full JDK 25.')
+    expect(parsed?.requestedProviderId).toBe('ghidra')
     expect(parsed?.rejections?.[0]).toMatchObject({
       providerId: 'ghidra',
       code: 'runtime_unavailable',

@@ -107,10 +107,15 @@ export async function runReaJob(
   if (!acceptExitCode(request.kind, outcome.code)) {
     const reaError = parseReaError(outcome.stdout)
     if (reaError !== undefined) {
-      const rejection = reaError.rejections?.[0]
+      // Prefer the rejection for the provider the caller asked for; "auto"
+      // keeps the first (routing) rejection.
+      const requested = reaError.requestedProviderId
+      const rejection =
+        requested === undefined
+          ? reaError.rejections?.[0]
+          : (reaError.rejections?.find(row => row.providerId === requested) ?? reaError.rejections?.[0])
       const reason = rejection?.reason
-      const summary =
-        reason === undefined ? reaError.message : `${reaError.message}: ${reason}`
+      const summary = reason === undefined ? reaError.message : `${reaError.message}: ${reason}`
       throw new ReaError(
         ERROR_CODES.PROVIDER_ERROR,
         `REA exited with code ${outcome.code ?? 'unknown'}: ${summary}`.slice(0, 800),
@@ -118,6 +123,9 @@ export async function runReaJob(
           exitCode: outcome.code,
           ...(reaError.code === undefined ? {} : { reaCode: reaError.code }),
           ...(reaError.remediation === undefined ? {} : { remediation: reaError.remediation }),
+          ...(reaError.requestedProviderId === undefined
+            ? {}
+            : { requestedProviderId: reaError.requestedProviderId }),
           ...(reaError.rejections === undefined ? {} : { rejections: reaError.rejections }),
         },
       )
