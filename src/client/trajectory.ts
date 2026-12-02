@@ -80,8 +80,8 @@ export function buildTrajectory(turns: StoredTurn[]): TrajectoryView {
   }
   const calls = rounds.reduce((total, round) => total + round.tools.length, 0)
   const durationMs = rounds.reduce((total, round) => total + (round.durationMs ?? 0), 0)
-  assignWidths(rounds)
-  return { rounds, turns: rounds.length, calls, steps, durationMs }
+  const sized = assignWidths(rounds)
+  return { rounds: sized, turns: sized.length, calls, steps, durationMs }
 }
 
 /** Inputs for the in-flight round that has not been persisted yet. */
@@ -123,8 +123,7 @@ export function withLiveRound(view: TrajectoryView, live: LiveRoundInput): Traje
     context: live.context,
     live: true,
   }
-  const rounds = [...view.rounds, round]
-  assignWidths(rounds)
+  const rounds = assignWidths([...view.rounds, round])
   return {
     rounds,
     turns: rounds.length,
@@ -135,7 +134,7 @@ export function withLiveRound(view: TrajectoryView, live: LiveRoundInput): Traje
 }
 
 /** Give every round its share of the time axis (known durations, then average). */
-function assignWidths(rounds: TrajectoryRound[]): void {
+function assignWidths(rounds: TrajectoryRound[]): TrajectoryRound[] {
   const known = rounds.filter(round => round.durationMs !== null && round.durationMs > 0)
   const fallback =
     known.length === 0
@@ -143,9 +142,10 @@ function assignWidths(rounds: TrajectoryRound[]): void {
       : known.reduce((total, round) => total + (round.durationMs ?? 0), 0) / known.length
   const weight = (round: TrajectoryRound): number => round.durationMs ?? fallback
   const total = rounds.reduce((sum, round) => sum + weight(round), 0)
-  for (const round of rounds) {
-    round.widthPct = total <= 0 ? 100 : Math.max(2, Math.min(100, (weight(round) / total) * 100))
-  }
+  return rounds.map(round => ({
+    ...round,
+    widthPct: total <= 0 ? 100 : Math.max(2, Math.min(100, (weight(round) / total) * 100)),
+  }))
 }
 
 /** One empty round with its index and opening user message. */

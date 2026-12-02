@@ -83,6 +83,8 @@ describe('trajectory model', () => {
     expect(live.steps).toBe(3)
     expect(live.durationMs).toBe(3000)
     expect(live.rounds[0]?.widthPct).toBeGreaterThan(0)
+    expect(base.rounds[0]?.widthPct).not.toBe(live.rounds[0]?.widthPct)
+    expect(base.rounds[0]?.widthPct).toBe(100)
 
     const pending = withLiveRound(base, {
       user: '追问',

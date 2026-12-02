@@ -40,6 +40,27 @@ import {
 } from '../shared/contract.js'
 import { activityFromTurn, applyActivity, settleActivity, type ActivityItem } from './activity.js'
 import { parseInline, parseMarkdown, type InlineToken, type MarkdownBlock } from './markdown.js'
+
+/** Bounded cache so remounted rows do not re-parse the same historical answer. */
+const MARKDOWN_CACHE = new Map<string, MarkdownBlock[]>()
+const MARKDOWN_CACHE_LIMIT = 400
+
+function markdownBlocks(text: string): MarkdownBlock[] {
+  const cached = MARKDOWN_CACHE.get(text)
+  if (cached !== undefined) {
+    // Refresh LRU position.
+    MARKDOWN_CACHE.delete(text)
+    MARKDOWN_CACHE.set(text, cached)
+    return cached
+  }
+  const blocks = parseMarkdown(text)
+  MARKDOWN_CACHE.set(text, blocks)
+  if (MARKDOWN_CACHE.size > MARKDOWN_CACHE_LIMIT) {
+    const oldest = MARKDOWN_CACHE.keys().next()
+    if (!oldest.done) MARKDOWN_CACHE.delete(oldest.value)
+  }
+  return blocks
+}
 import { showsComposer, sortSubagents } from './subagents.js'
 import { EMPTY_TRAJECTORY, buildTrajectory, roundPreview, withLiveRound } from './trajectory.js'
 import {
@@ -514,9 +535,15 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
     const needsSelector = SELECTOR_KINDS.has(kind)
-    const groups = groupByWorkspace(collapseEmptyConversations(conversations, conversationId), workspaces)
-    const records = conversationRecords(turns)
-    const selectedRecord = records.find(record => record.id === recordId) ?? null
+    const groups = React.useMemo(
+      () => groupByWorkspace(collapseEmptyConversations(conversations, conversationId), workspaces),
+      [conversations, conversationId, workspaces],
+    )
+    const records = React.useMemo(() => conversationRecords(turns), [turns])
+    const selectedRecord = React.useMemo(
+      () => records.find(record => record.id === recordId) ?? null,
+      [records, recordId],
+    )
 
     React.useEffect(() => {
       let alive = true
@@ -1093,7 +1120,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               'div',
               { className: 'drea-turns' },
               ...turns.map((turn, index) =>
-                h(TurnRow, {
+                h(MemoTurnRow, {
                   key: turn.id ?? `${index}-${turn.role}`,
                   turn,
                   streamed: false,
@@ -1102,7 +1129,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               ),
               live === '' && activity.length === 0
                 ? null
-                : h(TurnRow, {
+                : h(MemoTurnRow, {
                     key: 'live',
                     turn: { id: 'live', role: 'assistant', text: live, at: Date.now() },
                     streamed: true,
@@ -1603,16 +1630,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       h('span', { className: 'drea-run-summary' }, statsLine),
     )
 
-    // Independent trajectory page: a real time axis plus one card per round.
-    // It reuses the durable turns only; the target form stays on the chat page.
-    // While a turn runs, its pending user message is folded into a live round
-    // instead of showing as an empty, answer-less card.
-    const lastTurn = turns[turns.length - 1]
-    const pendingUser = sending && lastTurn?.role === 'user' ? lastTurn.text : ''
-    const storedTurns = pendingUser === '' ? turns : turns.slice(0, -1)
-    const stored = storedTurns.length === 0 ? EMPTY_TRAJECTORY : buildTrajectory(storedTurns)
-    const trajectory =
-      pendingUser === ''
+    // Only the trajectory tab needs this model; other tabs skip the O(T) build
+    // and reuse the empty view. Memoizing keeps a streaming delta from
+    // rebuilding the whole transcript on every character.
+    const trajectory = React.useMemo(() => {
+      if (view !== 'trajectory') return EMPTY_TRAJECTORY
+      const lastTurn = turns[turns.length - 1]
+      const pendingUser = sending && lastTurn?.role === 'user' ? lastTurn.text : ''
+      const storedTurns = pendingUser === '' ? turns : turns.slice(0, -1)
+      const stored = storedTurns.length === 0 ? EMPTY_TRAJECTORY : buildTrajectory(storedTurns)
+      return pendingUser === ''
         ? stored
         : withLiveRound(stored, {
             user: pendingUser,
@@ -1624,6 +1651,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             context: runContext,
             steps: runStats?.steps ?? 0,
           })
+    }, [view, turns, sending, liveStartedAt, clock, live, trace, runContext, runStats])
     const trajectoryPanel = h(
       'div',
       {
@@ -2141,7 +2169,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   /** One transcript row: user bubble or assistant answer with its planned ops. */
   /** Assistant answer rendered as a compact Markdown surface (Harness parity). */
   function MarkdownBody(props: { text: string }): ReactElement | null {
-    const blocks = parseMarkdown(props.text)
+    const blocks = markdownBlocks(props.text)
     if (blocks.length === 0) return null
     return h(
       React.Fragment,
@@ -2279,6 +2307,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         : h('div', { className: 'drea-turn-foot' }, tr('chat.doneWithTime', { duration: formatElapsed(duration) })),
     )
   }
+
+  // Stable component identity: TurnRow is created once with the workbench, so
+  // memoization skips re-rendering historical rows while the live answer streams.
+  const MemoTurnRow = typeof React.memo === 'function' ? React.memo(TurnRow) : TurnRow
 
   /** Collapsible agent-process group; rows themselves expand on click. */
   function ActivityBlock(props: {
