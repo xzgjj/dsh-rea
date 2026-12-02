@@ -1,10 +1,19 @@
-# dsh-rea 接口契约（v6，2026-12-02 定稿）
+# dsh-rea 接口契约（v7，2026-12-02 定稿）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
 契约版本常量 `CONTRACT_VERSION`（当前 6）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
-字段定义在 `src/shared/contract.ts`，两处必须同步。
+字段定义在 `src/shared/contract.ts`，两处必须同步。v7 只改页面布局与 Agent 回合语义，未新增/删除
+DTO 字段，因此契约常量保持 6。
 
-v6 变更：原生目录选择改为优先复用 DSH 的 `ctx.directoryPicker` 能力 seam（`native.pick(signal)`），
+v7 变更：对话页删除常驻右侧控件栏，改为「对话 / 运行 / 记录」二级页签（居中、当前项蓝色下划线）；
+composer 发送按钮移到右下角，停止请求 settle 前保持「正在停止…」并锁定发送；停止改走
+`POST /rea/api/chat/cancel`，不关闭 SSE，Host 结算后 UI 显示中性的「已停止。」提示而不是「运行失败」；
+工作表抽屉把
+「＋ 新对话」移到当前目录下方、搜索框上方，列表只保留一个未使用的空草稿；Agent 回合以
+`turn/end` / `agent/error` / 20 分钟 watchdog 结算，失败、超时、取消均隔离旧 handle 并释放
+`activeRuns`；CI 脚本固定为 `ci` / `ci:fast` / `ci:typecheck` / `ci:test` / `ci:build` / `ci:verify`。
+
+v6 变更（保留）：原生目录选择改为优先复用 DSH 的 `ctx.directoryPicker` 能力 seam（`native.pick(signal)`），
 Electron `dialog` 仅作兼容回退，Windows PowerShell + WinForms 为最后回退；删除会话搜索中的 Git 模式与
 `GET /rea/api/git/search`；工作区抽屉把「＋ 新对话」置顶并用分隔线与分组隔开，每个工作区分组标题右侧
 新增「＋」在**该工作区内部**新建对话；文件选择器盘符/桌面菜单改为右侧纵向、每项完整横条；对话右栏新增
@@ -41,10 +50,10 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| 对话（默认页） | 对话占主宽 + 右侧 296px 控件栏；composer 支持 `/` 菜单和 `@` 文件引用，下方不再有「文件 / 计划」按钮 | `GET /rea/api/models`、chat history、tree、jobs |
-| 运行轨迹（对话右栏） | 累计 `N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`，并列出最近 6 个工具调用；切换会话时回填最后一条 assistant turn 的 `stats/trace` | SSE `run` 帧 / `ChatResponse.stats` |
-| 对话记录（对话右栏） | 运行轨迹下方的记录列表：每条用户/助手消息、每个工具调用各一行；选中后展示消息全文，或工具的「输入 / 输出」，失败的输出标红，工具尚无结果时显示「运行中…」 | 当前 `turns[].text` / `turns[].trace` |
-| 工作区抽屉 | 顶部「+」打开操作系统文件夹选择器并添加空工作区；搜索框下方是「＋ 新对话」，再以分隔线与工作区分组隔开；每个分组标题右侧的「＋」在该工作区内新建对话；文件夹按 `workspaceName` 显示；搜索只检索对话；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | pick/workspace、search、conversation 接口 |
+| 对话（默认页） | 对话占满整页宽度；二级页签「对话 / 运行 / 记录」；composer 支持 `/` 菜单和 `@` 文件引用，下方不再有「文件 / 计划」按钮；发送按钮固定在右下角 | `GET /rea/api/models`、chat history、tree、jobs |
+| 运行（二级页签） | 累计 `N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`，最近 6 个工具调用，以及目标/操作/引擎与「运行」按钮；切换会话时回填最后一条 assistant turn 的 `stats/trace` | SSE `run` 帧 / `ChatResponse.stats` |
+| 记录（二级页签） | 每条用户/助手消息、每个工具调用各一行；选中后展示消息全文，或工具的「输入 / 输出」，失败的输出标红，工具尚无结果时显示「运行中…」 | 当前 `turns[].text` / `turns[].trace` |
+| 工作区抽屉 | 顶部「+」打开操作系统文件夹选择器并添加空工作区；当前目录下方是「＋ 新对话」，搜索框位于其后，再以分隔线与工作区分组隔开；每个分组标题右侧的「＋」在该工作区内新建对话；文件夹按 `workspaceName` 显示；搜索只检索对话；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | pick/workspace、search、conversation 接口 |
 | 文件选择器 | 路径输入右侧「⇅」展开本机可读盘符与桌面，纵向排列且每项为完整横条；点选后浏览对应目录 | `GET /rea/api/drives`、`GET /rea/api/tree` |
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
@@ -64,7 +73,8 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
 | GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
 | POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回；同一会话走 Agent 路径） | 200 | 400 / 502 / 503 |
-| POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`） | 200 | 流内 `error` 帧 |
+| POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`）。回合以 `turn/end` 结算；失败返回 `PROVIDER_ERROR` / `TIMEOUT` / `CANCELED`，不会无限占用会话 | 200 | 流内 `error` 帧 |
+| POST | `/rea/api/chat/cancel` | `{conversationId}` 停止该会话当前 Agent 回合；不关闭 SSE，Host 仍会发出终结帧并释放会话锁；返回 `{canceled:boolean}` | 200 | 400 |
 | GET | `/rea/api/chat/history?conversation=` | 当前/指定会话 `{conversationId,title,workspace,workspaces,turns,updatedAt,conversations[]}`；每个会话最多 200 轮 | 200 | — |
 | POST | `/rea/api/chat/history` | 新建会话 `{workspace?}`，返回同样的视图 | 200 | 400 |
 | POST | `/rea/api/chat/workspace` | `{path}` 把一个空工作区加入工作区栏（不创建会话） | 200 | 400 |
@@ -206,6 +216,8 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
   `REA_NOT_INSTALLED` `NODE_INCOMPATIBLE` `ENGINE_MISSING` `JOB_NOT_FOUND` `JOB_LIMIT`
   `NOT_FOUND` `METHOD_NOT_ALLOWED` `FORBIDDEN` `PAYLOAD_TOO_LARGE` `TIMEOUT` `CANCELED`
   `SPAWN_FAILED` `PROVIDER_ERROR` `INTERNAL`。
-- Agent 特有映射：Host 未暴露 `ctx.agents` → `PROVIDER_ERROR`；同一会话并发轮次或浏览器中断 →
-  `CANCELED`；Harness 创建/恢复失败不单独吞掉，最终由 SSE `error` 帧或 HTTP `INTERNAL` 暴露，
-  UI 保留已有对话并提示。原生文件夹对话框不可用 → `PROVIDER_ERROR`。
+- Agent 特有映射：Host 未暴露 `ctx.agents` → `PROVIDER_ERROR`；`turn/end(reason=error)` 或
+  `agent/error` → `PROVIDER_ERROR`（message 保留模型/工具原因）；20 分钟无回合边界 → `TIMEOUT`；
+  同一会话并发轮次、浏览器中断或用户停止 → `CANCELED`。失败/超时/取消都会释放 `activeRuns` 并隔离
+  旧 handle，下一轮可重新 resume/create；UI 保留用户消息并显示独立错误条。原生文件夹对话框不可用 →
+  `PROVIDER_ERROR`。

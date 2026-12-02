@@ -6,11 +6,12 @@
 ## 0. 一句话现状
 
 `dsh-rea` 是 DSH 桌面版（Electron）的 client 插件：Host 半提供 `/rea/api/*`、REA 任务、模型对话与
-持久化；Client 半在左栏注册「REA 工作台」并渲染整页工作台。v6 页签仍为
+持久化；Client 半在左栏注册「REA 工作台」并渲染整页工作台。v7 页签仍为
 「对话 / 最近任务 / 引擎与运行时 / 工具目录 / 模型助手」，工作区入口位于页签行最左，以覆盖式抽屉
-展开，不压缩对话宽度。对话已升级为 DSH Harness Agent：多轮上下文、连续步骤、工具调用、运行轨迹与
-联网工具；右栏新增对话记录。原生文件夹选择器优先走 DSH `ctx.directoryPicker`。`npm run ci`
-（typecheck + 34 文件 / 224 用例 + build + verify）全绿。
+展开，不压缩对话宽度。对话页删除右侧常驻栏，改为「对话 / 运行 / 记录」二级页签；发送按钮固定在
+右下角；Agent 以 `turn/end` + `agent/error` + watchdog 结算，失败/超时/取消都会释放会话锁并隔离旧
+handle。`npm run ci`（typecheck + 34 文件 / 233 用例 + build + verify）全绿。Agent 场景矩阵见
+`docs/AGENT-SCENARIOS.md`。
 
 **已实测的事实（2026-12-02）：**
 
@@ -24,6 +25,14 @@
 - v6 原生目录选择：`rea-e2e` Host（3081）调用 `POST /rea/api/folder/pick` 时，系统弹出
   `Select Workspace Directory` 原生对话框；按 Esc 取消后返回，证明 `ctx.directoryPicker` native
   分支在真实 Host 可用。
+- v7 UI（3081 headless Edge）：二级页签为「对话 / 运行 / 记录」，当前项蓝下划线；`.drea-rail` 不再
+  存在；发送按钮右边缘与 composer 右边缘对齐（1205 = 1205）；「运行」页从顶部渲染；工作区抽屉列表
+  只剩一个空「新对话」。
+- v7 停止恢复：3081 页面发送后 1.8 秒点「取消」，`POST /rea/api/chat/cancel` 中止并返回
+  `CANCELED`，界面显示中性「已停止。」、输入框恢复原文；随后发送第二条，9 秒后成功回复「继续」，
+  未再出现 busy 锁死。
+- v7 桌面实例：`DeepSeek Harness.exe` 已重启并打开「REA 工作台」，主窗口显示顶部
+  「对话 / 运行 / 记录」页签、无右侧常驻栏、发送按钮右下；截图 `.e2e/dsh-v7-rea-window4.png`。
 
 ---
 
@@ -102,18 +111,19 @@ dispose 时移除。不要在模块顶层做副作用。
 - **文件选择器**：路径输入右侧「⇅」→ `GET /rea/api/drives`，菜单在右侧纵向排列，C:/D:/桌面
   每项都是完整横条；点选后 `GET /rea/api/tree` 浏览该根。桌面探测顺序
   `Desktop` → `OneDrive\Desktop` → `桌面`。网络盘/不可读盘自动隐藏；盘符根 `D:\` 保留反斜杠。
-- **对话记录（右栏）**：运行轨迹下方按时间列出每条用户/助手消息与每个工具调用；点选后消息显示全文，
-  工具显示「输入 / 输出」，失败输出标红，工具结果为空时显示「运行中…」。数据源是
+- **对话记录（记录页签）**：点顶部「记录」后按时间列出每条用户/助手消息与每个工具调用；点选后消息
+  显示全文，工具显示「输入 / 输出」，失败输出标红，工具结果为空时显示「运行中…」。数据源是
   `turns[].text` 与 `turns[].trace`，不新增 Host 接口。
 - **Agent**：一个插件会话 = 一个 DSH session（`conversationId` 即 `sessionId`）。首轮
-  `agents.resume` 失败回退 `agents.create`；同一会话跨轮复用 live handle；并发第二轮返回
-  `INVALID_REQUEST`；取消走 `agent.cancel` 并映射 `CANCELED`。
+  `agents.resume` 失败回退 `agents.create`；同一会话跨轮复用 live handle；单轮以 `turn/end` 结算，
+  `agent/error` 提前失败，20 分钟 watchdog 兜底；失败/超时/取消都隔离旧 handle 并释放
+  `activeRuns`，下一轮重新 resume/create。并发第二轮返回 `CANCELED`，UI 提示「上一条仍在运行」。
 - **上下文**：resume 成功沿用 Harness 会话；新建失败时把最近 8 轮注入为 plugin message。
   上下文压缩、重试、持久化交给 Harness，不自造 ReAct 循环。
 - **工具**：除 REA MCP 的 `mcp__rea__*`，Agent 还注册两个 agent-scoped 工具：
   `rea_web_search`（360 搜索，最多 8 条标题/URL/摘要）与 `rea_web_fetch`（只读 HTTP(S) 正文，
   最多 20k 字符，拒绝私网/回环、限制 3 次重定向与 300KB 响应体）。
-- **运行轨迹**：右栏「运行轨迹」显示 `N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文`，
+- **运行轨迹**：「运行」页签显示 `N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文`，
   并列出最近 6 次工具调用；历史轮次持久化 `stats/trace`，重启后从最后一条 assistant turn 续接。
 - **正文隔离**：assistant message 的 `reasoning` 块不进入回复；只拼接 `type:'text'` 块。此前的
   “英文思考过程泄漏到正文”已由回归用例固定。
@@ -141,7 +151,7 @@ dispose 时移除。不要在模块顶层做副作用。
 ```
 
 Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/models`、`jobs` 增删查、
-`chat`、`chat/stream`、`chat/history`、`chat/workspace`（POST 添加空工作区 / PATCH / DELETE）、
+`chat`、`chat/stream`、`chat/cancel`、`chat/history`、`chat/workspace`（POST 添加空工作区 / PATCH / DELETE）、
 `folder/pick`、`drives`、`chat/conversation`（PATCH/DELETE）、`chat/search`、`tree`。
 所有请求过浏览器信任栅栏（loopback、Origin 同源、cross-site 拒绝）。
 
@@ -155,8 +165,8 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 
 **已实现：**
 
-- 五页签工作台；对话 + 296px 控件栏；SSE 流式；多会话 + workspace 分组。
-- 工作区抽屉、文件夹/会话右键管理、会话全文搜索、原生文件夹选择、盘符纵向菜单、右栏对话记录。
+- 五页签工作台；对话占满整页宽度，顶部「对话 / 运行 / 记录」二级页签；SSE 流式；多会话 + workspace 分组。
+- 工作区抽屉、文件夹/会话右键管理、会话全文搜索、原生文件夹选择、盘符纵向菜单、运行/记录页签。
 - 模型目录与浏览器级单轮路由；`@` 文件引用；`/` 命令菜单；只读目录选择器。
 - REA 任务：六种 kind、并发上限、超时/取消杀进程树、结果截断、最近任务。
 - 桌面插件启停与 3 秒心跳；v4 契约、路由与 UI 对齐。
@@ -202,7 +212,7 @@ src/host/
   rea-adapter.ts  REA 版本/命令/退出码/mcp 常量
 src/client/
   entry.ts        入口：locale 命名空间、样式、mount/unmount、3s 心跳
-  components.ts   五页签、对话+控件栏、抽屉置顶新对话/分组加号、右栏对话记录、文件选择
+  components.ts   五页签、二级页签（对话/运行/记录）、抽屉当前目录下新对话/分组加号、文件选择
   api.ts          fetch 封装（会话/工作区/对话搜索/目录选择）
   locale.ts/JSON  扁平词典
   styles.ts       drea-* 样式与动画（白底、无渐变、reduced-motion）
@@ -217,7 +227,7 @@ test/             真实 HTTP 与子进程集成测试
 
 ```powershell
 cd D:\dsh\plugins\dsh-rea
-npm run ci          # typecheck → vitest（224 用例）→ build → verify
+npm run ci          # ci:typecheck → ci:test（233 用例）→ ci:build → ci:verify
 ```
 
 - 单测与集成分层、必配用例见 `docs/testing.md`。
@@ -261,6 +271,6 @@ npm run ci          # typecheck → vitest（224 用例）→ build → verify
 1. `git status` 干净，`npm run ci` 绿。
 2. 确认桌面插件启用；刷新页面验证左栏入口。
 3. 停用 3s → 入口消失；启用 3s → 出现。
-4. 打开工作台，逐项点页签、工作区抽屉、分组「＋」、右键管理、对话搜索、右栏对话记录。
+4. 打开工作台，逐项点页签、工作区抽屉、分组「＋」、右键管理、对话搜索、「运行 / 记录」页签，并试一次「停止后继续发送」。
 5. 用仓库内 `esbuild.exe` 跑一次「概览」，确认状态到 `succeeded`。
 6. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI。
