@@ -49,8 +49,8 @@ disabled（高优先级层覆盖），行方案无法生效；插件内部挂载
 
 ## CI
 
-`npm run ci` = `typecheck → test → verify → build`。每次修改后跑通才继续。
-`scripts/verify-bundle.mjs` 校验 manifest/exports/files/patch/locale/icon 与构建产物存在。
+`npm run ci` = `typecheck → test → build → verify`。每次修改后跑通才继续。
+`src/cli/verify.ts`（`dsh-rea verify`）校验 manifest/exports/files/patch/locale/icon/文档与构建产物存在。
 
 ## 快照与回溯
 

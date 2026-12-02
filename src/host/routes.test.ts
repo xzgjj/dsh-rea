@@ -39,11 +39,12 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
         state: 'canceled' as const,
         createdAt: 1,
       })),
+      list: vi.fn(() => []),
       runningCount: 1,
     },
     restart: vi.fn(async () => {}),
     catalog: () => catalog,
-    targetInfo: async path => ({ path, exists: true, sizeBytes: 10, kind: 'binary' }),
+    targetInfo: async path => ({ path, exists: true, isDirectory: false, sizeBytes: 10, kind: 'binary' }),
     maxJobs: 2,
     ...overrides,
   }
@@ -55,18 +56,34 @@ describe('handleApi', () => {
     expect(response.status).toBe(200)
     const body = response.body as {
       ok: boolean
-      data: { ok: boolean; contractVersion: number; jobs: { running: number; limit: number } }
+      data: {
+        ok: boolean
+        contractVersion: number
+        adapters: { reaAdapterVersion: number; supportedReaMajors: number[] }
+        jobs: { running: number; limit: number }
+      }
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
     expect(body.data.contractVersion).toBe(1)
+    expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })
 
-  it('returns 404 for unknown routes', async () => {
-    const response = await handleApi({ method: 'GET', url: '/rea/api/nope' }, deps())
-    expect(response.status).toBe(404)
-    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.NOT_FOUND)
+  it('returns 404 for unknown routes and 405 for a wrong method', async () => {
+    const missing = await handleApi({ method: 'GET', url: '/rea/api/nope' }, deps())
+    expect(missing.status).toBe(404)
+    expect((missing.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.NOT_FOUND)
+
+    const wrong = await handleApi({ method: 'DELETE', url: '/rea/api/status' }, deps())
+    expect(wrong.status).toBe(405)
+    expect((wrong.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.METHOD_NOT_ALLOWED)
+  })
+
+  it('lists jobs', async () => {
+    const response = await handleApi({ method: 'GET', url: '/rea/api/jobs' }, deps())
+    expect(response.status).toBe(200)
+    expect((response.body as { data: unknown[] }).data).toEqual([])
   })
 
   it('rejects an unknown job kind', async () => {
@@ -94,6 +111,52 @@ describe('handleApi', () => {
     )
     expect(response.status).toBe(404)
     expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.TARGET_NOT_FOUND)
+  })
+
+  it('rejects a directory target', async () => {
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/jobs', body: { kind: 'analyze', target: 'D:/some/dir' } },
+      deps({
+        targetInfo: async path => ({
+          path,
+          exists: true,
+          isDirectory: true,
+          kind: 'unknown',
+        }),
+      }),
+    )
+    expect(response.status).toBe(400)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.TARGET_NOT_FILE)
+  })
+
+  it('rejects a selector that could be read as a flag', async () => {
+    const response = await handleApi(
+      {
+        method: 'POST',
+        url: '/rea/api/jobs',
+        body: { kind: 'decompile', target: 'D:/a.exe', selector: '--format' },
+      },
+      deps(),
+    )
+    expect(response.status).toBe(400)
+    expect((response.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_REQUEST)
+  })
+
+  it('rejects an unsupported runtime before accepting a job', async () => {
+    const incompatible = await handleApi(
+      { method: 'POST', url: '/rea/api/jobs', body: { kind: 'analyze', target: 'D:/a.exe' } },
+      deps({ runtime: async () => ({ ...runtime, nodeCompatible: false }) }),
+    )
+    expect(incompatible.status).toBe(503)
+    expect((incompatible.body as { error: { code: string } }).error.code).toBe(
+      ERROR_CODES.NODE_INCOMPATIBLE,
+    )
+
+    const missingRea = await handleApi(
+      { method: 'POST', url: '/rea/api/jobs', body: { kind: 'analyze', target: 'D:/a.exe' } },
+      deps({ runtime: async () => ({ ...runtime, reaInstalled: false }) }),
+    )
+    expect(missingRea.status).toBe(503)
   })
 
   it('starts a job for a valid request', async () => {

@@ -15,6 +15,7 @@
     "reaVersion": "REA {version}",
     "node": "Node {version}",
     "nodeIncompatible": "Node version is not supported by REA",
+    "contractMismatch": "Page contract {page} differs from host contract {host}",
     "refresh": "Refresh"
   },
   "engine": {
@@ -27,6 +28,7 @@
     "node": "Node runtime",
     "rea": "REA package",
     "recheck": "Re-check",
+    "restart": "Restart connection",
     "unsupported": "unsupported version"
   },
   "analyze": {
@@ -44,6 +46,12 @@
     "duration": "Finished in {duration}",
     "truncated": "Output truncated to {chars} characters.",
     "canceled": "Canceled.",
+    "states": {
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "canceled": "Canceled"
+    },
     "kinds": {
       "doctor": "Doctor",
       "analyze": "Overview",
@@ -68,5 +76,10 @@
     "title": "Diagnostics",
     "none": "No errors",
     "requestFailed": "Request failed: {message}"
+  },
+  "diagnostics": {
+    "title": "Recent jobs",
+    "empty": "No jobs yet.",
+    "refresh": "Refresh"
   }
 }

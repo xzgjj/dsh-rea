@@ -74,6 +74,11 @@ export function readJob(fetchImpl: FetchLike, id: string): Promise<JobView> {
   return call<JobView>(fetchImpl, `/rea/api/jobs/${encodeURIComponent(id)}`)
 }
 
+/** Read the recent job list (newest first). */
+export function listJobs(fetchImpl: FetchLike): Promise<JobView[]> {
+  return call<JobView[]>(fetchImpl, '/rea/api/jobs')
+}
+
 /** Cancel one job. */
 export function cancelJob(fetchImpl: FetchLike, id: string): Promise<JobView> {
   return call<JobView>(fetchImpl, `/rea/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' })

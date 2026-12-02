@@ -23,6 +23,7 @@ export const EN = {
     reaVersion: 'REA {version}',
     node: 'Node {version}',
     nodeIncompatible: 'Node version is not supported by REA',
+    contractMismatch: 'Page contract {page} differs from host contract {host}',
     refresh: 'Refresh',
   },
   engine: {
@@ -35,6 +36,7 @@ export const EN = {
     node: 'Node runtime',
     rea: 'REA package',
     recheck: 'Re-check',
+    restart: 'Restart connection',
     unsupported: 'unsupported version',
   },
   analyze: {
@@ -52,6 +54,12 @@ export const EN = {
     duration: 'Finished in {duration}',
     truncated: 'Output truncated to {chars} characters.',
     canceled: 'Canceled.',
+    states: {
+      running: 'Running',
+      succeeded: 'Succeeded',
+      failed: 'Failed',
+      canceled: 'Canceled',
+    },
     kinds: {
       doctor: 'Doctor',
       analyze: 'Overview',
@@ -77,6 +85,11 @@ export const EN = {
     none: 'No errors',
     requestFailed: 'Request failed: {message}',
   },
+  diagnostics: {
+    title: 'Recent jobs',
+    empty: 'No jobs yet.',
+    refresh: 'Refresh',
+  },
 } as const
 
 export const ZH = {
@@ -95,6 +108,7 @@ export const ZH = {
     reaVersion: 'REA {version}',
     node: 'Node {version}',
     nodeIncompatible: 'Node 版本不被 REA 支持',
+    contractMismatch: '页面契约 {page} 与宿主契约 {host} 不一致',
     refresh: '刷新',
   },
   engine: {
@@ -107,6 +121,7 @@ export const ZH = {
     node: 'Node 运行时',
     rea: 'REA 包',
     recheck: '重新检查',
+    restart: '重启连接',
     unsupported: '版本不支持',
   },
   analyze: {
@@ -124,6 +139,12 @@ export const ZH = {
     duration: '耗时 {duration}',
     truncated: '输出已截断到 {chars} 字符。',
     canceled: '已取消。',
+    states: {
+      running: '运行中',
+      succeeded: '已完成',
+      failed: '失败',
+      canceled: '已取消',
+    },
     kinds: {
       doctor: '环境自检',
       analyze: '概览',
@@ -148,6 +169,11 @@ export const ZH = {
     title: '诊断',
     none: '没有错误',
     requestFailed: '请求失败：{message}',
+  },
+  diagnostics: {
+    title: '最近任务',
+    empty: '暂无任务。',
+    refresh: '刷新',
   },
 } as const
 

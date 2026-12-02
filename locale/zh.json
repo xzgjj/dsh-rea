@@ -15,6 +15,7 @@
     "reaVersion": "REA {version}",
     "node": "Node {version}",
     "nodeIncompatible": "Node 版本不被 REA 支持",
+    "contractMismatch": "页面契约 {page} 与宿主契约 {host} 不一致",
     "refresh": "刷新"
   },
   "engine": {
@@ -27,6 +28,7 @@
     "node": "Node 运行时",
     "rea": "REA 包",
     "recheck": "重新检查",
+    "restart": "重启连接",
     "unsupported": "版本不支持"
   },
   "analyze": {
@@ -44,6 +46,12 @@
     "duration": "耗时 {duration}",
     "truncated": "输出已截断到 {chars} 字符。",
     "canceled": "已取消。",
+    "states": {
+      "running": "运行中",
+      "succeeded": "已完成",
+      "failed": "失败",
+      "canceled": "已取消"
+    },
     "kinds": {
       "doctor": "环境自检",
       "analyze": "概览",
@@ -68,5 +76,10 @@
     "title": "诊断",
     "none": "没有错误",
     "requestFailed": "请求失败：{message}"
+  },
+  "diagnostics": {
+    "title": "最近任务",
+    "empty": "暂无任务。",
+    "refresh": "刷新"
   }
 }

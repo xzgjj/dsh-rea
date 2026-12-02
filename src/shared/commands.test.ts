@@ -49,4 +49,15 @@ describe('buildReaArgs', () => {
       /invalid provider id/,
     )
   })
+
+  it('rejects selectors that could be read as flags', () => {
+    for (const selector of ['--format', '-x', 'a b', 'a;b', '']) {
+      expect(() =>
+        buildReaArgs({ kind: 'decompile', target: 'D:/a.exe', selector }),
+      ).toThrow()
+    }
+    expect(
+      buildReaArgs({ kind: 'decompile', target: 'D:/a.exe', selector: 'main' }),
+    ).toContain('main')
+  })
 })

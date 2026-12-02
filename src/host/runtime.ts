@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import type { RuntimeInfo } from '../shared/contract.js'
 import type { ReaConfig } from './config.js'
 import { isNodeSupported } from './node-version.js'
-import { isSupportedReaVersion } from './rea-adapter.js'
+import { isSupportedReaVersion, readReaVersion } from './rea-adapter.js'
 
 /** Filesystem and process primitives the probe needs. */
 export interface RuntimeDeps {
@@ -50,11 +50,16 @@ function runFile(
   args: string[],
   env: Record<string, string>,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+  const base: Record<string, string> = {}
+  for (const key of ['PATH', 'PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP']) {
+    const value = process.env[key]
+    if (value !== undefined) base[key] = value
+  }
   return new Promise(resolve => {
     execFile(
       executable,
       args,
-      { env: { ...process.env, ...env }, windowsHide: true, timeout: 15_000, maxBuffer: 1 << 20 },
+      { env: { ...base, ...env }, windowsHide: true, timeout: 15_000, maxBuffer: 1 << 20 },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
         resolve({ code, stdout: String(stdout), stderr: String(stderr) })
@@ -87,20 +92,7 @@ export async function probeRuntime(
   }
 
   const reaInstalled = await deps.exists(config.reaScript)
-  let reaVersion: string | undefined
-  if (reaInstalled) {
-    const manifest = await deps.readText(join(dirname(config.reaScript), '..', 'package.json'))
-    if (manifest !== undefined) {
-      try {
-        const parsed: unknown = JSON.parse(manifest)
-        if (typeof parsed === 'object' && parsed !== null && typeof (parsed as { version?: unknown }).version === 'string') {
-          reaVersion = (parsed as { version: string }).version
-        }
-      } catch {
-        reaVersion = undefined
-      }
-    }
-  }
+  const reaVersion = reaInstalled ? await readReaVersion(config.reaScript, deps.readText) : undefined
 
   const properties = await deps.readText(join(config.ghidraHome, 'Ghidra', 'application.properties'))
   const ghidraPresent = properties !== undefined

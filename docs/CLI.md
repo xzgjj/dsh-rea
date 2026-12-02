@@ -20,9 +20,9 @@ CLI 不读写 DSH profile，不修改全局环境。
 |---|---|---|---|
 | `doctor` | 检查 Node / REA / Ghidra / JDK 就绪状态 | `--json` | 0 就绪 / 1 未就绪 |
 | `verify` | 校验 bundle 清单、文件、locale、icon、构建产物 | `--json` | 0 通过 / 1 失败 |
-| `plan` | 打印 MCP 行与插件 config 的 YAML 片段 | `--json` | 0 |
-| `analyze` | 通过隔离 Node 调用 REA CLI 执行一次分析 | `<target>` `--kind` `--selector` `--provider` `--timeout` `--json` | 0 / 2 / 3 / 4 / 5 |
-| `catalog` | 打印工具目录（family 分组） | `--json` | 0 |
+| `plan` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） | `--json` | 0 |
+| `analyze` | 通过隔离 Node 调用 REA CLI 执行一次分析 | `<target>` `--kind` `--selector` `--provider` `--timeout` `--config` `--json` | 0 / 2 / 3 / 4 / 5 |
+| `catalog` | 打印 MCP 工具列表 | `--timeout` `--config` `--json` | 0 / 5 |
 
 ## 3. 子命令语法与参数
 
@@ -50,7 +50,8 @@ dsh-rea verify [--json]
 dsh-rea plan [--json]
 ```
 
-输出两段可直接粘贴的 YAML：`rea-mcp` 行（MCP client）与 `dsh-rea` 行（插件 config）。
+输出一段可直接粘贴的 YAML：`dsh-rea` 行（插件 config）。MCP 客户端由 Host 半内部挂载，
+不要额外添加 `mcp-client` 行。`--json` 输出 `{ "yaml": "..." }`。
 
 ### analyze
 
@@ -62,21 +63,24 @@ dsh-rea analyze <target> [--kind analyze|function|decompile|search|instructions]
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `<target>` | 是 | 绝对路径；存在性、类型、NUL/空串校验 |
-| `--kind` | 否 | 默认 `analyze`；`function`/`decompile`/`instructions` 需要 `--selector` |
-| `--selector` | 视 kind | 函数名或十六进制地址 |
+| `<target>` | 是 | 绝对盘符路径（UNC/设备路径拒绝）；存在性、NUL/空串校验 |
+| `--kind` | 否 | 默认 `analyze`；`function`/`decompile`/`search`/`instructions` 需要 `--selector`；`doctor` 请用 `dsh-rea doctor` |
+| `--selector` | 视 kind | 函数名、十六进制地址或搜索串；禁止以 `-` 开头，字符白名单 |
 | `--provider` | 否 | `ghidra` 等；省略交给 REA 选择 |
 | `--timeout` | 否 | 毫秒，默认 330000 |
 | `--config` | 否 | JSON 配置文件，覆盖默认路径 |
 | `--json` | 否 | 单行 JSON 输出 |
 
-输出（JSON）：`{ ok, provider, durationMs, truncated, text }`。
+输出（JSON 成功）：`{ ok: true, provider, durationMs, truncated, text }`；
+失败：`{ ok: false, error: { code, message, details? } }`，退出码 5。
 
 ### catalog
 
 ```text
-dsh-rea catalog [--json]
+dsh-rea catalog [--timeout <ms>] [--config <file>] [--json]
 ```
+
+执行 `rea mcp` 握手并列出工具；失败退出码 5。
 
 ## 4. Profile / 配置加载机制
 
@@ -93,7 +97,8 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 | `ghidraHome` | `DSH_REA_GHIDRA_HOME` | `D:/rea-engines/ghidra_12.2_PUBLIC` |
 | `javaHome` | `DSH_REA_JAVA_HOME` | `D:/rea-engines/jdk-25` |
 | `jobTimeoutMs` | `DSH_REA_TIMEOUT_MS` | `330000` |
-| `maxOutputChars` | — | `200000` |
+| `maxOutputChars` | `DSH_REA_MAX_OUTPUT_CHARS` | `200000` |
+| `mcpServerName` | — | `rea` |
 
 ## 5. 插件管理方式
 
@@ -101,14 +106,15 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 |---|---|
 | 安装 | DSH 插件页 → 添加插件 → 目录 `D:\dsh\plugins\dsh-rea` |
 | 启用/停用 | 插件页对应 bundle 的开关 |
-| 卸载 | 插件页卸载（同时移除 MCP 行） |
+| 卸载 | 插件页卸载（同时移除内部挂载的 MCP 客户端） |
 | 升级 | 覆盖源码 → `npm run ci` → 重启 DSH |
 | 回滚 | `git checkout <tag>` → `npm install` → `npm run build` |
 
 ## 6. 环境变量与权限
 
 - 仅 CLI 子进程使用 `DSH_REA_*`；不写全局。
-- REA 子进程额外注入 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`（来自配置），不读取用户环境。
+- REA 子进程使用最小白名单环境（PATH/PATHEXT/SystemRoot/TEMP/TMP/USERPROFILE/APPDATA/
+  LOCALAPPDATA/ComSpec）+ 配置注入的 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`；不透传宿主凭据。
 - 只执行配置里固定的 `nodeExecutable` 与 `reaScript`；参数数组传递，不经 shell。
 - 目标文件只读；不创建临时文件、不写目标目录。
 

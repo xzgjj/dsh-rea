@@ -1,50 +1,62 @@
-# dsh-rea 接口契约（v0.1，待用户确认）
+# dsh-rea 接口契约（v1，2026-12-02 定稿）
 
-本文件是插件对外接口的唯一契约来源。实现、CLI、文档与测试必须与本文件一致；
-变更契约先改本文件并说明原因。
+本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
+契约版本常量 `CONTRACT_VERSION`（当前 1）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
+字段定义在 `src/shared/contract.ts`，两处必须同步。
 
 ## 1. 入口与界面
 
-- 入口：DSH 左栏「**REA 工作台**」图标（`sidebar.panellist`，`id=rea-workbench`，`order=6`），点击打开同名整页工作台
-  （`main`，`key=rea-workbench`）。机制与 `dsh-media-desk` 等插件一致：sidebar 行选中 main 面板。
-- 不新增右上角按钮。
-- 页面是整页工作台；插件启用时注册，停用时注销。
-- 契约版本常量 `CONTRACT_VERSION`（当前 1）随 `/rea/api/status.contractVersion` 暴露，UI 只依赖本文档的 DTO。
+- 入口：DSH 左栏「**REA 工作台**」图标（`sidebar.panellist`，`id=rea-workbench`，`order=6`），
+  点击打开同名整页工作台（`main`，`key=rea-workbench`）。机制与 `dsh-media-desk` 等插件一致。
+- 不新增右上角按钮；插件启用时注册，停用时注销。
+- 客户端模块在页面加载时注册：安装/更新后需要刷新页面。
 
-## 2. 页面功能区（v2）
+## 2. 页面功能区
 
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
-| A 状态总览 | MCP 连接、工具数、REA 版本、Node 运行时、Ghidra/JDK 就绪 | `GET /rea/api/status` |
-| B 引擎与运行时 | 各路径、版本、就绪状态、复检按钮 | `GET /rea/api/status` + `doctor` 任务 |
-| C 分析面板 | 目标路径、操作、选择器、运行/取消、结果区（伪代码/档案/列表） | `POST/GET/DELETE /rea/api/jobs` |
-| D 工具目录 | 按 family 分组的 MCP 工具表与可用性 | `GET /rea/api/catalog` |
+| A 状态总览 | MCP 连接、工具数、REA 版本、Node 运行时 | `GET /rea/api/status` |
+| B 引擎与运行时 | 路径、版本、就绪状态；按钮：重新检查（重取 status）、重启连接（`POST /restart`） | status + restart |
+| C 分析面板 | 目标路径、操作、选择器、运行/取消、结果区 | `POST/GET/DELETE /rea/api/jobs` |
+| D 工具目录 | 运行时注册的 `mcp__rea__*` 工具（单 family `loaded`） | `GET /rea/api/catalog` |
 | E 提示词启动器 | 按目标类型生成调查提示词，一键复制 | 本地模板（无网络） |
-| F 诊断 | doctor 摘要、最近错误、任务历史（内存） | 任务结果 |
+| F 诊断 | 最近任务（种类、状态、耗时、错误） | `GET /rea/api/jobs` |
 
 ## 3. Host API（前缀 `/rea/api`）
 
-统一响应：成功 `{ "ok": true, "data": ... }`；失败 HTTP 4xx/5xx + `{ "ok": false, "error": { code, message, details? } }`。
+每个请求先经过浏览器信任栅栏（Host 必须是 loopback；`sec-fetch-site: cross-site` 拒绝；
+带 Origin 时须与 Host 同 authority；`Origin: null` 拒绝），不通过返回 403 `FORBIDDEN`。
 
-| 方法 | 路径 | 说明 | 成功 data |
-|---|---|---|---|
-| GET | `/rea/api/status` | 只读状态快照 | `StatusSnapshot` |
-| POST | `/rea/api/restart` | 重启 REA MCP 连接（`mcpManager.restart`） | `{ restarted: true }` |
-| GET | `/rea/api/catalog` | 工具目录（随包静态 catalog + 运行时可用性） | `CatalogView` |
-| POST | `/rea/api/jobs` | 创建分析任务 | `JobView` |
-| GET | `/rea/api/jobs/:id` | 查询任务 | `JobView` |
-| DELETE | `/rea/api/jobs/:id` | 取消运行中的任务 | `JobView` |
+统一响应：成功 `{ "ok": true, "data": ... }`；失败 `{ "ok": false, "error": { code, message, details? } }`。
+
+| 方法 | 路径 | 说明 | 成功 | 主要错误（HTTP） |
+|---|---|---|---|---|
+| GET | `/rea/api/status` | 状态快照（含 contractVersion、adapters、runtime、mcp、jobs） | 200 | — |
+| POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
+| GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
+| GET | `/rea/api/jobs` | 最近任务列表（新→旧） | 200 | — |
+| POST | `/rea/api/jobs` | 创建任务 `{kind,target?,selector?,provider?}` | 202 | 400 / 404 / 429 / 503 |
+| GET | `/rea/api/jobs/:id` | 查询任务 | 200 | 404 |
+| DELETE | `/rea/api/jobs/:id` | 取消运行中的任务 | 200 | 404 / 405 |
+
+状态码：`INVALID_REQUEST/INVALID_TARGET/TARGET_NOT_FILE` 400，`TARGET_NOT_FOUND/JOB_NOT_FOUND/NOT_FOUND` 404，
+`METHOD_NOT_ALLOWED` 405，`JOB_LIMIT` 429，`REA_NOT_INSTALLED/NODE_INCOMPATIBLE/ENGINE_MISSING` 503，
+`SPAWN_FAILED` 502，`TIMEOUT` 504，`CANCELED` 409，`PAYLOAD_TOO_LARGE` 413，`PROVIDER_ERROR/INTERNAL` 500。
 
 任务种类：`doctor | analyze | function | decompile | search | instructions`。
-请求体：`{ kind, target?, selector?, provider? }`；`doctor` 不需要 target，其余需要。
+- `doctor` 不需要 target；其余需要绝对盘符路径（UNC/设备路径拒绝）。
+- `function/decompile/search/instructions` 需要 `selector`（函数名/地址/搜索串，禁止以 `-` 开头）。
+- 路由在受理前完成参数校验：非法 selector → 400，不会先返回 202 再异步失败。
 
 ## 4. 任务契约
 
-- 状态机：`running → succeeded | failed | canceled`（不可逆；完成后保留在内存，最多 20 条）。
-- 时长：`jobTimeoutMs`（默认 330000ms，覆盖 Ghidra 冷启动），超时以 `TIMEOUT` 结束并杀掉子进程树。
+- 状态机：`running → succeeded | failed | canceled`。
+- 时长：`jobTimeoutMs`（默认 330000ms，覆盖 Ghidra 冷启动）；超时以 `TIMEOUT` 结束并杀进程树。
 - 并发：`maxJobs`（默认 2），超出返回 `JOB_LIMIT`。
-- 结果：`{ provider?, text, truncated, meta? }`；`text` 超过 `maxOutputChars`（默认 200000）截断并置 `truncated=true`。
-- 取消：DELETE 发送终止信号，状态置 `canceled`。
+- 结果：`{ provider?, text, truncated, meta? }`；`text` 超过 `maxOutputChars` 截断并置 `truncated=true`
+  （按字节预算判断，跨过预算即标记）。
+- 历史：内存保留 20 条已完成任务 + 最多 2 条运行中；重启清空。
+- 取消：DELETE 发送终止信号，状态置 `canceled`；子进程整树终止后才释放并发槽位。
 
 ## 5. 配置（bundle 行 `config`）
 
@@ -62,61 +74,54 @@
 
 ## 6. 环境变量（只注入插件挂载的 MCP client，绝不写全局）
 
-插件在 Host 半内部挂载 REA MCP client（`src/host/mcp-mount.ts`），下面三个变量只进入该子进程：
-
 | 变量 | 值 | 作用 |
 |---|---|---|
-| `GHIDRA_INSTALL_DIR` | `D:\rea-engines\ghidra_12.2_PUBLIC` | Ghidra provider |
-| `JAVA_HOME` | `D:\rea-engines\jdk-25` | Ghidra 启动用 JDK 25 |
-| `REA_MCP_TOOL_CATALOG_PROFILE` | `hot-cold` | 只先广告 5 个工具，省上下文 |
-
-可选：`REA_MCP_TOOL_FAMILIES`、`REA_ANALYSIS_PROVIDER`（通过挂载 config 扩展）。
+| `GHIDRA_INSTALL_DIR` | 配置的 Ghidra 根 | Ghidra provider |
+| `JAVA_HOME` | 配置的 JDK 根 | Ghidra 启动用 JDK |
+| `REA_MCP_TOOL_CATALOG_PROFILE` | `hot-cold` | 初始只广告 4 个工具 + `discover_tools` |
 
 隔离原则：Node 只通过配置里的绝对路径使用；不改 PATH / 系统或用户环境变量，不 `nvm use`。
+运行探测子进程只传最小白名单环境（PATH/PATHEXT/SystemRoot/TEMP/TMP），不透传宿主凭据。
 
 ## 7. CLI（`dsh-rea`，bin/dsh-rea.mjs）
 
 | 命令 | 说明 |
 |---|---|
 | `dsh-rea doctor [--json]` | 检查 Node/REA/Ghidra/JDK 路径与版本，退出码 0/1 |
-| `dsh-rea verify [--json]` | 校验 bundle 完整性（manifest、exports、patch、locale、icon） |
+| `dsh-rea verify [--json]` | 校验 bundle 完整性（manifest、exports、patch、locale、icon、文档、lib） |
 | `dsh-rea plan [--json]` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） |
-| `dsh-rea analyze <target> --kind <k> [--selector s] [--provider p] [--json]` | 直接调用隔离 Node + REA CLI，输出归一化结果 |
-| `dsh-rea catalog [--json]` | 打印工具目录 |
+| `dsh-rea analyze <target> --kind <k> [--selector s] [--provider p] [--timeout ms] [--config f] [--json]` | 直接调用隔离 Node + REA CLI，输出归一化结果 |
+| `dsh-rea catalog [--timeout ms] [--config f] [--json]` | 打印 MCP 工具列表 |
 
-入口模式：`node bin/dsh-rea.mjs <cmd>`；`npm exec dsh-rea -- <cmd>`；安装后可 `dsh-rea <cmd>`。
-配置优先级：命令行参数 > `DSH_REA_*` 环境变量 > 默认值。
-完整参数、示例见 `docs/CLI.md`。
+入口模式：`node bin/dsh-rea.mjs <cmd>`；`npm exec -- dsh-rea <cmd>`；安装后可 `dsh-rea <cmd>`。
+配置优先级（高→低）：命令行参数 → `DSH_REA_*` → `--config` 文件 → 内置默认值。
+`analyze` 不接受 `--kind doctor`（请用 `dsh-rea doctor`）。完整参数与示例见 `docs/CLI.md`。
 
 ## 8. 插件管理方式
 
 - 安装：DSH 插件页 → 添加插件（本地目录 `D:\dsh\plugins\dsh-rea`），或 `plugin_manager install_bundle`。
-- 开关：插件页开关（bundle 启用/停用）；左栏入口与整页随启用/停用注册/注销。
+- 开关：插件页开关（bundle 启用/停用）；左栏入口、整页工作台与内部 MCP 客户端随启用/停用注册/注销。
 - 卸载：插件页卸载；Host 行与它内部挂载的 MCP 客户端一起移除。
 - 升级：覆盖源码目录 → `npm run ci` → 重启 DSH（Host 半重载）；客户端半需要刷新页面。
 - 回滚：`git checkout <tag>` + `npm install` + `npm run build`；详见 `docs/ROLLBACK.md`。
-- 工具命名：MCP 工具以 `mcp__rea__<tool>` 注册；hot-cold 目录初始只有 5 个工具 + `discover_tools`。
-- 版本适配：见 `docs/COMPAT.md`；REA CLI 差异只允许改 `src/host/rea-adapter.ts`。
+- 工具命名：MCP 工具以 `mcp__rea__<tool>` 注册；hot-cold 目录初始为 `open_binary`、`binary_session`、
+  `close_binary`、`get_evidence_bundle` + `discover_tools`（共 5 个）。
+- 版本适配：见 `docs/COMPAT.md`；REA CLI 差异只允许改 `src/host/rea-adapter.ts`（及纯映射/解析文件）。
 
 ## 9. 权限与安全
 
-- 路由同源，沿用宿主的页面认证；不新增对外端口。
+- 浏览器信任栅栏（见 §3）是唯一访问控制；DSH webserver 本身无认证，本插件不新增端口。
+- 目标只接受本地盘符绝对路径；UNC/设备路径拒绝，避免 SMB 强制认证；stat 有 3s 超时。
 - 目标文件只读，不写入目标目录；输出只进内存与页面。
-- 只执行配置里固定的 `nodeExecutable` / `reaScript`，参数以数组传递，不经 shell；不接受用户提供的任意命令。
-- 引擎路径、目标路径做规范化与存在性校验；拒绝 NUL、空串、非绝对路径。
+- 只执行配置里固定的 `nodeExecutable` / `reaScript`，参数以数组传递，不经 shell；selector 白名单校验。
+- 子进程环境最小化；超时/取消用 `taskkill /T` 杀进程树，失败回退 `kill()`，并在 close 后释放槽位。
+- MCP 客户端只从当前 profile 的 `node_modules` 用 Node 包解析加载并校验包名，不读取 argv 路径。
 
 ## 10. 错误模型
 
 - 内部一律抛异常：`ReaError extends Error { code, message, details? }`。
 - 路由边界统一捕获 → `{ ok:false, error }` + HTTP 映射；单任务内部错误进入任务 `error`。
-- 错误码：`INVALID_REQUEST` `INVALID_TARGET` `TARGET_NOT_FOUND` `TARGET_NOT_FILE`
-  `REA_NOT_INSTALLED` `NODE_INCOMPATIBLE` `ENGINE_MISSING` `JOB_NOT_FOUND`
-  `JOB_LIMIT` `NOT_FOUND` `TIMEOUT` `CANCELED` `SPAWN_FAILED` `PROVIDER_ERROR` `INTERNAL`。
-
-## 11. 待用户确认
-
-1. 标签页名「REA 工作台」是否合适？
-2. 分析操作集合 `analyze / function / decompile / search / instructions` 是否够用？是否需要加 `strings` / `xrefs`？
-3. CLI 命令集合是否按第 7 节？
-4. 默认值：超时 330s、并发 2、输出上限 20 万字符，是否接受？
-5. 页面板块 A–F 是否齐全/删减？
+- 错误码（均可达）：`INVALID_REQUEST` `INVALID_TARGET` `TARGET_NOT_FOUND` `TARGET_NOT_FILE`
+  `REA_NOT_INSTALLED` `NODE_INCOMPATIBLE` `ENGINE_MISSING` `JOB_NOT_FOUND` `JOB_LIMIT`
+  `NOT_FOUND` `METHOD_NOT_ALLOWED` `FORBIDDEN` `PAYLOAD_TOO_LARGE` `TIMEOUT` `CANCELED`
+  `SPAWN_FAILED` `PROVIDER_ERROR` `INTERNAL`。

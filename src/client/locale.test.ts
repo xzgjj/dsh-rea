@@ -31,4 +31,26 @@ describe('client dictionaries', () => {
     expect(ZH_FLAT['analyze.kinds.decompile']).toBe('反编译')
     expect(Object.keys(EN_FLAT).every(key => !key.includes('..'))).toBe(true)
   })
+
+  it('cover every key the client uses', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('./components.ts', import.meta.url)),
+      'utf8',
+    )
+    const keys = new Set<string>()
+    for (const match of source.matchAll(/\btr\(\s*'([^']+)'/g)) keys.add(match[1] as string)
+    for (const match of source.matchAll(/tr\(`([^`]+)`/g)) {
+      const key = match[1] as string
+      if (!key.includes('${')) keys.add(key)
+    }
+    // Keys built from template literals with a closed domain.
+    for (const kind of ['doctor', 'analyze', 'function', 'decompile', 'search', 'instructions']) {
+      keys.add(`analyze.kinds.${kind}`)
+    }
+    for (const state of ['running', 'succeeded', 'failed', 'canceled']) {
+      keys.add(`analyze.states.${state}`)
+    }
+    const missing = [...keys].filter(key => EN_FLAT[key] === undefined || ZH_FLAT[key] === undefined)
+    expect(missing).toEqual([])
+  })
 })

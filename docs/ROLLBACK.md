@@ -18,7 +18,7 @@ npm install && npm run ci  # 恢复构建与测试
 |---|---|
 | 卸载插件 | DSH 插件页 → 卸载（MCP 行随 bundle 移除） |
 | 恢复 profile | 从 `D:\dsh\scripts\backups\` 的 profile 备份整目录恢复 |
-| 只停 REA | 插件页停用 bundle，或把 patch 里 `rea-mcp` 行 `disabled: true` |
+| 只停 REA | 插件页停用 bundle（内部挂载的 MCP 客户端随之卸载） |
 
 ## 引擎与运行时
 
@@ -28,5 +28,5 @@ npm install && npm run ci  # 恢复构建与测试
 ## 验证
 
 - 源码：`npm run ci`（typecheck / test / build / verify）。
-- 安装态：插件页确认 bundle 与 `rea-mcp` 行状态；工作台状态卡应显示 MCP 已连接。
+- 安装态：插件页确认 bundle 状态；工作台状态卡应显示 MCP 已连接。
 - 冒烟：`node bin/dsh-rea.mjs doctor` 与 `GET /rea/api/status`。

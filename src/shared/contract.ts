@@ -72,6 +72,7 @@ export interface JobView {
 export interface TargetInfo {
   path: string
   exists: boolean
+  isDirectory?: boolean
   sizeBytes?: number
   kind: TargetKind
 }
@@ -114,6 +115,10 @@ export interface McpInfo {
 export interface StatusSnapshot {
   ok: boolean
   contractVersion: number
+  adapters: {
+    reaAdapterVersion: number
+    supportedReaMajors: number[]
+  }
   runtime: RuntimeInfo
   mcp: McpInfo
   jobs: {
@@ -154,6 +159,9 @@ export const ERROR_CODES = {
   JOB_NOT_FOUND: 'JOB_NOT_FOUND',
   JOB_LIMIT: 'JOB_LIMIT',
   NOT_FOUND: 'NOT_FOUND',
+  METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
+  FORBIDDEN: 'FORBIDDEN',
+  PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
   TIMEOUT: 'TIMEOUT',
   CANCELED: 'CANCELED',
   SPAWN_FAILED: 'SPAWN_FAILED',

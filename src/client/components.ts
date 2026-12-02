@@ -1,5 +1,5 @@
 /**
- * Workbench UI, rendered as a tab of the Plugins page.
+ * Workbench UI, rendered as the main panel behind the left-rail entry.
  *
  * The component tree is built with the host-provided React runtime; the module
  * itself never imports React at runtime. Every visible string goes through the
@@ -26,11 +26,14 @@ import {
   getCatalog,
   getStatus,
   isFinished,
+  listJobs,
+  restartServer,
   startJob,
   waitForJob,
   type FetchLike,
 } from './api.js'
 import { buildPrompt } from './prompt.js'
+import { CONTRACT_VERSION } from '../shared/contract.js'
 
 /** The host-provided React runtime. */
 export type ReactApi = typeof ReactNamespace
@@ -150,16 +153,25 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
-  function Engines(props: { status: StatusSnapshot | null; onRefresh: () => void }): ReactElement {
+  function Engines(props: { status: StatusSnapshot | null; onRefresh: () => void; onRestart: () => void }): ReactElement {
     const runtime = props.status?.runtime
     return h(
       Card,
       {
         title: tr('engine.title'),
         actions: h(
-          'button',
-          { type: 'button', className: 'drea-btn', onClick: props.onRefresh },
-          tr('engine.recheck'),
+          'div',
+          { className: 'drea-toolbar' },
+          h(
+            'button',
+            { type: 'button', className: 'drea-btn', onClick: props.onRestart },
+            tr('engine.restart'),
+          ),
+          h(
+            'button',
+            { type: 'button', className: 'drea-btn', onClick: props.onRefresh },
+            tr('engine.recheck'),
+          ),
         ),
       },
       runtime === undefined || runtime === null
@@ -401,6 +413,47 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
+  function Diagnostics(props: { jobs: JobView[]; onRefresh: () => void }): ReactElement {
+    const recent = props.jobs.slice(0, 8)
+    return h(
+      Card,
+      {
+        title: tr('diagnostics.title'),
+        hint: tr('errors.title'),
+        actions: h(
+          'button',
+          { type: 'button', className: 'drea-btn', onClick: props.onRefresh },
+          tr('diagnostics.refresh'),
+        ),
+      },
+      recent.length === 0
+        ? h('p', { className: 'drea-empty' }, tr('diagnostics.empty'))
+        : h(
+            'div',
+            { className: 'drea-list' },
+            ...recent.map(job =>
+              h(
+                'div',
+                { className: 'drea-tool', key: job.id },
+                h('span', { className: 'drea-tool-name' }, `${job.kind} · ${tr(`analyze.states.${job.state}`)}`),
+                h(
+                  'span',
+                  { className: 'drea-tool-desc' },
+                  [
+                    job.error === undefined ? '' : `${job.error.code}: ${job.error.message}`,
+                    job.durationMs === undefined
+                      ? ''
+                      : tr('analyze.duration', { duration: formatDuration(job.durationMs) }),
+                  ]
+                    .filter(part => part !== '')
+                    .join(' · '),
+                ),
+              ),
+            ),
+          ),
+    )
+  }
+
   function PromptStarter(): ReactElement {
     const [path, setPath] = React.useState('')
     const [copied, setCopied] = React.useState(false)
@@ -457,6 +510,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   function Workbench(): ReactElement {
     const [status, setStatus] = React.useState<StatusSnapshot | null>(null)
     const [catalog, setCatalog] = React.useState<CatalogView | null>(null)
+    const [jobs, setJobs] = React.useState<JobView[]>([])
     const [error, setError] = React.useState<string | null>(null)
     const [loading, setLoading] = React.useState(false)
 
@@ -464,12 +518,14 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setLoading(true)
       setError(null)
       try {
-        const [nextStatus, nextCatalog] = await Promise.all([
+        const [nextStatus, nextCatalog, nextJobs] = await Promise.all([
           getStatus(deps.fetchImpl),
           getCatalog(deps.fetchImpl),
+          listJobs(deps.fetchImpl),
         ])
         setStatus(nextStatus)
         setCatalog(nextCatalog)
+        setJobs(Array.isArray(nextJobs) ? nextJobs : [])
       } catch (caught) {
         setError(tr('errors.requestFailed', { message: messageOf(caught) }))
       } finally {
@@ -481,6 +537,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       void load()
     }, [load])
 
+    const restart = React.useCallback(async (): Promise<void> => {
+      try {
+        await restartServer(deps.fetchImpl)
+      } catch (caught) {
+        setError(tr('errors.requestFailed', { message: messageOf(caught) }))
+      }
+      await load()
+    }, [load])
+
+    const mismatch = status !== null && status.contractVersion !== CONTRACT_VERSION
     const mcp = status?.mcp
     const runtime = status?.runtime
     return h(
@@ -518,6 +584,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         ),
       ),
       error === null ? null : h('p', { className: 'drea-error' }, error),
+      mismatch
+        ? h(
+            'p',
+            { className: 'drea-error' },
+            tr('status.contractMismatch', {
+              page: CONTRACT_VERSION,
+              host: status?.contractVersion ?? '?',
+            }),
+          )
+        : null,
       h(
         'div',
         { className: 'drea-stats' },
@@ -539,8 +615,14 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         'div',
         { className: 'drea-grid' },
         h('div', { className: 'drea-stack' }, h(Analyzer), h(Catalog, { catalog })),
-        h('div', { className: 'drea-stack' }, h(Engines, { status, onRefresh: () => void load() }), h(PromptStarter)),
+        h(
+          'div',
+          { className: 'drea-stack' },
+          h(Engines, { status, onRefresh: () => void load(), onRestart: () => void restart() }),
+          h(PromptStarter),
+        ),
       ),
+      h(Diagnostics, { jobs, onRefresh: () => void load() }),
       h('span', { style: visuallyHidden }, 'dsh-rea'),
     )
   }

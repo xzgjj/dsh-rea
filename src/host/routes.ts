@@ -2,8 +2,9 @@
  * `/rea/api/*` request handling, independent of the HTTP carrier.
  *
  * `handleApi` is a pure async function over a request description, which keeps
- * the routing and error mapping unit-testable. The Node adapter in
- * `src/host/index.ts` only reads/writes the socket.
+ * the routing, validation, and error mapping unit-testable. The Node adapter in
+ * `src/host/index.ts` reads the socket, applies the browser-trust fence, and
+ * writes the response.
  */
 
 import {
@@ -19,6 +20,7 @@ import {
   type TargetInfo,
 } from '../shared/contract.js'
 import { validateTargetInput } from '../shared/target.js'
+import { buildReaCommandArgs, REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
 import type { JobManager } from './jobs.js'
 
 /** Carrier-neutral request. */
@@ -38,7 +40,7 @@ export interface ApiResponse {
 export interface RouteDeps {
   runtime: () => Promise<RuntimeInfo>
   mcp: () => Promise<McpInfo>
-  jobs: Pick<JobManager, 'start' | 'get' | 'cancel' | 'runningCount'>
+  jobs: Pick<JobManager, 'start' | 'get' | 'cancel' | 'list' | 'runningCount'>
   restart: () => Promise<void>
   catalog: () => CatalogView
   targetInfo: (path: string) => Promise<TargetInfo>
@@ -56,6 +58,9 @@ const HTTP_STATUS: Record<string, number> = {
   JOB_NOT_FOUND: 404,
   JOB_LIMIT: 429,
   NOT_FOUND: 404,
+  METHOD_NOT_ALLOWED: 405,
+  FORBIDDEN: 403,
+  PAYLOAD_TOO_LARGE: 413,
   TIMEOUT: 504,
   CANCELED: 409,
   SPAWN_FAILED: 502,
@@ -98,11 +103,16 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   const path = pathname.replace(/\/+$/, '')
   const method = request.method.toUpperCase()
 
-  if (path === '/rea/api/status' && method === 'GET') {
+  if (path === '/rea/api/status') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     const [runtime, mcp] = await Promise.all([deps.runtime(), deps.mcp()])
     const snapshot: StatusSnapshot = {
       ok: runtime.nodeCompatible && runtime.reaInstalled && runtime.reaSupported,
       contractVersion: CONTRACT_VERSION,
+      adapters: {
+        reaAdapterVersion: REA_ADAPTER_VERSION,
+        supportedReaMajors: [...SUPPORTED_REA_MAJORS],
+      },
       runtime,
       mcp,
       jobs: { running: deps.jobs.runningCount, limit: deps.maxJobs },
@@ -110,17 +120,22 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     return ok(snapshot)
   }
 
-  if (path === '/rea/api/restart' && method === 'POST') {
+  if (path === '/rea/api/restart') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     await deps.restart()
     return ok({ restarted: true })
   }
 
-  if (path === '/rea/api/catalog' && method === 'GET') {
+  if (path === '/rea/api/catalog') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     return ok(deps.catalog())
   }
 
-  if (path === '/rea/api/jobs' && method === 'POST') {
+  if (path === '/rea/api/jobs') {
+    if (method === 'GET') return ok(deps.jobs.list())
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     const jobRequest = parseJobRequest(request.body)
+
     if (jobRequest.kind !== 'doctor') {
       const target = validateTargetInput(jobRequest.target)
       if (!target.ok) throw new ReaError(ERROR_CODES.INVALID_TARGET, target.reason)
@@ -128,15 +143,42 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       if (!info.exists) {
         throw new ReaError(ERROR_CODES.TARGET_NOT_FOUND, 'target does not exist', { path: target.path })
       }
+      if (info.isDirectory === true) {
+        throw new ReaError(ERROR_CODES.TARGET_NOT_FILE, 'target is a directory, not a file', {
+          path: target.path,
+        })
+      }
       jobRequest.target = info.path
     }
+    // Validate remaining arguments before accepting the job so a bad selector
+    // is a 400, not a 202 followed by an asynchronous failure.
+    buildReaCommandArgs(jobRequest)
+
+    const runtime = await deps.runtime()
+    if (!runtime.nodeCompatible) {
+      throw new ReaError(ERROR_CODES.NODE_INCOMPATIBLE, 'the configured Node runtime is not supported by REA', {
+        nodePath: runtime.nodePath,
+        nodeVersion: runtime.nodeVersion,
+      })
+    }
+    if (!runtime.reaInstalled) {
+      throw new ReaError(ERROR_CODES.REA_NOT_INSTALLED, 'REA entry script is missing', {
+        reaScript: runtime.reaScript,
+      })
+    }
+
     const view = deps.jobs.start(jobRequest)
     return { status: 202, body: { ok: true, data: view } }
   }
 
   const jobMatch = /^\/rea\/api\/jobs\/([^/]+)$/.exec(path)
   if (jobMatch !== null) {
-    const id = decodeURIComponent(jobMatch[1] as string)
+    let id: string
+    try {
+      id = decodeURIComponent(jobMatch[1] as string)
+    } catch {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'malformed job id')
+    }
     if (method === 'GET') {
       const view = deps.jobs.get(id)
       if (view === undefined) throw new ReaError(ERROR_CODES.JOB_NOT_FOUND, `unknown job ${id}`)
@@ -145,6 +187,7 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     if (method === 'DELETE') {
       return ok(deps.jobs.cancel(id))
     }
+    throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
   }
 
   throw new ReaError(ERROR_CODES.NOT_FOUND, `no route for ${method} ${pathname}`)

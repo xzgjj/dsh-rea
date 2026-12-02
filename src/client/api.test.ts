@@ -16,6 +16,7 @@ import {
 const status: StatusSnapshot = {
   ok: true,
   contractVersion: 1,
+  adapters: { reaAdapterVersion: 1, supportedReaMajors: [7] },
   runtime: {
     nodePath: 'D:/n/node.exe',
     nodeVersion: 'v22.23.5',

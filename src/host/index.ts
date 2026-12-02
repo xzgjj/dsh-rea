@@ -6,12 +6,12 @@
  * keep mcp-client Loader rows disabled). The MCP server is stdio; its tools
  * register as `mcp__rea__<tool>`.
  *
- * `webServer` is a hard dependency (the routes need it); `mcpManager` and
- * `tools` are optional and are read through `ctx.get` so the workbench still
- * loads in a profile without them.
+ * Every request passes the browser-trust fence in `request-trust.ts` before it
+ * reaches the routes: the DSH webserver has no authentication of its own, and
+ * this API can start local analysis processes.
  */
 
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import {
@@ -19,13 +19,20 @@ import {
   ReaError,
   type CatalogView,
   type McpInfo,
+  type RuntimeInfo,
   type TargetInfo,
 } from '../shared/contract.js'
 import { detectTargetKind } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
 import { runReaJob } from './exec.js'
 import { JobManager } from './jobs.js'
-import { countServerTools, mountMcpClient, type MountState } from './mcp-mount.js'
+import {
+  countServerTools,
+  mountMcpClient,
+  unmountMcpClient,
+  type MountState,
+} from './mcp-mount.js'
+import { isTrustedApiRequest } from './request-trust.js'
 import { probeRuntime } from './runtime.js'
 import { handleApi, type RouteDeps } from './routes.js'
 
@@ -68,6 +75,8 @@ interface McpView {
 }
 
 const MAX_BODY_BYTES = 1 << 20
+const STAT_TIMEOUT_MS = 3_000
+const RUNTIME_CACHE_MS = 30_000
 
 /**
  * Mount the Host half.
@@ -92,12 +101,23 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
       }),
   })
 
+  let runtimeCache: { at: number; value: RuntimeInfo } | undefined
+  const runtime = async (): Promise<RuntimeInfo> => {
+    if (runtimeCache !== undefined && Date.now() - runtimeCache.at < RUNTIME_CACHE_MS) {
+      return runtimeCache.value
+    }
+    const value = await probeRuntime(config)
+    runtimeCache = { at: Date.now(), value }
+    return value
+  }
+
   const deps: RouteDeps = {
-    runtime: () => probeRuntime(config),
+    runtime,
     mcp: async () => readMcp(ctx, config, mount),
     jobs,
     restart: async () => {
       await restartServer(ctx, config, mount)
+      runtimeCache = undefined
     },
     catalog: () => readCatalog(ctx, config.mcpServerName),
     targetInfo: inspectTarget,
@@ -118,6 +138,13 @@ function createHandler(
   deps: RouteDeps,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
+    if (!isTrustedApiRequest(req)) {
+      writeJson(res, 403, {
+        ok: false,
+        error: { code: ERROR_CODES.FORBIDDEN, message: 'request is not from a trusted local page' },
+      })
+      return
+    }
     try {
       const body = await readJsonBody(req)
       const response = await handleApi(
@@ -143,13 +170,18 @@ function createHandler(
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const contentType = req.headers['content-type']
+  if (contentType !== undefined && !contentType.toLowerCase().includes('application/json')) {
+    throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'content-type must be application/json')
+  }
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += buffer.length
     if (size > MAX_BODY_BYTES) {
-      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'request body is too large')
+      req.destroy()
+      throw new ReaError(ERROR_CODES.PAYLOAD_TOO_LARGE, 'request body is too large')
     }
     chunks.push(buffer)
   }
@@ -172,11 +204,37 @@ function writeJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
-function inspectTarget(path: string): Promise<TargetInfo> {
-  return stat(path).then(
-    info => ({ path, exists: info.isFile(), sizeBytes: info.size, kind: detectTargetKind(path) }),
-    () => ({ path, exists: false, kind: detectTargetKind(path) }),
-  )
+async function inspectTarget(path: string): Promise<TargetInfo> {
+  try {
+    const resolved = await realpath(path)
+    const info = await withTimeout(stat(resolved), STAT_TIMEOUT_MS)
+    return {
+      path: resolved,
+      exists: true,
+      isDirectory: info.isDirectory(),
+      sizeBytes: info.size,
+      kind: detectTargetKind(resolved),
+    }
+  } catch {
+    return { path, exists: false, kind: detectTargetKind(path) }
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`operation timed out after ${ms} ms`)), ms)
+    timer.unref?.()
+    promise.then(
+      value => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      error => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
 }
 
 function readMcp(ctx: HostContext, config: ReaConfig, mount: MountState): McpInfo {
@@ -229,21 +287,28 @@ async function restartServer(
   mount: MountState,
 ): Promise<void> {
   const manager = ctx.get('mcpManager')
-  const hasRow = manager?.list().some(view => (view as McpView).name === config.mcpServerName)
-  if (manager !== undefined && hasRow === true) {
+  let hasRow = false
+  try {
+    hasRow = manager?.list().some(view => (view as McpView).name === config.mcpServerName) ?? false
+  } catch {
+    hasRow = false
+  }
+  if (manager !== undefined && hasRow) {
     await manager.restart(config.mcpServerName)
     return
   }
-  if (mount.status === 'failed' || mount.status === 'mounted') {
-    mountMcpClient(ctx, config, mount)
-    return
-  }
-  throw new ReaError(ERROR_CODES.ENGINE_MISSING, 'the REA MCP client is not mounted')
+  unmountMcpClient(mount)
+  mountMcpClient(ctx, config, mount)
 }
 
 function readCatalog(ctx: HostContext, serverName: string): CatalogView {
   const prefix = `mcp__${serverName}__`
-  const tools = ctx.get('tools')?.schemas() ?? []
+  let tools: ReadonlyArray<{ name: string; description?: string }> = []
+  try {
+    tools = ctx.get('tools')?.schemas() ?? []
+  } catch {
+    tools = []
+  }
   return {
     generatedFor: 'runtime',
     families: [

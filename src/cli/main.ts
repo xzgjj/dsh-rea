@@ -22,7 +22,7 @@ const USAGE = `dsh-rea <command> [options]
 Commands:
   doctor    check Node, REA, Ghidra and JDK readiness
   verify    validate the bundle manifest and packaged files
-  plan      print the MCP row and plugin config as YAML
+  plan      print the dsh-rea plugin config as YAML
   analyze   run one REA analysis through the isolated runtime
   catalog   list tools the REA MCP server advertises
 
@@ -161,6 +161,10 @@ async function analyze(
   const kind = stringFlag(flags, 'kind') ?? 'analyze'
   if (!isJobKind(kind)) {
     console.error(`dsh-rea: unknown --kind "${kind}"`)
+    return EXIT.usage
+  }
+  if (kind === 'doctor') {
+    console.error('dsh-rea: --kind doctor is not accepted; use "dsh-rea doctor"')
     return EXIT.usage
   }
   const request: JobRequest = { kind, target }

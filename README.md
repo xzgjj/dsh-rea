@@ -37,3 +37,4 @@ DSH 插件页 → 添加插件 → 选择 `D:\dsh\plugins\dsh-rea`（本地目�
 - [版本管理与 REA 适配](docs/COMPAT.md)
 - [CLI](docs/CLI.md)
 - [回滚](docs/ROLLBACK.md)
+- [插件详情](docs/DETAIL.md)

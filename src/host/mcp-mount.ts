@@ -1,22 +1,28 @@
 /**
  * Mounts the DSH MCP client for the REA server from inside this bundle.
  *
- * The desktop profile keeps every `@deepseek-ai/dsh-mcp-client` Loader row
- * disabled, so the bundle does not rely on a row: it imports the profile's
- * client package and mounts it under this plugin's context. The client keeps
- * owning the protocol; this module only chooses the entry and reports state.
+ * Desktop profiles keep every `@deepseek-ai/dsh-mcp-client` Loader row
+ * disabled, so the bundle does not rely on a row: it resolves the client from
+ * the active profile's `node_modules` (Node package resolution, never an
+ * argv-derived path), verifies the package name, and mounts it with
+ * `ctx.plugin`. The returned handle is kept so a restart disposes the previous
+ * client before mounting a new one.
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { ReaConfig } from './config.js'
+import { REA_MCP_SUBCOMMAND } from './rea-adapter.js'
 
 /** Connection lifecycle this module can observe. */
 export interface MountState {
   status: 'idle' | 'mounting' | 'mounted' | 'failed'
   error?: string
+  /** Disposer of the mounted client plugin, when the host returned one. */
+  dispose?: () => void
 }
 
 /** Minimal host-context slice used for mounting. */
@@ -31,61 +37,79 @@ interface ServerView {
   name?: unknown
 }
 
-/**
- * Resolve the client entry from the active profile.
- *
- * The desktop host does not set `DSH_PROFILE_DIR`, so candidates are tried in
- * order: explicit config, `DSH_PROFILE_DIR`, `DSH_HOME` + `DSH_PROFILE`, then
- * process arguments that name a directory holding `cordis.patch.yml`.
- *
- * @param config - resolved config.
- * @returns the absolute client path, or undefined when no profile is found.
- */
-export function resolveClientPath(config: ReaConfig & { mcpClientPath?: string }): string | undefined {
-  if (config.mcpClientPath !== undefined) return config.mcpClientPath
-  for (const clientPath of clientPathCandidates()) {
-    if (existsSync(clientPath)) return clientPath
-  }
-  return undefined
-}
+const CLIENT_PACKAGE = '@deepseek-ai/dsh-mcp-client'
 
-function clientPathCandidates(): string[] {
+function profileDirCandidates(env: NodeJS.ProcessEnv): string[] {
   const candidates: string[] = []
-  for (const profileDir of profileDirCandidates()) {
-    candidates.push(join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'))
-  }
-  // Fall back to the installation that launched this process: the dsh package
-  // itself, or the desktop's bundled app.asar tree.
-  for (const argument of process.argv) {
-    if (!/[\\/]/.test(argument)) continue
-    let dir = dirname(argument)
-    for (let depth = 0; depth < 7; depth += 1) {
-      candidates.push(join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'))
-      candidates.push(
-        join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'),
-      )
-      const parent = dirname(dir)
-      if (parent === dir) break
-      dir = parent
-    }
-  }
-  return candidates
-}
-
-function profileDirCandidates(): string[] {
-  const candidates: string[] = []
-  const env = process.env
   if (env.DSH_PROFILE_DIR !== undefined && env.DSH_PROFILE_DIR !== '') {
     candidates.push(env.DSH_PROFILE_DIR)
   }
   if (env.DSH_HOME !== undefined && env.DSH_HOME !== '' && env.DSH_PROFILE !== undefined && env.DSH_PROFILE !== '') {
     candidates.push(join(env.DSH_HOME, 'profiles', env.DSH_PROFILE))
   }
-  for (const argument of process.argv) {
-    if (!/[\\/]profiles[\\/][^\\/]+$/.test(argument)) continue
-    if (existsSync(join(argument, 'cordis.patch.yml'))) candidates.push(argument)
-  }
   return candidates
+}
+
+/**
+ * Verify a resolved package root really is the MCP client, then return its
+ * entry. The check keeps a stray `node_modules` on the search path from
+ * becoming an arbitrary module load.
+ */
+function verifyClientEntry(entry: string): string | undefined {
+  try {
+    const manifestPath = join(dirname(entry), '..', 'package.json')
+    if (!existsSync(manifestPath)) return undefined
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { name?: unknown }
+    return manifest.name === CLIENT_PACKAGE ? entry : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The script Node was launched with; not user data like other argv entries. */
+function scriptAnchor(argv: readonly string[]): string | undefined {
+  const script = argv[1]
+  if (script === undefined || !/[\\/]/.test(script)) return undefined
+  let dir = dirname(script)
+  for (let depth = 0; depth < 9; depth += 1) {
+    for (const candidate of [
+      join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'),
+      join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib', 'index.js'),
+    ]) {
+      const verified = verifyClientEntry(candidate)
+      if (verified !== undefined) return verified
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return undefined
+}
+
+/**
+ * Resolve the client entry.
+ *
+ * Order: the active profile's own `node_modules` (Node package resolution),
+ * then the installation that launched this process (the script Node was
+ * started with). Every candidate is verified by package name.
+ *
+ * @param options - environment and argv (injectable for tests).
+ * @returns the entry path, or undefined when nothing provides the client.
+ */
+export function resolveClientPath(
+  options: { env?: NodeJS.ProcessEnv; argv?: readonly string[] } = {},
+): string | undefined {
+  const env = options.env ?? process.env
+  for (const profileDir of profileDirCandidates(env)) {
+    try {
+      const requireFromProfile = createRequire(join(profileDir, 'package.json'))
+      const verified = verifyClientEntry(requireFromProfile.resolve(CLIENT_PACKAGE))
+      if (verified !== undefined) return verified
+    } catch {
+      // try the next candidate
+    }
+  }
+  return scriptAnchor(options.argv ?? process.argv)
 }
 
 /**
@@ -97,8 +121,12 @@ function profileDirCandidates(): string[] {
  */
 export function countServerTools(ctx: MountContext, serverName: string): number {
   const prefix = `mcp__${serverName}__`
-  const schemas = ctx.get('tools')?.schemas() ?? []
-  return schemas.filter(tool => tool.name.startsWith(prefix)).length
+  try {
+    const schemas = ctx.get('tools')?.schemas() ?? []
+    return schemas.filter(tool => tool.name.startsWith(prefix)).length
+  } catch {
+    return 0
+  }
 }
 
 /**
@@ -108,9 +136,16 @@ export function countServerTools(ctx: MountContext, serverName: string): number 
  * @param serverName - MCP server name.
  */
 function hasExternalRow(ctx: MountContext, serverName: string): boolean {
-  const views = ctx.get('mcpManager')?.list() ?? []
-  return views.some(view => (view as ServerView).name === serverName)
+  try {
+    const views = ctx.get('mcpManager')?.list() ?? []
+    return views.some(view => (view as ServerView).name === serverName)
+  } catch {
+    return false
+  }
 }
+
+/** Resolver seam so tests do not depend on the machine's installation. */
+export type ClientResolver = () => string | undefined
 
 /**
  * Mount the MCP client for one server.
@@ -118,12 +153,15 @@ function hasExternalRow(ctx: MountContext, serverName: string): boolean {
  * @param ctx - host context.
  * @param config - resolved config.
  * @param state - mutable state this call fills in.
+ * @param resolve - client entry resolver (defaults to {@link resolveClientPath}).
  */
 export function mountMcpClient(
   ctx: MountContext,
-  config: ReaConfig & { mcpClientPath?: string },
+  config: ReaConfig,
   state: MountState,
+  resolve: ClientResolver = () => resolveClientPath(),
 ): void {
+  if (state.status === 'mounting' || state.status === 'mounted') return
   if (hasExternalRow(ctx, config.mcpServerName)) {
     state.status = 'mounted'
     return
@@ -133,20 +171,20 @@ export function mountMcpClient(
     state.error = 'this Host does not expose ctx.plugin'
     return
   }
-  const clientPath = resolveClientPath(config)
-  if (clientPath === undefined || !existsSync(clientPath)) {
+  const clientPath = resolve()
+  if (clientPath === undefined) {
     state.status = 'failed'
-    state.error = `MCP client not found (no profile directory)${clientPath === undefined ? '' : `: ${clientPath}`}`
+    state.error = 'MCP client not found (profile or installation)'
     return
   }
   state.status = 'mounting'
   void import(pathToFileURL(clientPath).href)
     .then(module => {
-      ctx.plugin?.(module, {
+      const handle = ctx.plugin?.(module, {
         serverName: config.mcpServerName,
         transport: 'stdio',
         command: config.nodeExecutable,
-        args: [config.reaScript, 'mcp'],
+        args: [config.reaScript, REA_MCP_SUBCOMMAND],
         failOnStartupError: false,
         env: {
           GHIDRA_INSTALL_DIR: config.ghidraHome,
@@ -154,10 +192,29 @@ export function mountMcpClient(
           REA_MCP_TOOL_CATALOG_PROFILE: 'hot-cold',
         },
       })
+      if (typeof (handle as { dispose?: unknown })?.dispose === 'function') {
+        state.dispose = (handle as { dispose: () => void }).dispose
+      }
       state.status = 'mounted'
     })
     .catch((error: unknown) => {
       state.status = 'failed'
       state.error = error instanceof Error ? error.message : String(error)
     })
+}
+
+/**
+ * Dispose the mounted client, if any, and return to idle.
+ *
+ * @param state - mount state.
+ */
+export function unmountMcpClient(state: MountState): void {
+  try {
+    state.dispose?.()
+  } catch {
+    // a failed dispose must not block a replacement
+  }
+  state.dispose = undefined
+  state.status = 'idle'
+  state.error = undefined
 }

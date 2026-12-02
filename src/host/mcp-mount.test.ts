@@ -8,6 +8,7 @@ import {
   countServerTools,
   mountMcpClient,
   resolveClientPath,
+  unmountMcpClient,
   type MountContext,
   type MountState,
 } from './mcp-mount.js'
@@ -32,41 +33,38 @@ function ctxWith(options: {
   return {
     get(name: 'mcpManager' | 'tools') {
       if (name === 'mcpManager') return { list: () => options.views ?? [] }
-      return {
-        schemas: () => (options.tools ?? []).map(name => ({ name })),
-      }
+      return { schemas: () => (options.tools ?? []).map(name => ({ name })) }
     },
     ...(options.plugin === undefined ? {} : { plugin: options.plugin }),
   } as unknown as MountContext
 }
 
-function makeProfile(): { dir: string; client: string } {
+function makeProfile(withClient: boolean): { dir: string; entry?: string } {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-rea-profile-'))
-  const lib = join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client', 'lib')
-  mkdirSync(lib, { recursive: true })
-  const client = join(lib, 'index.js')
-  writeFileSync(client, 'export function apply() {}\n')
-  return { dir, client }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'profile' }))
+  if (!withClient) return { dir }
+  const pkg = join(dir, 'node_modules', '@deepseek-ai', 'dsh-mcp-client')
+  mkdirSync(join(pkg, 'lib'), { recursive: true })
+  writeFileSync(
+    join(pkg, 'package.json'),
+    JSON.stringify({
+      name: '@deepseek-ai/dsh-mcp-client',
+      version: '0.2.2-rc.5',
+      type: 'module',
+      main: 'lib/index.js',
+      exports: './lib/index.js',
+    }),
+  )
+  const entry = join(pkg, 'lib', 'index.js')
+  writeFileSync(entry, 'export function apply() {}\n')
+  return { dir, entry }
 }
 
-function withProfileDir<T>(dir: string | undefined, run: () => T): T {
-  const previous = process.env.DSH_PROFILE_DIR
-  const previousHome = process.env.DSH_HOME
-  const previousProfile = process.env.DSH_PROFILE
-  if (dir === undefined) delete process.env.DSH_PROFILE_DIR
-  else process.env.DSH_PROFILE_DIR = dir
-  delete process.env.DSH_HOME
-  delete process.env.DSH_PROFILE
-  try {
-    return run()
-  } finally {
-    if (previous === undefined) delete process.env.DSH_PROFILE_DIR
-    else process.env.DSH_PROFILE_DIR = previous
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    if (previousProfile === undefined) delete process.env.DSH_PROFILE
-    else process.env.DSH_PROFILE = previousProfile
-  }
+const tick = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms))
+
+async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate() && Date.now() < deadline) await tick(20)
 }
 
 describe('countServerTools', () => {
@@ -80,25 +78,42 @@ describe('countServerTools', () => {
 })
 
 describe('resolveClientPath', () => {
-  it('uses an explicit path first', () => {
-    expect(resolveClientPath({ ...baseConfig, mcpClientPath: 'D:/custom/index.js' })).toBe(
-      'D:/custom/index.js',
-    )
-  })
-
-  it('resolves the client under DSH_PROFILE_DIR', () => {
-    const profile = makeProfile()
+  it('resolves the client through the profile node_modules', () => {
+    const profile = makeProfile(true)
     try {
-      expect(withProfileDir(profile.dir, () => resolveClientPath(baseConfig))).toBe(profile.client)
+      const resolved = resolveClientPath({
+        env: { DSH_PROFILE_DIR: profile.dir },
+        argv: ['node'],
+      })
+      expect(resolved).toBe(profile.entry)
     } finally {
       rmSync(profile.dir, { recursive: true, force: true })
     }
   })
 
-  it('returns undefined when no candidate exists for an explicit missing path', () => {
-    expect(resolveClientPath({ ...baseConfig, mcpClientPath: 'D:/missing/index.js' })).toBe(
-      'D:/missing/index.js',
-    )
+  it('falls back to the installation beside the launched script', () => {
+    const profile = makeProfile(true)
+    try {
+      const script = join(profile.dir, 'bin.js')
+      writeFileSync(script, '')
+      const resolved = resolveClientPath({ env: {}, argv: ['node', script] })
+      expect(resolved).toBe(profile.entry)
+    } finally {
+      rmSync(profile.dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns undefined when neither profile nor installation provides the client', () => {
+    const profile = makeProfile(false)
+    try {
+      const script = join(profile.dir, 'bin.js')
+      writeFileSync(script, '')
+      expect(
+        resolveClientPath({ env: { DSH_PROFILE_DIR: profile.dir }, argv: ['node', script] }),
+      ).toBeUndefined()
+    } finally {
+      rmSync(profile.dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -111,26 +126,25 @@ describe('mountMcpClient', () => {
 
   it('fails cleanly when the client package is missing', () => {
     const state: MountState = { status: 'idle' }
-    mountMcpClient(
-      ctxWith({ plugin: () => undefined }),
-      { ...baseConfig, mcpClientPath: 'D:/definitely-missing/index.js' },
-      state,
-    )
+    mountMcpClient(ctxWith({ plugin: () => undefined }), baseConfig, state, () => undefined)
     expect(state.status).toBe('failed')
     expect(state.error).toContain('MCP client not found')
   })
 
-  it('reports a host without ctx.plugin as failed', () => {
+  it('mounts through ctx.plugin and disposes on unmount', async () => {
     const state: MountState = { status: 'idle' }
-    const profile = makeProfile()
+    const dispose = () => {}
+    const plugin = (): { dispose: () => void } => ({ dispose })
+    const profile = makeProfile(true)
     try {
-      withProfileDir(profile.dir, () => {
-        mountMcpClient(ctxWith({}), baseConfig, state)
-      })
+      mountMcpClient(ctxWith({ plugin }), baseConfig, state, () => profile.entry)
+      await waitFor(() => state.status !== 'mounting', 2000)
+      expect(state.status).toBe('mounted')
+      expect(state.dispose).toBeTypeOf('function')
+      unmountMcpClient(state)
+      expect(state.status).toBe('idle')
     } finally {
       rmSync(profile.dir, { recursive: true, force: true })
     }
-    expect(state.status).toBe('failed')
-    expect(state.error).toContain('ctx.plugin')
   })
 })

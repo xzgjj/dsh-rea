@@ -9,7 +9,6 @@ import type { TargetKind } from './contract.js'
 import { ERROR_CODES, ReaError } from './contract.js'
 
 const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/
-const UNC_ABSOLUTE = /^\\\\[^\\]/
 const NUL = '\u0000'
 
 /**
@@ -24,8 +23,11 @@ export function validateTargetInput(raw: unknown): { ok: true; path: string } | 
   const value = raw.trim()
   if (value === '') return { ok: false, reason: 'target is empty' }
   if (value.includes(NUL)) return { ok: false, reason: 'target contains a NUL byte' }
-  if (!WINDOWS_ABSOLUTE.test(value) && !UNC_ABSOLUTE.test(value)) {
-    return { ok: false, reason: 'target must be an absolute Windows path' }
+  if (!WINDOWS_ABSOLUTE.test(value)) {
+    return {
+      ok: false,
+      reason: 'target must be an absolute drive-letter path (UNC/device paths are not accepted)',
+    }
   }
   return { ok: true, path: value }
 }

@@ -3,15 +3,16 @@ import { describe, expect, it } from 'vitest'
 import { detectTargetKind, providerArgs, validateTargetInput } from './target.js'
 
 describe('validateTargetInput', () => {
-  it('accepts drive-letter and UNC absolute paths', () => {
+  it('accepts drive-letter absolute paths', () => {
     expect(validateTargetInput('D:\\rea-engines\\ghidra.exe')).toEqual({
       ok: true,
       path: 'D:\\rea-engines\\ghidra.exe',
     })
-    expect(validateTargetInput('\\\\server\\share\\x.dll')).toEqual({
-      ok: true,
-      path: '\\\\server\\share\\x.dll',
-    })
+  })
+
+  it('rejects UNC and device paths', () => {
+    expect(validateTargetInput('\\\\server\\share\\x.dll')).toMatchObject({ ok: false })
+    expect(validateTargetInput('\\\\?\\D:\\x.exe')).toMatchObject({ ok: false })
   })
 
   it('trims surrounding whitespace', () => {

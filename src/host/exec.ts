@@ -4,7 +4,8 @@
  * The child gets a minimal environment plus the configured Ghidra and JDK
  * locations; nothing is written to the user or machine environment. On
  * timeout or cancellation the whole process tree is terminated with
- * `taskkill /T`.
+ * `taskkill /T`, with `child.kill()` as a fallback, and the slot is released
+ * only after the child reports `close` (or a bounded grace expires).
  */
 
 import { spawn } from 'node:child_process'
@@ -14,7 +15,7 @@ import { parseReaOutput } from '../shared/result.js'
 import type { AnalysisRequest } from '../shared/commands.js'
 import type { ReaConfig } from './config.js'
 import type { JobOutcome } from './jobs.js'
-import { buildReaCommandArgs } from './rea-adapter.js'
+import { acceptExitCode, buildReaCommandArgs } from './rea-adapter.js'
 
 /** Bounds and cancellation for one child run. */
 export interface ExecOptions {
@@ -30,6 +31,8 @@ interface ProcessOutcome {
   stderr: string
   timedOut: boolean
   canceled: boolean
+  spawnFailed: boolean
+  truncated: boolean
 }
 
 const ENV_KEYS = [
@@ -44,6 +47,12 @@ const ENV_KEYS = [
   'LOCALAPPDATA',
   'ComSpec',
 ] as const
+
+/** Cap retained stderr so a verbose failure cannot fill job history. */
+const STDERR_TAIL_BYTES = 4_096
+
+/** How long a killed tree may take to report `close` before the slot frees. */
+const KILL_GRACE_MS = 5_000
 
 /**
  * Build the child environment.
@@ -84,16 +93,18 @@ export async function runReaJob(
     options,
   )
 
+  if (outcome.spawnFailed) {
+    throw new ReaError(ERROR_CODES.SPAWN_FAILED, `cannot start the REA runtime: ${outcome.stderr}`, {
+      nodeExecutable: config.nodeExecutable,
+    })
+  }
   if (outcome.timedOut) {
     throw new ReaError(ERROR_CODES.TIMEOUT, `analysis exceeded ${options.timeoutMs} ms`)
   }
   if (outcome.canceled) {
     throw new ReaError(ERROR_CODES.CANCELED, 'analysis canceled')
   }
-  // `rea doctor` exits 1 when the environment is not fully healthy; that JSON
-  // report is the answer, not a command failure.
-  const acceptedExit = outcome.code === 0 || (request.kind === 'doctor' && outcome.code === 1)
-  if (!acceptedExit) {
+  if (!acceptExitCode(request.kind, outcome.code)) {
     throw new ReaError(
       ERROR_CODES.PROVIDER_ERROR,
       outcome.stderr.trim() || `REA exited with code ${outcome.code ?? 'unknown'}`,
@@ -104,7 +115,7 @@ export async function runReaJob(
   const parsed = parseReaOutput(outcome.stdout)
   const result: JobResult = {
     text: parsed.text,
-    truncated: false,
+    truncated: outcome.truncated,
     ...(parsed.provider === undefined ? {} : { provider: parsed.provider }),
   }
   return { result, exitCode: outcome.code }
@@ -120,8 +131,13 @@ function runProcess(
     let settled = false
     let stdout = ''
     let stderr = ''
+    let stdoutBytes = 0
+    let stderrBytes = 0
     let timedOut = false
     let canceled = false
+    let spawnFailed = false
+    let truncated = false
+    let killFallback: ReturnType<typeof setTimeout> | undefined
 
     const child = spawn(executable, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
 
@@ -129,45 +145,87 @@ function runProcess(
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve({ code, stdout, stderr, timedOut, canceled })
+      if (killFallback !== undefined) clearTimeout(killFallback)
+      options.signal.removeEventListener('abort', onAbort)
+      resolve({
+        code,
+        stdout,
+        stderr: stderr.slice(-STDERR_TAIL_BYTES),
+        timedOut,
+        canceled,
+        spawnFailed,
+        truncated,
+      })
     }
 
     const killTree = (): void => {
-      if (child.pid === undefined) return
-      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-        windowsHide: true,
-        stdio: 'ignore',
-      })
-      killer.unref()
+      if (settled || child.pid === undefined || child.exitCode !== null) return
+      try {
+        const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        })
+        killer.on('error', () => {
+          try {
+            child.kill()
+          } catch {
+            /* already gone */
+          }
+        })
+        killer.on('close', (code: number | null) => {
+          if (code !== 0) {
+            try {
+              child.kill()
+            } catch {
+              /* already gone */
+            }
+          }
+        })
+      } catch {
+        try {
+          child.kill()
+        } catch {
+          /* already gone */
+        }
+      }
+      // A tree that never reports close must not hold the job slot forever.
+      killFallback = setTimeout(() => settle(null), KILL_GRACE_MS)
+      killFallback.unref?.()
     }
 
     const timer = setTimeout(() => {
       timedOut = true
       killTree()
-      settle(null)
     }, options.timeoutMs)
     timer.unref?.()
 
     const onAbort = (): void => {
       canceled = true
       killTree()
-      settle(null)
     }
     options.signal.addEventListener('abort', onAbort, { once: true })
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdout.length < options.maxOutputBytes) stdout += chunk.toString('utf8')
+      stdoutBytes += chunk.length
+      if (stdoutBytes <= options.maxOutputBytes) {
+        stdout += chunk.toString('utf8')
+      } else {
+        truncated = true
+      }
     })
     child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderr.length < options.maxOutputBytes) stderr += chunk.toString('utf8')
+      stderrBytes += chunk.length
+      const text = chunk.toString('utf8')
+      if (stderrBytes <= STDERR_TAIL_BYTES * 4) stderr += text
+      else if (stderr.length < STDERR_TAIL_BYTES) stderr += text
+      else stderr = (stderr + text).slice(-STDERR_TAIL_BYTES)
     })
     child.on('error', (error: Error) => {
-      timedOut = false
-      stderr += error.message
+      spawnFailed = true
+      stderr = error.message
       settle(null)
     })
     child.on('close', (code: number | null) => {
-      options.signal.removeEventListener('abort', onAbort)
       settle(code)
     })
   })

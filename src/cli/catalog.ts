@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import { ERROR_CODES, ReaError } from '../shared/contract.js'
 import type { ReaConfig } from '../host/config.js'
 import { childEnvironment } from '../host/exec.js'
+import { MCP_PROTOCOL_VERSION, REA_MCP_SUBCOMMAND } from '../host/rea-adapter.js'
 
 /** One tool advertised by the REA MCP server. */
 export interface McpToolInfo {
@@ -38,7 +39,7 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
     let settled = false
     const pending = new Map<number, (message: RpcMessage) => void>()
 
-    const child = spawn(config.nodeExecutable, [config.reaScript, 'mcp'], {
+    const child = spawn(config.nodeExecutable, [config.reaScript, REA_MCP_SUBCOMMAND], {
       env: childEnvironment(config),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -53,7 +54,17 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
       } catch {
         /* already closed */
       }
-      child.kill()
+      if (child.pid !== undefined) {
+        try {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+          })
+          killer.on('error', () => child.kill())
+        } catch {
+          child.kill()
+        }
+      }
       if (error !== undefined) reject(error)
       else resolve(tools ?? [])
     }
@@ -102,6 +113,7 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
     })
 
     child.stdout?.on('data', (chunk: Buffer) => {
+      if (buffer.length > 4 << 20) return
       buffer += chunk.toString('utf8')
       let newline = buffer.indexOf('\n')
       while (newline >= 0) {
@@ -122,7 +134,7 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
     void (async () => {
       try {
         const initialized = await request(1, 'initialize', {
-          protocolVersion: '2024-11-05',
+          protocolVersion: MCP_PROTOCOL_VERSION,
           capabilities: {},
           clientInfo: { name: 'dsh-rea', version: '0.1.0' },
         })

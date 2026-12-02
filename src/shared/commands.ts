@@ -23,6 +23,19 @@ const SELECTOR_KINDS: ReadonlySet<JobKind> = new Set<JobKind>([
   'instructions',
 ])
 
+/** Selector characters REA accepts; a leading dash would be read as a flag. */
+const SELECTOR_PATTERN = /^[A-Za-z0-9_.@$:+*?[\]<>~-]{1,200}$/
+
+/**
+ * Validate a user-supplied selector (function name, address, or search text).
+ *
+ * @param selector - candidate selector.
+ * @returns true when it is safe to pass as one positional argument.
+ */
+export function isValidSelector(selector: string): boolean {
+  return !selector.startsWith('-') && SELECTOR_PATTERN.test(selector)
+}
+
 /**
  * Translate a job request into REA CLI arguments (excluding the Node
  * executable and the REA script itself).
@@ -43,6 +56,12 @@ export function buildReaArgs(request: AnalysisRequest): string[] {
   const selector = request.selector?.trim()
   if (SELECTOR_KINDS.has(kind) && (selector === undefined || selector === '')) {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, `selector is required for ${kind}`)
+  }
+  if (selector !== undefined && !isValidSelector(selector)) {
+    throw new ReaError(
+      ERROR_CODES.INVALID_REQUEST,
+      'selector contains unsupported characters or starts with "-"',
+    )
   }
 
   const provider = providerArgs(request.provider)
