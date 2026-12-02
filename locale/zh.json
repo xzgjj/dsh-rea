@@ -62,7 +62,8 @@
     },
     "intentPlaceholder": "用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。",
     "intentHint": "开始后会自动从这段话里识别目标路径，并给出建议操作。",
-    "selectorRequired": "这个操作需要函数名或地址。"
+    "selectorRequired": "这个操作需要函数名或地址。",
+    "targetRequired": "需要目标路径。"
   },
   "catalog": {
     "title": "工具目录",
@@ -86,5 +87,26 @@
     "jobs": "最近任务",
     "engines": "引擎与运行时",
     "catalog": "工具目录"
+  },
+  "chat": {
+    "title": "对话",
+    "hint": "直接说你想查什么，模型会自动识别目标与操作。",
+    "thinking": "正在理解目标…",
+    "empty": "直接说你要查什么，例如“反编译 D:\\samples\\app.exe，找授权校验”。",
+    "example1": "反编译 D:\\samples\\app.exe，找授权校验",
+    "example2": "看它的网络通信和加密",
+    "example3": "搜索字符串 flag{",
+    "you": "你",
+    "assistant": "助手",
+    "send": "发送",
+    "keys": "Enter 发送 · Shift+Enter 换行",
+    "noReply": "（没有回复）",
+    "error": "模型调用失败：{message}",
+    "placeholder": "继续问，例如“这个函数从哪里被调用？”"
+  },
+  "notes": {
+    "title": "模型注释",
+    "hint": "根据最近一次结果生成",
+    "empty": "先跑一个任务，注释会显示在这里。"
   }
 }

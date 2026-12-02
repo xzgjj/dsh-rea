@@ -32,6 +32,7 @@
 | GET | `/rea/api/status` | 状态快照（含 contractVersion、adapters、runtime、mcp、jobs） | 200 | — |
 | POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
 | GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
+| POST | `/rea/api/chat` | 模型对话/注释（`mode: chat\|annotate`） | 200 | 400 / 502 / 503 |
 | GET | `/rea/api/jobs` | 最近任务列表（新→旧） | 200 | — |
 | POST | `/rea/api/jobs` | 创建任务 `{kind,target?,selector?,provider?}` | 202 | 400 / 404 / 429 / 503 |
 | GET | `/rea/api/jobs/:id` | 查询任务 | 200 | 404 |
@@ -39,7 +40,8 @@
 
 状态码：`INVALID_REQUEST/INVALID_TARGET/TARGET_NOT_FILE` 400，`TARGET_NOT_FOUND/JOB_NOT_FOUND/NOT_FOUND` 404，
 `METHOD_NOT_ALLOWED` 405，`JOB_LIMIT` 429，`REA_NOT_INSTALLED/NODE_INCOMPATIBLE/ENGINE_MISSING` 503，
-`SPAWN_FAILED` 502，`TIMEOUT` 504，`CANCELED` 409，`PAYLOAD_TOO_LARGE` 413，`PROVIDER_ERROR/INTERNAL` 500。
+`SPAWN_FAILED` 502，`MODEL_ERROR` 502，`TIMEOUT` 504，`CANCELED` 409，`PAYLOAD_TOO_LARGE` 413，
+`NO_MODEL` 503，`PROVIDER_ERROR/INTERNAL` 500。
 
 任务种类：`doctor | analyze | function | decompile | search | instructions`。
 - `doctor` 不需要 target；其余需要绝对盘符路径（UNC/设备路径拒绝）。

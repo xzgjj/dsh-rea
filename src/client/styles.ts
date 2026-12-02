@@ -142,4 +142,50 @@ export const WORKBENCH_CSS = `
 .drea-intent-input:focus { border-color: var(--dsw-alias-brand-primary); }
 .drea-intent-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .drea-intent-actions .drea-hint { margin: 0; }
+.drea-chat-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 980px) { .drea-chat-layout { grid-template-columns: 1fr; } }
+.drea-chat-main { min-width: 0; }
+.drea-chat-tools { display: grid; grid-template-columns: minmax(0, 2fr) 130px auto 110px auto; gap: 8px; align-items: center; }
+.drea-chat-log {
+  margin-top: 14px;
+  min-height: 220px;
+  max-height: 56vh;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--dsw-alias-bg-base);
+}
+.drea-messages { display: flex; flex-direction: column; gap: 12px; }
+.drea-msg { display: flex; flex-direction: column; gap: 4px; }
+.drea-msg-role { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.drea-msg-text { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.6; }
+.drea-msg.is-user .drea-msg-text {
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  padding: 8px 12px;
+  align-self: flex-start;
+  max-width: 88%;
+}
+.drea-chat-empty { display: flex; flex-direction: column; gap: 10px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.drea-examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.drea-chip {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.drea-chip:hover { background: var(--dsw-alias-bg-layer-2); }
+.drea-task { margin-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 12px; }
+.drea-task-head { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.drea-task-title { font-weight: 600; }
+.drea-composer { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.drea-composer-input { min-height: 64px; resize: vertical; }
+.drea-composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.drea-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.55; }
 `

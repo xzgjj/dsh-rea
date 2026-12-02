@@ -111,6 +111,45 @@ export interface McpInfo {
   error?: string
 }
 
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  text: string
+  at?: number
+}
+
+/** One executable step the model proposes. */
+export interface PlanOp {
+  kind: JobKind
+  target?: string
+  selector?: string
+  provider?: string
+}
+
+/** Compact view of the previous job handed back to the model. */
+export interface JobResultSummary {
+  kind: JobKind
+  target?: string
+  state: JobState
+  text?: string
+  durationMs?: number
+}
+
+export interface ChatRequest {
+  message: string
+  history?: ChatTurn[]
+  lastResult?: JobResultSummary | null
+  /** `annotate` turns a finished result into short notes instead of planning. */
+  mode?: 'chat' | 'annotate'
+  resultText?: string
+}
+
+export interface ChatResponse {
+  reply: string
+  model?: string
+  ops: PlanOp[]
+  notes?: string[]
+}
+
 /** `GET /rea/api/status` payload. */
 export interface StatusSnapshot {
   ok: boolean
@@ -162,6 +201,8 @@ export const ERROR_CODES = {
   METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
   FORBIDDEN: 'FORBIDDEN',
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  NO_MODEL: 'NO_MODEL',
+  MODEL_ERROR: 'MODEL_ERROR',
   TIMEOUT: 'TIMEOUT',
   CANCELED: 'CANCELED',
   SPAWN_FAILED: 'SPAWN_FAILED',

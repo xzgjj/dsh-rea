@@ -5,7 +5,7 @@
  * server. Failures are thrown as {@link ApiError} with the Host's error code.
  */
 
-import type { CatalogView, JobRequest, JobView, StatusSnapshot } from '../shared/contract.js'
+import type { CatalogView, ChatRequest, ChatResponse, JobRequest, JobView, StatusSnapshot } from '../shared/contract.js'
 
 /** Fetch-compatible function. */
 export type FetchLike = (
@@ -77,6 +77,11 @@ export function getStatus(fetchImpl: FetchLike, force = false): Promise<StatusSn
 /** Read the tool catalog. */
 export function getCatalog(fetchImpl: FetchLike): Promise<CatalogView> {
   return call<CatalogView>(fetchImpl, '/rea/api/catalog')
+}
+
+/** One model turn: planning chat or result annotation. */
+export function chat(fetchImpl: FetchLike, request: ChatRequest): Promise<ChatResponse> {
+  return call<ChatResponse>(fetchImpl, '/rea/api/chat', { method: 'POST', body: request })
 }
 
 /** Start an analysis job. */

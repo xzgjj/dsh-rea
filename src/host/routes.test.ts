@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+﻿import { describe, expect, it, vi } from 'vitest'
 
 import { ERROR_CODES, ReaError, type CatalogView, type RuntimeInfo } from '../shared/contract.js'
 import { handleApi, type RouteDeps } from './routes.js'
@@ -45,6 +45,7 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
     restart: vi.fn(async () => {}),
     catalog: () => catalog,
     targetInfo: async path => ({ path, exists: true, isDirectory: false, sizeBytes: 10, kind: 'binary' }),
+    chat: vi.fn(async () => ({ reply: 'ok', ops: [] })),
     maxJobs: 2,
     ...overrides,
   }
@@ -218,3 +219,4 @@ describe('handleApi', () => {
     expect(response.status).toBe(429)
   })
 })
+

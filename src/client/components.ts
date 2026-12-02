@@ -20,6 +20,7 @@ import {
 } from '../shared/contract.js'
 import {
   ApiError,
+  chat,
   cancelJob,
   getCatalog,
   getStatus,
@@ -30,7 +31,6 @@ import {
   waitForJob,
   type FetchLike,
 } from './api.js'
-import { parseIntent } from './intent.js'
 import { CONTRACT_VERSION } from '../shared/contract.js'
 import { toolSummary } from './tool-locale.js'
 
@@ -211,7 +211,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   function Analyzer(): ReactElement {
-    const [intent, setIntent] = React.useState('')
+    const [messages, setMessages] = React.useState<Array<{ role: 'user' | 'assistant'; text: string }>>([])
+    const [input, setInput] = React.useState('')
+    const [sending, setSending] = React.useState(false)
+    const [notes, setNotes] = React.useState<string[]>([])
     const [target, setTarget] = React.useState('')
     const [kind, setKind] = React.useState<JobKind>('analyze')
     const [selector, setSelector] = React.useState('')
@@ -221,50 +224,36 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [error, setError] = React.useState<string | null>(null)
     const abortRef = React.useRef<AbortController | null>(null)
 
-    const needsTarget = kind !== 'doctor'
-    const needsSelector = SELECTOR_KINDS.has(kind)
-    const canRun =
-      !busy &&
-      (!needsTarget || target.trim() !== '') &&
-      (!needsSelector || selector.trim() !== '')
-
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
+    const needsSelector = SELECTOR_KINDS.has(kind)
 
-    async function run(): Promise<void> {
-      // The task starts first; the target/operation are filled from the intent
-      // when they are still empty, so the user does not have to press a
-      // separate "recognize" button.
-      let nextTarget = target
-      let nextKind = kind
-      if (intent.trim() !== '') {
-        const draft = parseIntent(intent)
-        if (nextTarget.trim() === '' && draft.target !== undefined) {
-          nextTarget = draft.target
-          setTarget(draft.target)
-        }
-        if (draft.kind !== undefined && nextTarget.trim() !== '') nextKind = draft.kind
+    async function annotate(text: string): Promise<void> {
+      try {
+        const response = await chat(deps.fetchImpl, {
+          mode: 'annotate',
+          message: 'annotate',
+          resultText: text,
+        })
+        setNotes(response.notes ?? [])
+      } catch {
+        setNotes([])
       }
-      if (nextKind !== kind) {
-        setKind(nextKind)
-        if (SELECTOR_KINDS.has(nextKind) && selector.trim() === '') {
-          setError(tr('analyze.selectorRequired'))
-          return
-        }
-      }
+    }
+
+    async function runJob(request: JobRequest): Promise<void> {
       const controller = new AbortController()
       abortRef.current = controller
       setBusy(true)
       setError(null)
       setJob(null)
-      const request: JobRequest = { kind: nextKind }
-      if (nextKind !== 'doctor') request.target = nextTarget.trim()
-      if (SELECTOR_KINDS.has(nextKind)) request.selector = selector.trim()
-      if (provider.trim() !== '') request.provider = provider.trim()
       try {
         const created = await startJob(deps.fetchImpl, request)
         setJob(created)
         const finished = await waitForJob(deps.fetchImpl, created.id, { signal: controller.signal })
         setJob(finished)
+        if (finished.result !== undefined && finished.result.text !== '') {
+          void annotate(finished.result.text)
+        }
       } catch (caught) {
         if (!(caught instanceof ApiError && caught.code === 'CANCELED')) {
           setError(tr('errors.requestFailed', { message: messageOf(caught) }))
@@ -275,133 +264,275 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       }
     }
 
-    function cancel(): void {
-      const current = job
+    function requestFromFields(): JobRequest | null {
+      const trimmed = target.trim()
+      if (kind !== 'doctor' && trimmed === '') {
+        setError(tr('analyze.targetRequired'))
+        return null
+      }
+      if (needsSelector && selector.trim() === '') {
+        setError(tr('analyze.selectorRequired'))
+        return null
+      }
+      const request: JobRequest = { kind }
+      if (kind !== 'doctor') request.target = trimmed
+      if (needsSelector) request.selector = selector.trim()
+      if (provider.trim() !== '') request.provider = provider.trim()
+      return request
+    }
+
+    async function send(): Promise<void> {
+      const text = input.trim()
+      if (text === '' || sending || busy) return
+      setInput('')
+      setSending(true)
+      setError(null)
+      setMessages(previous => [...previous, { role: 'user', text }])
+      try {
+        const history = messages.slice(-12)
+        const previousResult =
+          job === null
+            ? null
+            : {
+                kind: job.kind,
+                state: job.state,
+                ...(job.result?.text === undefined ? {} : { text: job.result.text }),
+                ...(job.durationMs === undefined ? {} : { durationMs: job.durationMs }),
+              }
+        const response = await chat(deps.fetchImpl, {
+          message: text,
+          history,
+          lastResult: previousResult,
+        })
+        setMessages(previous => [
+          ...previous,
+          { role: 'assistant', text: response.reply === '' ? tr('chat.noReply') : response.reply },
+        ])
+        const op = response.ops[0]
+        if (op !== undefined) {
+          const nextTarget = op.target ?? target
+          setKind(op.kind)
+          setTarget(nextTarget)
+          if (op.selector !== undefined) setSelector(op.selector)
+          if (op.provider !== undefined) setProvider(op.provider)
+          const request: JobRequest = { kind: op.kind }
+          if (op.kind !== 'doctor') request.target = nextTarget
+          if (SELECTOR_KINDS.has(op.kind) && (op.selector ?? selector).trim() !== '') {
+            request.selector = op.selector ?? selector
+          }
+          const nextProvider = op.provider ?? provider
+          if (nextProvider.trim() !== '') request.provider = nextProvider.trim()
+          await runJob(request)
+        }
+      } catch (caught) {
+        setMessages(previous => [
+          ...previous,
+          {
+            role: 'assistant',
+            text: tr('chat.error', { message: messageOf(caught) }),
+          },
+        ])
+      } finally {
+        setSending(false)
+      }
+    }
+
+    function stop(): void {
       abortRef.current?.abort()
+      const current = job
       if (current !== null && !isFinished(current)) {
         void cancelJob(deps.fetchImpl, current.id)
           .then(done => setJob(done))
           .catch(() => {})
       }
+      setSending(false)
     }
 
     const result = job?.result
+    const active = busy || sending
     return h(
-      Card,
-      {
-        title: tr('analyze.title'),
-        hint: tr('analyze.operation'),
-        actions: busy
-          ? h(
-              'button',
-              { type: 'button', className: 'drea-btn', onClick: cancel },
-              tr('analyze.cancel'),
-            )
-          : h(
+      'div',
+      { className: 'drea-chat-layout' },
+      h(
+        'div',
+        { className: 'drea-chat-main' },
+        h(
+          Card,
+          {
+            title: tr('chat.title'),
+            hint: tr('chat.hint'),
+            actions: h(
+              'span',
+              { className: 'drea-hint' },
+              sending ? tr('chat.thinking') : busy ? tr('analyze.running') : '',
+            ),
+          },
+          h(
+            'div',
+            { className: 'drea-toolbar drea-chat-tools' },
+            h('input', {
+              className: 'drea-input',
+              value: target,
+              placeholder: tr('analyze.targetPlaceholder'),
+              onChange: (event: { target: { value: string } }) => setTarget(event.target.value),
+            }),
+            h(
+              'select',
+              {
+                className: 'drea-select',
+                value: kind,
+                onChange: (event: { target: { value: string } }) => setKind(event.target.value as JobKind),
+              },
+              ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
+            ),
+            needsSelector
+              ? h('input', {
+                  className: 'drea-input',
+                  value: selector,
+                  placeholder: tr('analyze.selectorPlaceholder'),
+                  onChange: (event: { target: { value: string } }) => setSelector(event.target.value),
+                })
+              : null,
+            h('input', {
+              className: 'drea-input',
+              value: provider,
+              placeholder: 'ghidra',
+              onChange: (event: { target: { value: string } }) => setProvider(event.target.value),
+              style: { maxWidth: 110 },
+            }),
+            h(
               'button',
               {
                 type: 'button',
                 className: 'drea-btn drea-btn-primary',
-                onClick: () => void run(),
-                disabled: !canRun,
+                onClick: () => {
+                  const request = requestFromFields()
+                  if (request !== null) void runJob(request)
+                },
+                disabled: busy,
               },
               tr('analyze.run'),
             ),
-      },
-      h(
-        'div',
-        { className: 'drea-intent' },
-        h('textarea', {
-          className: 'drea-intent-input',
-          value: intent,
-          placeholder: tr('analyze.intentPlaceholder'),
-          rows: 3,
-          onChange: (event: { target: { value: string } }) => setIntent(event.target.value),
-        }),
-        h('p', { className: 'drea-hint' }, tr('analyze.intentHint')),
-      ),
-      h(
-        'div',
-        { className: 'drea-form' },
-        h(
-          'label',
-          { className: 'drea-field' },
-          h('span', { className: 'drea-label' }, tr('analyze.target')),
-          h('input', {
-            className: 'drea-input',
-            value: target,
-            placeholder: tr('analyze.targetPlaceholder'),
-            onChange: (event: { target: { value: string } }) => setTarget(event.target.value),
-          }),
-        ),
-        h(
-          'label',
-          { className: 'drea-field' },
-          h('span', { className: 'drea-label' }, tr('analyze.operation')),
-          h(
-            'select',
-            {
-              className: 'drea-select',
-              value: kind,
-              onChange: (event: { target: { value: string } }) => setKind(event.target.value as JobKind),
-            },
-            ...JOB_KINDS.map(value => h('option', { key: value, value }, kindLabel(value))),
           ),
-        ),
-        h(
-          'label',
-          { className: 'drea-field' },
-          h('span', { className: 'drea-label' }, tr('analyze.selector')),
-          h('input', {
-            className: 'drea-input',
-            value: selector,
-            placeholder: tr('analyze.selectorPlaceholder'),
-            onChange: (event: { target: { value: string } }) => setSelector(event.target.value),
-          }),
-        ),
-        h(
-          'label',
-          { className: 'drea-field' },
-          h('span', { className: 'drea-label' }, tr('analyze.provider')),
-          h('input', {
-            className: 'drea-input',
-            value: provider,
-            placeholder: 'ghidra',
-            onChange: (event: { target: { value: string } }) => setProvider(event.target.value),
-          }),
-        ),
-      ),
-      error === null ? null : h('p', { className: 'drea-error' }, error),
-      job === null
-        ? h('p', { className: 'drea-empty' }, tr('analyze.empty'))
-        : h(
+          h(
             'div',
-            null,
+            { className: 'drea-chat-log' },
+            messages.length === 0
+              ? h(
+                  'div',
+                  { className: 'drea-chat-empty' },
+                  h('p', null, tr('chat.empty')),
+                  h(
+                    'div',
+                    { className: 'drea-examples' },
+                    ...chatExamples(tr).map(example =>
+                      h(
+                        'button',
+                        {
+                          key: example,
+                          type: 'button',
+                          className: 'drea-chip',
+                          onClick: () => setInput(example),
+                        },
+                        example,
+                      ),
+                    ),
+                  ),
+                )
+              : h(
+                  'div',
+                  { className: 'drea-messages' },
+                  ...messages.map((message, index) =>
+                    h(
+                      'div',
+                      {
+                        key: `${index}-${message.role}`,
+                        className: message.role === 'user' ? 'drea-msg is-user' : 'drea-msg is-assistant',
+                      },
+                      h('div', { className: 'drea-msg-role' }, message.role === 'user' ? tr('chat.you') : tr('chat.assistant')),
+                      h('div', { className: 'drea-msg-text' }, message.text),
+                    ),
+                  ),
+                ),
+          ),
+          job === null
+            ? null
+            : h(
+                'div',
+                { className: 'drea-task' },
+                h(
+                  'div',
+                  { className: 'drea-task-head' },
+                  h('span', { className: `drea-dot ${job.state === 'succeeded' ? 'ok' : job.state === 'failed' ? 'err' : 'warn'}` }),
+                  h('span', { className: 'drea-task-title' }, `${job.kind} · ${tr(`analyze.states.${job.state}`)}`),
+                  job.durationMs === undefined
+                    ? null
+                    : h('span', { className: 'drea-hint' }, tr('analyze.duration', { duration: formatDuration(job.durationMs) })),
+                  !isFinished(job)
+                    ? h('button', { type: 'button', className: 'drea-btn', onClick: stop }, tr('analyze.cancel'))
+                    : null,
+                ),
+                job.error !== undefined
+                  ? h('p', { className: 'drea-error' }, `${job.error.code}: ${job.error.message}`)
+                  : result === undefined
+                    ? h('p', { className: 'drea-empty' }, tr('analyze.running'))
+                    : h('pre', { className: 'drea-pre' }, result.text === '' ? tr('analyze.empty') : result.text),
+                result?.truncated === true
+                  ? h('p', { className: 'drea-hint' }, tr('analyze.truncated', { chars: result.text.length }))
+                  : null,
+              ),
+          error === null ? null : h('p', { className: 'drea-error' }, error),
+          h(
+            'div',
+            { className: 'drea-composer' },
+            h('textarea', {
+              className: 'drea-input drea-composer-input',
+              value: input,
+              rows: 2,
+              placeholder: tr('chat.placeholder'),
+              onChange: (event: { target: { value: string } }) => setInput(event.target.value),
+              onKeyDown: (event: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  void send()
+                }
+              },
+            }),
             h(
               'div',
-              { className: 'drea-meta' },
-              h('span', null, kindLabel(job.kind)),
-              h('span', null, tr(`analyze.states.${job.state}`)),
-              job.durationMs === undefined
-                ? null
-                : h('span', null, tr('analyze.duration', { duration: formatDuration(job.durationMs) })),
-              result?.provider === undefined ? null : h('span', null, result.provider),
+              { className: 'drea-composer-actions' },
+              h('span', { className: 'drea-hint' }, tr('chat.keys')),
+              active
+                ? h('button', { type: 'button', className: 'drea-btn', onClick: stop }, tr('analyze.cancel'))
+                : h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'drea-btn drea-btn-primary',
+                      onClick: () => void send(),
+                      disabled: input.trim() === '',
+                    },
+                    tr('chat.send'),
+                  ),
             ),
-            job.state === 'canceled'
-              ? h('p', { className: 'drea-empty' }, tr('analyze.canceled'))
-              : job.error !== undefined
-                ? h('p', { className: 'drea-error' }, `${job.error.code}: ${job.error.message}`)
-                : result !== undefined
-                  ? h('pre', { className: 'drea-pre' }, result.text === '' ? tr('analyze.empty') : result.text)
-                  : h('p', { className: 'drea-empty' }, tr('analyze.running')),
-            result?.truncated === true
-              ? h(
-                  'p',
-                  { className: 'drea-hint' },
-                  tr('analyze.truncated', { chars: result.text.length }),
-                )
-              : null,
           ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'drea-chat-side' },
+        h(
+          Card,
+          { title: tr('notes.title'), hint: tr('notes.hint') },
+          notes.length === 0
+            ? h('p', { className: 'drea-empty' }, tr('notes.empty'))
+            : h(
+                'ul',
+                { className: 'drea-notes' },
+                ...notes.map((note, index) => h('li', { key: `${index}-${note.slice(0, 12)}` }, note)),
+              ),
+        ),
+      ),
     )
   }
 
@@ -630,6 +761,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   return Workbench
 }
 
+function chatExamples(t: (key: string) => string): string[] {
+  return [t('chat.example1'), t('chat.example2'), t('chat.example3')]
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -638,4 +773,6 @@ function messageOf(error: unknown): string {
 export function isFinalState(state: JobView['state']): boolean {
   return DONE_STATES.has(state)
 }
+
+
 

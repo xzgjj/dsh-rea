@@ -24,6 +24,7 @@ import {
 } from '../shared/contract.js'
 import { detectTargetKind } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
+import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
 import { JobManager } from './jobs.js'
 import {
@@ -54,12 +55,18 @@ interface ToolsLike {
   schemas(): ReadonlyArray<{ name: string; description?: string }>
 }
 
+interface DefaultModelLike {
+  currentSelection(): { provider: string; model: string } | null
+}
+
 interface HostContext {
   webServer: {
     register(route: WebRoute): () => void
   }
   get(name: 'mcpManager'): McpManagerLike | undefined
   get(name: 'tools'): ToolsLike | undefined
+  get(name: 'llm'): LlmLike | undefined
+  get(name: 'agentDefaultModel'): DefaultModelLike | undefined
   plugin?(plugin: unknown, config?: unknown): unknown
   effect?(callback: () => () => void): () => void
 }
@@ -137,6 +144,14 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     restart: enqueueRestart,
     catalog: () => readCatalog(ctx, config.mcpServerName),
     targetInfo: inspectTarget,
+    chat: request =>
+      runChat(
+        {
+          llm: ctx.get('llm'),
+          selection: () => ctx.get('agentDefaultModel')?.currentSelection() ?? null,
+        },
+        request,
+      ),
     maxJobs: config.maxJobs,
   }
 

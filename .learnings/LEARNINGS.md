@@ -81,3 +81,13 @@
 - 30s 运行时缓存让“重新检查”名不副实；`GET /status?refresh=1` 强制刷新，restart 在 finally 清缓存。
 
 
+
+## LRN-20261202-014 HMR 重挂失败会让插件"消失"
+
+- 现象：改完 client bundle 构建后，左栏入口消失，必须重启 DSH。
+- 根因：client-hmr 热重载会先 dispose 旧 fiber 再 entry.refresh()；我们的 apply 里
+  ctx.locale.register('dsh-rea', ...) 第二次注册抛 duplicate error → apply 中断 → 入口无人注册。
+  宿主页面不显示错误（HMR 只在 Host logger 里记）。
+- 修复：locale 注册包 try/catch（保留旧词典继续），其余注册照常；实测 rebuild 后入口存活、
+  重新点击页面正常，无需重启 DSH。
+- 复现方法：页面打开时跑 npm run build，看入口是否消失、控制台是否只有 dispose 没有 apply。

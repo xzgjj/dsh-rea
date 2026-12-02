@@ -62,7 +62,8 @@
     },
     "intentPlaceholder": "Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.",
     "intentHint": "After you start, the target and a suggested operation are filled from this text automatically.",
-    "selectorRequired": "This operation needs a function name or address."
+    "selectorRequired": "This operation needs a function name or address.",
+    "targetRequired": "Target path is required."
   },
   "catalog": {
     "title": "Tool catalog",
@@ -86,5 +87,26 @@
     "jobs": "Recent jobs",
     "engines": "Engines & runtime",
     "catalog": "Tools"
+  },
+  "chat": {
+    "title": "Conversation",
+    "hint": "Say what you want to find out; the model picks the target and operation.",
+    "thinking": "Understanding the goal…",
+    "empty": "Ask a question to start, for example “decompile D:\\samples\\app.exe and look for the license check”.",
+    "example1": "Decompile D:\\samples\\app.exe and find the license check",
+    "example2": "Look at its network traffic and encryption",
+    "example3": "Search strings for flag{",
+    "you": "You",
+    "assistant": "Assistant",
+    "send": "Send",
+    "keys": "Enter sends · Shift+Enter newline",
+    "noReply": "(no reply)",
+    "error": "Model call failed: {message}",
+    "placeholder": "Keep asking, e.g. “where is this function called from?”"
+  },
+  "notes": {
+    "title": "Model notes",
+    "hint": "Generated from the last result",
+    "empty": "Run a job first; notes appear here."
   }
 }

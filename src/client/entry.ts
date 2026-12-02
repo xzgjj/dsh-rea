@@ -52,7 +52,13 @@ export function install(loader: ClientLoader, options: ClientInstallOptions = {}
       return {
         inject: ['slots', 'locale'],
         apply(ctx: ClientContext): void {
-          ctx.locale.register(NAMESPACE, { en: EN_FLAT, zh: ZH_FLAT })
+          try {
+            ctx.locale.register(NAMESPACE, { en: EN_FLAT, zh: ZH_FLAT })
+          } catch (error) {
+            // HMR re-applies the same namespace; a duplicate registration must
+            // not take the whole workbench down.
+            // keep going: the previous dictionary stays bound
+          }
           const t = ctx.locale.bind(NAMESPACE)
 
           const documentRef = options.document ?? globalThis.document
@@ -141,3 +147,5 @@ declare global {
 if (typeof window !== 'undefined' && window.__ModuleLoader__ !== undefined) {
   install(window.__ModuleLoader__)
 }
+
+

@@ -13,6 +13,8 @@ import {
   ReaError,
   isJobKind,
   type CatalogView,
+  type ChatRequest,
+  type ChatResponse,
   type JobRequest,
   type McpInfo,
   type RuntimeInfo,
@@ -44,6 +46,7 @@ export interface RouteDeps {
   restart: () => Promise<void>
   catalog: () => CatalogView
   targetInfo: (path: string) => Promise<TargetInfo>
+  chat: (request: ChatRequest) => Promise<ChatResponse>
   maxJobs: number
 }
 
@@ -61,6 +64,8 @@ const HTTP_STATUS: Record<string, number> = {
   METHOD_NOT_ALLOWED: 405,
   FORBIDDEN: 403,
   PAYLOAD_TOO_LARGE: 413,
+  NO_MODEL: 503,
+  MODEL_ERROR: 502,
   TIMEOUT: 504,
   CANCELED: 409,
   SPAWN_FAILED: 502,
@@ -125,6 +130,12 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     await deps.restart()
     return ok({ restarted: true })
+  }
+
+  if (path === '/rea/api/chat') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const chatRequest = parseChatRequest(request.body)
+    return ok(await deps.chat(chatRequest))
   }
 
   if (path === '/rea/api/catalog') {
@@ -206,5 +217,48 @@ function parseJobRequest(body: unknown): JobRequest {
   if (typeof source.target === 'string') request.target = source.target
   if (typeof source.selector === 'string') request.selector = source.selector
   if (typeof source.provider === 'string') request.provider = source.provider
+  return request
+}
+
+function parseChatRequest(body: unknown): ChatRequest {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'request body must be a JSON object')
+  }
+  const source = body as Record<string, unknown>
+  if (typeof source.message !== 'string' || source.message.trim() === '') {
+    throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'message is required')
+  }
+  const request: ChatRequest = { message: source.message.trim().slice(0, 8000) }
+  if (Array.isArray(source.history)) {
+    request.history = source.history
+      .flatMap(item => {
+        if (typeof item !== 'object' || item === null) return []
+        const turn = item as Record<string, unknown>
+        if (turn.role !== 'user' && turn.role !== 'assistant') return []
+        if (typeof turn.text !== 'string') return []
+        return [
+          {
+            role: turn.role as 'user' | 'assistant',
+            text: turn.text.slice(0, 4000),
+            at: typeof turn.at === 'number' ? turn.at : undefined,
+          },
+        ]
+      })
+      .slice(-12)
+  }
+  if (source.mode === 'annotate') request.mode = 'annotate'
+  if (typeof source.resultText === 'string') request.resultText = source.resultText.slice(0, 40_000)
+  if (typeof source.lastResult === 'object' && source.lastResult !== null) {
+    const result = source.lastResult as Record<string, unknown>
+    if (isJobKind(result.kind) && typeof result.state === 'string') {
+      request.lastResult = {
+        kind: result.kind,
+        state: result.state as never,
+        ...(typeof result.target === 'string' ? { target: result.target } : {}),
+        ...(typeof result.text === 'string' ? { text: result.text.slice(0, 8000) } : {}),
+        ...(typeof result.durationMs === 'number' ? { durationMs: result.durationMs } : {}),
+      }
+    }
+  }
   return request
 }
