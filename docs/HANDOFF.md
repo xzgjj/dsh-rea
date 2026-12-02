@@ -31,7 +31,7 @@
 
 | 东西 | 路径 | 说明 |
 |---|---|---|
-| 本插件源码 | `D:\dsh\plugins\dsh-rea` | git 仓库；v5 提交 `02abacd`，v6 提交待落 |
+| 本插件源码 | `D:\dsh\plugins\dsh-rea` | git 仓库；v6 提交 `7204169` |
 | 构建产物 | `D:\dsh\plugins\dsh-rea\lib` | `host/index.js`、`client.js`、`cli.js`；不入库 |
 | 桌面 profile | `C:\Users\72440\.dsh\profiles\desktop` | 受保护区；`node_modules\dsh-rea` 为目录 junction |
 | 桌面 profile patch | `...\profiles\desktop\cordis.patch.yml` | 改前备份；v4 重载备份 `.bak-20261202-pre-v4-reload` |
