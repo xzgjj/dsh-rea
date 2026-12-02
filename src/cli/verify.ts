@@ -177,6 +177,8 @@ async function newestMtime(dir: string): Promise<{ file: string; mtime: number }
       if (child !== undefined && (newest === undefined || child.mtime > newest.mtime)) newest = child
       continue
     }
+    // Test files are source-only and do not affect the shipped bundle.
+    if (entry.name.endsWith('.test.ts')) continue
     const mtime = await mtimeOf(path)
     if (newest === undefined || mtime > newest.mtime) newest = { file: path, mtime }
   }

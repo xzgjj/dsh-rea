@@ -80,6 +80,17 @@ describe('verifyBundle', () => {
     expect(checks.find(check => check.name === 'lib is fresh')?.ok).toBe(false)
   })
 
+  it('ignores newer test files when checking build freshness', async () => {
+    const root = makeBundle()
+    mkdirSync(join(root, 'src'), { recursive: true })
+    writeFileSync(join(root, 'src/a.ts'), 'export {}')
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(join(root, 'src/a.ts'), past, past)
+    writeFileSync(join(root, 'src/a.test.ts'), 'test')
+    const checks = await verifyBundle(root, true)
+    expect(checks.find(check => check.name === 'lib is fresh')?.ok).toBe(true)
+  })
+
   it('fails when the locale dictionaries have different keys', async () => {
     const root = makeBundle()
     writeFileSync(
