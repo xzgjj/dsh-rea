@@ -18,6 +18,7 @@ import type {
   JobView,
   ModelCatalogView,
   PickFolderView,
+  RunEvent,
   StatusSnapshot,
 } from '../shared/contract.js'
 
@@ -108,6 +109,8 @@ export function chat(fetchImpl: FetchLike, request: ChatRequest): Promise<ChatRe
 export interface ChatStreamHandlers {
   /** Decoded reply text, emitted while the model is still writing. */
   onDelta: (text: string) => void
+  /** Agent loop progress: turn/step/tool/stats frames. */
+  onEvent?: (event: RunEvent) => void
 }
 
 /**
@@ -169,6 +172,10 @@ export async function chatStream(
     if (event === 'delta') {
       const text = (payload as { text?: unknown }).text
       if (typeof text === 'string') handlers.onDelta(text)
+      return
+    }
+    if (event === 'run') {
+      handlers.onEvent?.(payload as RunEvent)
       return
     }
     if (event === 'done') {

@@ -34,6 +34,7 @@ import {
 } from '../shared/contract.js'
 import { detectTargetKind, validateTargetInput } from '../shared/target.js'
 import { resolveConfig, type ReaConfig } from './config.js'
+import { disposeAgents, runAgentTurn, type AgentFactoryLike } from './agent.js'
 import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
 import { ConversationStore } from './history.js'
@@ -78,6 +79,7 @@ interface HostContext {
   get(name: 'tools'): ToolsLike | undefined
   get(name: 'llm'): LlmLike | undefined
   get(name: 'agentDefaultModel'): DefaultModelLike | undefined
+  get(name: 'agents'): AgentFactoryLike | undefined
   plugin?(plugin: unknown, config?: unknown): unknown
   effect?(callback: () => () => void): () => void
 }
@@ -177,6 +179,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     llm: llm as LlmLike | undefined,
     selection: () => ctx.get('agentDefaultModel')?.currentSelection() ?? null,
   }
+  const agents = ctx.get('agents')
 
   const deps: RouteDeps = {
     runtime,
@@ -188,7 +191,25 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     searchGit,
     targetInfo: inspectTarget,
     chat: request => runChat(llmDeps, request),
-    chatStream: (request, hooks) => runChat(llmDeps, request, hooks),
+    chatStream: (request, hooks) => {
+      if (request.mode === 'annotate') return runChat(llmDeps, request, hooks)
+      const selection = hooks.signal.aborted ? null : (request.model ?? llmDeps.selection())
+      const conversationId = hooks.conversationId ?? request.conversationId
+      if (conversationId === undefined) {
+        return Promise.reject(new ReaError(ERROR_CODES.INVALID_REQUEST, 'conversationId is required'))
+      }
+      return runAgentTurn(agents, {
+        conversationId,
+        message: request.message,
+        ...(hooks.workspace === undefined ? {} : { cwd: hooks.workspace }),
+        ...(request.model === undefined && selection === null ? {} : { model: request.model ?? selection ?? undefined }),
+        ...(hooks.priorTurns === undefined ? {} : { priorTurns: hooks.priorTurns }),
+        ...(hooks.priorStats === undefined ? {} : { priorStats: hooks.priorStats }),
+        onDelta: hooks.onDelta,
+        ...(hooks.onEvent === undefined ? {} : { onEvent: hooks.onEvent }),
+        signal: hooks.signal,
+      })
+    },
     history: store,
     listDir: inspectDirectory,
     listDrives: inspectDrives,
@@ -204,6 +225,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
   ctx.effect?.(() => () => {
     dispose()
     unmountMcpClient(mount)
+    void disposeAgents()
   })
 
   mountMcpClient(ctx, config, mount)

@@ -392,6 +392,7 @@ describe('handleApi', () => {
       chatStream: vi.fn(async (_request, hooks) => {
         hooks.onDelta('Hi ')
         hooks.onDelta('there')
+        hooks.onEvent?.({ type: 'step', turn: 1, step: 1, phase: 'start' })
         return { reply: 'Hi there', ops: [], turns: [] }
       }),
     })
@@ -410,6 +411,9 @@ describe('handleApi', () => {
     expect(joined).toContain('{"text":"there"}')
     expect(joined).toContain('event: done')
     expect(joined).toContain('"reply":"Hi there"')
+    expect(joined).toContain('event: run')
+    expect(joined).toContain('"step":1')
+    expect(joined).toContain('"phase":"start"')
     expect(routeDeps.history.append).toHaveBeenCalledTimes(1)
   })
 
@@ -475,11 +479,12 @@ describe('handleApi', () => {
       },
       routeDeps,
     )
-    expect(routeDeps.chat).toHaveBeenCalledWith(
+    expect(routeDeps.chatStream).toHaveBeenCalledWith(
       expect.objectContaining({
         model: { provider: 'p', model: 'm' },
         conversationId: 'c-9',
       }),
+      expect.objectContaining({ priorTurns: expect.any(Array) }),
     )
   })
 

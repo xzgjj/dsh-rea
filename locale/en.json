@@ -100,8 +100,8 @@
     "addFile": "File"
   },
   "rail": {
-    "title": "Analysis settings",
-    "foot": "The model fills these fields from the conversation. Run starts a job with the values above."
+    "title": "Chat & runs",
+    "foot": "Runs shows turns, steps, tool calls and token usage. The target path starts an analysis from chat."
   },
   "workspace": {
     "title": "Workspaces",
@@ -153,6 +153,13 @@
   },
   "history": {
     "clear": "Clear conversation"
+  },
+  "run": {
+    "title": "Run trace",
+    "turns": "turns",
+    "steps": "steps",
+    "cache": "cache",
+    "running": "running"
   },
   "menu": {
     "file": "File",

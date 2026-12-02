@@ -148,6 +148,33 @@ describe('ConversationStore', () => {
     expect((await reloaded.read()).conversations).toHaveLength(1)
   })
 
+  it('keeps agent stats and tool trace on the assistant turn', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir)
+    const result = await store.append([
+      { role: 'user', text: 'trace it' },
+      {
+        role: 'assistant',
+        text: 'done',
+        stats: {
+          turns: 1,
+          steps: 2,
+          toolCalls: 1,
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 8,
+          contextPercent: 12,
+          durationMs: 100,
+          tokensPerSecond: 50,
+        },
+        trace: [{ callId: 'c1', name: 'strings', arguments: '{}', result: 'ok', ok: true }],
+      },
+    ])
+    expect(result.turns[1]?.stats?.steps).toBe(2)
+    const reloaded = new ConversationStore(dir)
+    expect((await reloaded.read(result.conversationId)).turns[1]?.trace?.[0]?.name).toBe('strings')
+  })
+
   it('keeps a drive root intact when adding a workspace', async () => {
     const store = new ConversationStore(makeDir())
     const view = await store.addWorkspace('D:\\')

@@ -210,6 +210,10 @@ export interface ChatResponse {
   turns?: StoredTurn[]
   /** Conversation the turns belong to. */
   conversationId?: string
+  /** Cumulative agent accounting for this turn. */
+  stats?: RunStats
+  /** Tool calls made while answering this turn. */
+  trace?: ToolTrace[]
 }
 
 /** One durable conversation turn owned by the Host. */
@@ -222,6 +226,10 @@ export interface StoredTurn {
   ops?: PlanOp[]
   /** Job started from this turn, when the Host accepted one. */
   jobId?: string
+  /** Cumulative agent accounting captured when the turn finished. */
+  stats?: RunStats
+  /** Tool calls captured for this answer. */
+  trace?: ToolTrace[]
 }
 
 /** One conversation in the workspace rail. */
@@ -237,6 +245,43 @@ export interface ConversationSummary {
   pinned: boolean
   archived: boolean
 }
+
+/** Run accounting shown beside the transcript; counts are session-cumulative. */
+export interface RunStats {
+  /** Number of turns observed in this session. */
+  turns: number
+  /** Number of model/tool steps observed in this session. */
+  steps: number
+  /** Number of completed or attempted tool calls in this session. */
+  toolCalls: number
+  /** Fresh (non-cached) prompt tokens across the session. */
+  inputTokens: number
+  outputTokens: number
+  /** Prompt tokens served from the provider cache. */
+  cacheReadTokens: number
+  /** Estimated context-window occupancy for the latest step, 0–100. */
+  contextPercent: number | null
+  /** Wall-clock duration of the turn that just finished. */
+  durationMs: number
+  /** Output tokens per second for the turn that just finished. */
+  tokensPerSecond: number
+}
+
+/** One tool call rendered in the run rail. */
+export interface ToolTrace {
+  callId: string
+  name: string
+  arguments: string
+  result?: string
+  ok?: boolean
+}
+
+/** Live event sent on the chat SSE stream while an agent turn runs. */
+export type RunEvent =
+  | { type: 'turn'; turn: number; phase: 'start' | 'end' }
+  | { type: 'step'; turn: number; step: number; phase: 'start' | 'end' }
+  | { type: 'tool'; callId: string; name: string; phase: 'call' | 'result'; arguments?: string; result?: string; ok?: boolean }
+  | { type: 'stats'; stats: RunStats }
 
 /** `GET /rea/api/chat/history` payload. */
 export interface ChatHistoryView {

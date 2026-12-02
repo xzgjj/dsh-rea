@@ -25,6 +25,8 @@ import {
   type JobRequest,
   type McpInfo,
   type ModelCatalogView,
+  type RunEvent,
+  type RunStats,
   type RuntimeInfo,
   type StatusSnapshot,
   type StoredTurn,
@@ -65,6 +67,21 @@ export interface HistoryLike {
   search(query: string): Promise<ConversationSearchHit[]>
 }
 
+/** Hooks the agent runner uses while a chat turn streams. */
+export interface ChatHooks {
+  onDelta: (text: string) => void
+  onEvent?: (event: RunEvent) => void
+  signal: AbortSignal
+  /** Resolved conversation that owns the agent session. */
+  conversationId?: string
+  /** Absolute folder that should become the agent working directory. */
+  workspace?: string
+  /** Earlier turns, used only when a fresh agent has to replace a lost session. */
+  priorTurns?: ChatTurn[]
+  /** Counters from the last stored assistant turn, so totals survive a restart. */
+  priorStats?: RunStats
+}
+
 /** Everything the routes read or mutate. */
 export interface RouteDeps {
   runtime: (force?: boolean) => Promise<RuntimeInfo>
@@ -76,7 +93,7 @@ export interface RouteDeps {
   searchGit: (dir: string, query: string) => Promise<GitSearchView>
   targetInfo: (path: string) => Promise<TargetInfo>
   chat: (request: ChatRequest) => Promise<ChatResponse>
-  chatStream: (request: ChatRequest, hooks: { onDelta: (text: string) => void; signal: AbortSignal }) => Promise<ChatResponse>
+  chatStream: (request: ChatRequest, hooks: ChatHooks) => Promise<ChatResponse>
   history: HistoryLike
   listDir: (dir: string) => Promise<DirView>
   listDrives: () => Promise<DriveListView>
@@ -370,15 +387,32 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
 async function answerTurn(
   deps: RouteDeps,
   request: ChatRequest,
-  hooks: { onDelta?: (text: string) => void; signal?: AbortSignal } = {},
+  hooks: { onDelta?: (text: string) => void; onEvent?: (event: RunEvent) => void; signal?: AbortSignal } = {},
 ): Promise<ChatResponse> {
   const history = await completedHistory(deps, request)
+  let workspace: string | undefined
+  let conversationId: string | undefined
+  let priorStats: RunStats | undefined
+  if (request.mode !== 'annotate') {
+    const view = await deps.history.read(request.conversationId)
+    workspace = absoluteWorkspace(view.workspace)
+    conversationId = view.conversationId
+    priorStats = [...view.turns].reverse().find(turn => turn.role === 'assistant')?.stats
+  }
   const response =
-    hooks.onDelta === undefined
+    request.mode === 'annotate'
       ? await deps.chat({ ...request, history })
       : await deps.chatStream(
           { ...request, history },
-          { onDelta: hooks.onDelta, signal: hooks.signal ?? new AbortController().signal },
+          {
+            onDelta: hooks.onDelta ?? (() => {}),
+            ...(hooks.onEvent === undefined ? {} : { onEvent: hooks.onEvent }),
+            signal: hooks.signal ?? new AbortController().signal,
+            ...(conversationId === undefined ? {} : { conversationId }),
+            ...(workspace === undefined ? {} : { workspace }),
+            priorTurns: history,
+            ...(priorStats === undefined ? {} : { priorStats }),
+          },
         )
   if (request.mode === 'annotate') return response
 
@@ -390,11 +424,20 @@ async function answerTurn(
         text: response.reply,
         ...(response.model === undefined ? {} : { model: response.model }),
         ...(response.ops.length === 0 ? {} : { ops: response.ops }),
+        ...(response.stats === undefined ? {} : { stats: response.stats }),
+        ...(response.trace === undefined ? {} : { trace: response.trace }),
       },
     ],
     request.conversationId,
   )
   return { ...response, turns: stored.turns, conversationId: stored.conversationId }
+}
+
+/** Only an absolute folder may become the agent cwd. */
+function absoluteWorkspace(workspace: string): string | undefined {
+  if (workspace === '' || workspace === '未分组') return undefined
+  if (/^[A-Za-z]:[\\/]/.test(workspace) || workspace.startsWith('/')) return workspace
+  return undefined
 }
 
 async function completedHistory(deps: RouteDeps, request: ChatRequest): Promise<ChatTurn[]> {
@@ -436,6 +479,7 @@ async function* streamTurn(
 
   const task = answerTurn(deps, request, {
     onDelta: text => send('delta', { text }),
+    onEvent: event => send('run', event),
     signal,
   })
     .then(response => send('done', response))

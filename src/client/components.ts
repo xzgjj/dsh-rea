@@ -29,8 +29,10 @@ import {
   type JobView,
   type ModelCatalogView,
   type ModelChoice,
+  type RunStats,
   type StatusSnapshot,
   type StoredTurn,
+  type ToolTrace,
 } from '../shared/contract.js'
 import {
   ApiError,
@@ -330,6 +332,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const [input, setInput] = React.useState('')
     const [live, setLive] = React.useState('')
     const [sending, setSending] = React.useState(false)
+    const [runStats, setRunStats] = React.useState<RunStats | null>(null)
+    const [trace, setTrace] = React.useState<ToolTrace[]>([])
     const [planOnly, setPlanOnly] = React.useState(false)
     const [target, setTarget] = React.useState('')
     const [kind, setKind] = React.useState<JobKind>('analyze')
@@ -395,6 +399,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setConversationId(view.conversationId)
       setWorkspace(view.workspace)
       setWorkspaces(view.workspaces)
+      const last = [...view.turns].reverse().find(turn => turn.role === 'assistant')
+      setRunStats(last?.stats ?? null)
+      setTrace(last?.trace ?? [])
     }
 
     async function switchConversation(id: string): Promise<void> {
@@ -616,6 +623,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       setSending(true)
       setError(null)
       setLive('')
+      setRunStats(null)
+      setTrace([])
       const controller = new AbortController()
       abortRef.current = controller
       try {
@@ -627,10 +636,32 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             ...(conversationId === '' ? {} : { conversationId }),
             ...(props.model === null ? {} : { model: props.model }),
           },
-          { onDelta: delta => setLive(previous => previous + delta) },
+          {
+            onDelta: delta => setLive(previous => previous + delta),
+            onEvent: event => {
+              if (event.type === 'stats') setRunStats(event.stats)
+              if (event.type === 'tool' && event.phase === 'call') {
+                setTrace(previous => [
+                  ...previous,
+                  { callId: event.callId, name: event.name, arguments: event.arguments ?? '' },
+                ])
+              }
+              if (event.type === 'tool' && event.phase === 'result') {
+                setTrace(previous =>
+                  previous.map(item =>
+                    item.callId === event.callId
+                      ? { ...item, result: event.result, ok: event.ok }
+                      : item,
+                  ),
+                )
+              }
+            },
+          },
           controller.signal,
         )
         setLive('')
+        if (response.stats !== undefined) setRunStats(response.stats)
+        if (response.trace !== undefined) setTrace(response.trace)
         const stored = response.turns
         if (stored === undefined) {
           setTurns(previous => [
@@ -954,6 +985,51 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           },
         ),
       ),
+      runStats === null && trace.length === 0
+        ? null
+        : h(
+            'div',
+            { className: 'drea-runs' },
+            h('div', { className: 'drea-run-head' }, tr('run.title')),
+            runStats === null
+              ? null
+              : h(
+                  'div',
+                  { className: 'drea-run-stats' },
+                  `${runStats.turns} ${tr('run.turns')} · ${runStats.steps} ${tr('run.steps')} · ` +
+                    `${runStats.tokensPerSecond} tok/s · ${formatTokens(
+                      runStats.inputTokens + runStats.cacheReadTokens + runStats.outputTokens,
+                    )} tok · ${tr('run.cache')} ${cachePercent(runStats)}%` +
+                    (runStats.contextPercent === null ? '' : ` · ${runStats.contextPercent}%`),
+                ),
+            trace.length === 0
+              ? null
+              : h(
+                  'div',
+                  { className: 'drea-run-trace' },
+                  ...trace.slice(-6).map(item =>
+                    h(
+                      'div',
+                      { key: item.callId, className: 'drea-run-tool' },
+                      h(
+                        'div',
+                        { className: 'drea-run-tool-head' },
+                        h('span', { className: 'drea-run-tool-name' }, item.name),
+                        h(
+                          'span',
+                          { className: 'drea-hint' },
+                          item.ok === undefined ? tr('run.running') : item.ok ? 'ok' : 'error',
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'drea-run-tool-text' },
+                        toolSummary(item.name, item.arguments || item.result || ''),
+                      ),
+                    ),
+                  ),
+                ),
+          ),
       h(
         'div',
         { className: 'drea-field' },
@@ -1455,7 +1531,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         props.streamed ? h('span', { className: 'drea-caret' }, '▍') : null,
         props.turn.model === undefined ? null : h('span', { className: 'drea-hint' }, props.turn.model),
       ),
-      h('div', { className: 'drea-turn-text' }, props.turn.text),
+      h('div', { className: 'drea-turn-text' }, replyText(props.turn.text)),
       ops.length === 0
         ? null
         : h(
@@ -1962,6 +2038,37 @@ export function workspaceNameOf(path: string): string {
   if (trimmed === '' || trimmed === '未分组') return '未分组'
   const cut = trimmed.replace(/\\/g, '/').split('/').pop()
   return cut === undefined || cut === '' ? trimmed : cut
+}
+
+/** Compact token count for the run strip (`1.2M`, `12.3k`). */
+/**
+ * Flatten the Markdown emphasis the agent occasionally emits.
+ *
+ * The transcript is plain text, so literal `**` would reach the reader. Headings,
+ * emphasis, inline code and link syntax are reduced to their readable content;
+ * tables and newlines stay as-is.
+ */
+export function replyText(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1（$2）')
+    .trim()
+}
+
+export function formatTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
+  return `${value}`
+}
+
+/** Cache-read share of the prompt: cached tokens over cached + fresh input. */
+export function cachePercent(stats: RunStats): number {
+  const prompt = stats.inputTokens + stats.cacheReadTokens
+  if (prompt <= 0) return 0
+  return Math.min(100, Math.round((stats.cacheReadTokens / prompt) * 100))
 }
 
 /** Group conversations by workspace, preserving explicit empty workspaces. */

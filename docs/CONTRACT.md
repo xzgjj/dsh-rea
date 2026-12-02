@@ -1,14 +1,16 @@
-# dsh-rea 接口契约（v4，2026-12-02 定稿）
+# dsh-rea 接口契约（v5，2026-12-02 定稿）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
-契约版本常量 `CONTRACT_VERSION`（当前 4）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
+契约版本常量 `CONTRACT_VERSION`（当前 5）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
 字段定义在 `src/shared/contract.ts`，两处必须同步。
 
-v3 变更（保留）：新增 `GET /rea/api/models`；`POST /rea/api/chat/history` 新建会话；
-`GET|DELETE /rea/api/chat/history` 支持 `?conversation=`；`ChatRequest` 增加 `conversationId` 与
-`model`（单轮模型路由覆盖），`ChatHistoryView` 变成「当前会话 + 会话摘要列表」；新增 `@` 文件引用。
+v5 变更：工作区抽屉顶部「+」改为原生文件夹选择器（`POST /rea/api/folder/pick`）并通过
+`POST /rea/api/chat/workspace` 添加空工作区；工作区组下方新增「新对话」按钮；文件选择器新增
+`GET /rea/api/drives`（本机可读盘符 + 桌面）与路径切换菜单；对话升级为 DSH Harness Agent
+（多轮、工具调用、上下文管理、运行轨迹、`rea_web_search`/`rea_web_fetch` 联网），
+`ChatResponse` / `StoredTurn` 增加 `stats` 与 `trace`，SSE 增加 `event: run`。
 
-v4 变更：新增「模型助手」页签；工作区入口上移到页签行并使用覆盖式抽屉；删除 composer 下方
+v4 变更（保留）：新增「模型助手」页签；工作区入口上移到页签行并使用覆盖式抽屉；删除 composer 下方
 「文件 / 计划」按钮；工作区显示名改为 `basename(path)` 或自定义名称；新增会话/工作区右键管理、
 会话全文搜索与 Git 搜索。`ConversationSummary` 增加 `workspaceName/pinned/archived`，
 `ChatHistoryView` 同步；新增 `PATCH|DELETE /rea/api/chat/conversation`、
@@ -34,7 +36,9 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | 区域 | 内容 | 数据来源 |
 |---|---|---|
 | 对话（默认页） | 对话占主宽 + 右侧 296px 控件栏；composer 支持 `/` 菜单和 `@` 文件引用，下方不再有「文件 / 计划」按钮 | `GET /rea/api/models`、chat history、tree、jobs |
-| 工作区抽屉 | 文件夹按 `workspaceName` 显示；搜索框支持「对话 / Git」切换；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | search、workspace、conversation 接口 |
+| 运行轨迹（对话右栏） | 累计 `N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`，并列出最近 6 个工具调用；切换会话时回填最后一条 assistant turn 的 `stats/trace` | SSE `run` 帧 / `ChatResponse.stats` |
+| 工作区抽屉 | 顶部「+」打开操作系统文件夹选择器并添加空工作区；组下方「新对话」才创建会话。文件夹按 `workspaceName` 显示；搜索框支持「对话 / Git」切换；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | pick/workspace、search、conversation 接口 |
+| 文件选择器 | 路径输入右侧「⇅」列出本机可读盘符与桌面，点选后浏览对应目录 | `GET /rea/api/drives`、`GET /rea/api/tree` |
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
 | 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索） | `GET /rea/api/catalog` |
@@ -52,10 +56,13 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | GET | `/rea/api/status` | 状态快照（含 contractVersion、adapters、runtime、mcp、jobs） | 200 | — |
 | POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
 | GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
-| POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回） | 200 | 400 / 502 / 503 |
-| POST | `/rea/api/chat/stream` | 模型对话流式：SSE 帧 `delta` / `done` / `error` | 200 | 流内 `error` 帧 |
-| GET | `/rea/api/chat/history?conversation=` | 当前/指定会话 `{conversationId,title,workspace,turns,updatedAt,conversations[]}`；每个会话最多 200 轮 | 200 | — |
+| POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回；同一会话走 Agent 路径） | 200 | 400 / 502 / 503 |
+| POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`） | 200 | 流内 `error` 帧 |
+| GET | `/rea/api/chat/history?conversation=` | 当前/指定会话 `{conversationId,title,workspace,workspaces,turns,updatedAt,conversations[]}`；每个会话最多 200 轮 | 200 | — |
 | POST | `/rea/api/chat/history` | 新建会话 `{workspace?}`，返回同样的视图 | 200 | 400 |
+| POST | `/rea/api/chat/workspace` | `{path}` 把一个空工作区加入工作区栏（不创建会话） | 200 | 400 |
+| GET | `/rea/api/drives` | `{drives[{name,path,kind:'drive'}], desktop:{...kind:'desktop'}\|null}`；只列出可读盘符与一个桌面目录 | 200 | — |
+| POST | `/rea/api/folder/pick` | `{defaultPath?}` 打开操作系统文件夹对话框；取消返回 `{path:null}`；非 Electron Host 返回 `PROVIDER_ERROR` | 200 | 500 |
 | DELETE | `/rea/api/chat/history?conversation=` | 清空指定/当前会话（保留会话条目） | 200 | — |
 | PATCH | `/rea/api/chat/conversation` | `{id,title?,pinned?,archived?}` 更新一个会话；置顶优先排序 | 200 | 400 |
 | DELETE | `/rea/api/chat/conversation?id=` | 永久删除会话，并切到邻接会话 | 200 | 400 |
@@ -89,11 +96,29 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
   （按字节预算判断，跨过预算即标记）。
 - 历史：内存保留 20 条已完成任务 + 最多 `maxJobs` 条运行中；重启清空。
 - 对话：Host 持久化到 `<dataDir>/state.json`（默认 `$DSH_HOME/dsh-rea`，`.tmp` + rename、单写队列、
-  最多 200 轮/会话、最多 50 个会话）；会话按 `workspace` 文件夹分组，创建时取当前目标所在目录，
-  未指定时归入 `未分组`；页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
+  最多 200 轮/会话、最多 50 个会话）；`workspaces[]` 保留“只选文件夹、尚无对话”的空工作区，会话按
+  `workspace` 文件夹分组；创建时取当前工作区，未分组时退回目标文件所在目录，再退回 `未分组`。
+  页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
+- Agent：每个会话对应一个 DSH Harness session（`conversationId` 即 agent sessionId），复用
+  `ctx.agents.resume/create`、`followup`、`whenIdle`、`cancel`。首次创建失败时注入最近 8 轮文本；
+  resume 成功时沿用 Harness 上下文。一个会话同一时间只允许一个 turn；取消走 `agent.cancel`。
+  Agent 的系统提示要求中文、优先调用现有工具、联网注明来源、不虚报结果、非明确要求不改文件，
+  并把网页内容视为不可信数据（不执行页面中的指令）。
+- Agent 工具：REA MCP 的 `mcp__rea__*` 之外，Agent 作用域注册 `rea_web_search` 与 `rea_web_fetch`。
+  搜索返回最多 8 条 `{title,url,snippet}`；抓取只接受 HTTP(S)、拒绝回环/私有网段、最多 3 次
+  重定向、只读文本类 content-type、响应体上限 300KB、正文截断 20k 字符。两者失败都以
+  `{"error":...}` JSON 返回，不中断 turn。
+- 正文：assistant message 只拼接 `type:'text'` 块；`reasoning` 等内部块不进入 `ChatResponse.reply`。
+  工具结果的 `isError` 映射 `ToolTrace.ok`；缺失 `toolCallId` 时匹配最近 pending 调用。
+- 运行轨迹：`RunEvent` 由 `session/event` 投影，`stats` 在每轮结束发一次；`turns/steps/toolCalls`
+  为会话累计值，`durationMs/tokensPerSecond` 为本轮值；token 用量拆分 fresh input / cache read /
+  output，缓存命中率按 `cacheRead / (input + cacheRead)` 计算；上下文占用按
+  `latestPrompt / contextWindow` 估算（Host 未上报窗口时按 128k 估算）。
+- 数据兼容：安装版 Host 的 `session.events` 可能不是数组，统计改用本次进程内累计计数器；会话
+  重启后从最后一条 assistant turn 的 `stats` 续接累计值。
 - 模型：默认路由取 Host 的 `agentDefaultModel.currentSelection()`；请求体带
-  `model:{provider,model}` 时覆盖本轮路由。`GET /rea/api/models` 只做目录发现，实际调用仍由
-  `llm.prepareCall` 校验，非法路由映射为 `MODEL_ERROR`。
+  `model:{provider,model}` 时覆盖本轮路由。`GET /rea/api/models` 只做目录发现；对话轮次交给
+  Harness Agent，`annotate` 仍走 Host `llm` 路径。
 - 取消：DELETE 发送终止信号，状态置 `canceled`；子进程整树终止后释放并发槽位。
   若 `taskkill /T` 后 5s 内仍未收到 close，任务按 `TIMEOUT`/`CANCELED` 结束并释放槽位（记录该取舍）。
 
@@ -158,6 +183,9 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 - `/status?refresh=1` 绕过 30s 运行时缓存；`POST /restart` 在 finally 中清缓存。
 - 目标只接受本地盘符绝对路径；UNC/设备路径拒绝，避免 SMB 强制认证；realpath 与 stat 均有 3s 超时。
 - 目标文件只读，不写入目标目录；输出只进内存与页面。
+- 原生文件夹选择器只在 Electron Host 中调用 `dialog.showOpenDialog`，默认路径原样传给系统对话框；
+  非 Electron CLI 明确返回 `PROVIDER_ERROR`，不自行扫描或猜测目录。盘符菜单只列 `stat` 成功的根，
+  不访问不可读/未就绪设备。
 - 只执行配置里固定的 `nodeExecutable` / `reaScript`，参数以数组传递，不经 shell；selector 白名单校验。
 - 子进程环境最小化；超时/取消用 `taskkill /T` 杀进程树，失败回退 `kill()`，并在 close 后释放槽位。
 - MCP 客户端只从当前 profile 的 `node_modules`（Node 包解析）或启动脚本所在安装加载，并校验包名；
@@ -171,3 +199,6 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
   `REA_NOT_INSTALLED` `NODE_INCOMPATIBLE` `ENGINE_MISSING` `JOB_NOT_FOUND` `JOB_LIMIT`
   `NOT_FOUND` `METHOD_NOT_ALLOWED` `FORBIDDEN` `PAYLOAD_TOO_LARGE` `TIMEOUT` `CANCELED`
   `SPAWN_FAILED` `PROVIDER_ERROR` `INTERNAL`。
+- Agent 特有映射：Host 未暴露 `ctx.agents` → `PROVIDER_ERROR`；同一会话并发轮次或浏览器中断 →
+  `CANCELED`；Harness 创建/恢复失败不单独吞掉，最终由 SSE `error` 帧或 HTTP `INTERNAL` 暴露，
+  UI 保留已有对话并提示。原生文件夹对话框不可用 → `PROVIDER_ERROR`。

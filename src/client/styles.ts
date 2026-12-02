@@ -546,6 +546,49 @@ export const WORKBENCH_CSS = `
   padding: 10px;
   background: var(--dsw-alias-bg-base);
 }
+.drea-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  padding-bottom: 10px;
+}
+.drea-run-head { font-size: 11.5px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.drea-run-stats {
+  font-size: 11.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+  word-break: break-word;
+}
+.drea-run-trace { display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow-y: auto; }
+.drea-run-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+}
+.drea-run-tool-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.drea-run-tool-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drea-run-tool-text {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
 .drea-clear { margin-top: auto; }
 .drea-rail-foot { line-height: 1.6; }
 

@@ -110,8 +110,8 @@ export const EN = {
     addFile: 'File',
   },
   rail: {
-    title: 'Analysis settings',
-    foot: 'The model fills these fields from the conversation. Run starts a job with the values above.',
+    title: 'Chat & runs',
+    foot: 'Runs shows turns, steps, tool calls and token usage. The target path starts an analysis from chat.',
   },
   workspace: {
     title: 'Workspaces',
@@ -163,6 +163,13 @@ export const EN = {
   },
   history: {
     clear: 'Clear conversation',
+  },
+  run: {
+    title: 'Run trace',
+    turns: 'turns',
+    steps: 'steps',
+    cache: 'cache',
+    running: 'running',
   },
   menu: {
     file: 'File',
@@ -302,8 +309,8 @@ export const ZH = {
     addFile: '文件',
   },
   rail: {
-    title: '分析设置',
-    foot: '模型会从对话里自动填好这些字段；「运行」按上面的值直接起任务。',
+    title: '对话与运行',
+    foot: '运行轨迹显示轮次、步骤、工具调用与 token 用量；目标路径用于从对话直接发起分析。',
   },
   workspace: {
     title: '工作区',
@@ -355,6 +362,13 @@ export const ZH = {
   },
   history: {
     clear: '清空对话',
+  },
+  run: {
+    title: '运行轨迹',
+    turns: '轮',
+    steps: '步',
+    cache: '缓存命中',
+    running: '运行中',
   },
   menu: {
     file: '文件',
