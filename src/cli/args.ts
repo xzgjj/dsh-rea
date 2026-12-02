@@ -13,6 +13,9 @@ export interface ParsedArgs {
   flags: Record<string, string | true>
 }
 
+/** Flags that never consume the following token. */
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(['help', 'version', 'json'])
+
 /**
  * Parse raw argv (without the node and script entries).
  *
@@ -33,6 +36,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       const eq = body.indexOf('=')
       if (eq >= 0) {
         flags[body.slice(0, eq)] = body.slice(eq + 1)
+        continue
+      }
+      if (BOOLEAN_FLAGS.has(body)) {
+        flags[body] = true
         continue
       }
       const next = argv[index + 1]

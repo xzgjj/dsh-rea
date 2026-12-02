@@ -5,7 +5,7 @@
  * stopping at the first one.
  */
 
-import { readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Result of one bundle check. */
@@ -15,7 +15,7 @@ export interface BundleCheck {
   detail?: string
 }
 
-const REQUIRED_DOCS = ['docs/CLI.md', 'docs/testing.md']
+const REQUIRED_DOCS = ['docs/CLI.md', 'docs/testing.md', 'docs/CONTRACT.md', 'CHANGELOG.md']
 const BUILD_OUTPUTS = ['lib/host/index.js', 'lib/client.js', 'lib/cli.js']
 
 async function readJson(path: string): Promise<unknown> {
@@ -71,6 +71,16 @@ export async function verifyBundle(root: string, requireBuild = true): Promise<B
       const info = await fileInfo(join(root, target))
       add(`export ${key} -> ${target}`, info.exists)
     }
+
+    const files = manifest.files
+    if (Array.isArray(files)) {
+      for (const entry of files) {
+        if (typeof entry !== 'string' || entry.includes('*')) continue
+        if (!requireBuild && (entry === 'lib' || entry.startsWith('lib/'))) continue
+        const info = await stat(join(root, entry)).catch(() => undefined)
+        add(`files contains ${entry}`, info !== undefined)
+      }
+    }
   }
 
   const patch = await fileInfo(join(root, 'cordis.patch.yml'))
@@ -86,12 +96,14 @@ export async function verifyBundle(root: string, requireBuild = true): Promise<B
   }
   add('bin/dsh-rea.mjs exists', (await fileInfo(join(root, 'bin/dsh-rea.mjs'))).exists)
 
+  const dictionaries: Record<string, Record<string, unknown>> = {}
   for (const locale of ['en', 'zh']) {
     let ok = false
     try {
-      const dict = (await readJson(join(root, `locale/${locale}.json`))) as {
+      const dict = (await readJson(join(root, `locale/${locale}.json`))) as Record<string, unknown> & {
         meta?: { title?: unknown; description?: unknown }
       }
+      dictionaries[locale] = dict
       ok =
         typeof dict.meta?.title === 'string' &&
         dict.meta.title.trim() !== '' &&
@@ -102,6 +114,15 @@ export async function verifyBundle(root: string, requireBuild = true): Promise<B
     }
     add(`locale/${locale}.json meta`, ok)
   }
+  if (dictionaries.en !== undefined && dictionaries.zh !== undefined) {
+    const enKeys = new Set(flattenKeys(dictionaries.en))
+    const zhKeys = new Set(flattenKeys(dictionaries.zh))
+    const missing = [
+      ...[...enKeys].filter(key => !zhKeys.has(key)),
+      ...[...zhKeys].filter(key => !enKeys.has(key)),
+    ]
+    add('locale en/zh keys match', missing.length === 0, missing.slice(0, 8).join(', ') || undefined)
+  }
 
   const icon = await fileInfo(join(root, 'icon.svg'))
   add('icon.svg exists', icon.exists)
@@ -111,9 +132,59 @@ export async function verifyBundle(root: string, requireBuild = true): Promise<B
     for (const output of BUILD_OUTPUTS) {
       add(`${output} built`, (await fileInfo(join(root, output))).exists)
     }
+    const sourceRoot = join(root, 'src')
+    const sourceLatest = await newestMtime(sourceRoot).catch(() => undefined)
+    if (sourceLatest !== undefined) {
+      const outputTimes = await Promise.all(
+        BUILD_OUTPUTS.map(async output => ({
+          output,
+          mtime: await mtimeOf(join(root, output)).catch(() => 0),
+        })),
+      )
+      const stale = outputTimes.filter(entry => entry.mtime < sourceLatest.mtime)
+      add(
+        'lib is fresh',
+        stale.length === 0,
+        stale.length === 0
+          ? undefined
+          : `${stale.map(entry => entry.output).join(', ')} older than ${sourceLatest.file}`,
+      )
+    }
   }
 
   return checks
+}
+
+/** Flatten a nested locale dictionary into dotted keys. */
+function flattenKeys(value: Record<string, unknown>, prefix = ''): string[] {
+  return Object.entries(value).flatMap(([key, child]) => {
+    const path = prefix === '' ? key : `${prefix}.${key}`
+    if (typeof child === 'object' && child !== null && !Array.isArray(child)) {
+      return flattenKeys(child as Record<string, unknown>, path)
+    }
+    return [path]
+  })
+}
+
+/** Newest file under a directory tree; undefined when the tree is absent. */
+async function newestMtime(dir: string): Promise<{ file: string; mtime: number } | undefined> {
+  let newest: { file: string; mtime: number } | undefined
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      const child = await newestMtime(path)
+      if (child !== undefined && (newest === undefined || child.mtime > newest.mtime)) newest = child
+      continue
+    }
+    const mtime = await mtimeOf(path)
+    if (newest === undefined || mtime > newest.mtime) newest = { file: path, mtime }
+  }
+  return newest
+}
+
+async function mtimeOf(path: string): Promise<number> {
+  return (await stat(path)).mtimeMs
 }
 
 /**

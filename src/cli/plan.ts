@@ -28,7 +28,7 @@ export function planYaml(config: ReaConfig): string {
     `        reaScript: ${q(config.reaScript)}`,
     `        ghidraHome: ${q(config.ghidraHome)}`,
     `        javaHome: ${q(config.javaHome)}`,
-    '        mcpServerName: rea',
+    `        mcpServerName: ${q(config.mcpServerName)}`,
     `        jobTimeoutMs: ${config.jobTimeoutMs}`,
     `        maxJobs: ${config.maxJobs}`,
     `        maxOutputChars: ${config.maxOutputChars}`,

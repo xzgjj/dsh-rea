@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -31,6 +31,8 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
   write('locale/zh.json', JSON.stringify({ meta: { title: 'REA', description: 'd' } }))
   write('docs/CLI.md', '# cli')
   write('docs/testing.md', '# testing')
+  write('docs/CONTRACT.md', '# contract\n\nCONTRACT_VERSION = 8')
+  write('CHANGELOG.md', '# changelog')
   write('bin/dsh-rea.mjs', '#!/usr/bin/env node\n')
   if (options.withIcon !== false) write('icon.svg', '<svg/>')
   if (options.withLib !== false) {
@@ -64,5 +66,27 @@ describe('verifyBundle', () => {
   it('skips build checks when requireBuild is false', async () => {
     const checks = await verifyBundle(makeBundle({ withLib: false }), false)
     expect(checks.filter(check => !check.ok)).toEqual([])
+  })
+
+  it('fails when the built bundle is older than the source', async () => {
+    const root = makeBundle()
+    mkdirSync(join(root, 'src'), { recursive: true })
+    writeFileSync(join(root, 'src/a.ts'), 'export {}')
+    const past = new Date(Date.now() - 60_000)
+    for (const file of ['lib/host/index.js', 'lib/client.js', 'lib/cli.js']) {
+      utimesSync(join(root, file), past, past)
+    }
+    const checks = await verifyBundle(root, true)
+    expect(checks.find(check => check.name === 'lib is fresh')?.ok).toBe(false)
+  })
+
+  it('fails when the locale dictionaries have different keys', async () => {
+    const root = makeBundle()
+    writeFileSync(
+      join(root, 'locale/zh.json'),
+      JSON.stringify({ meta: { title: 'REA', description: 'd' }, extra: 'only zh' }),
+    )
+    const checks = await verifyBundle(root, true)
+    expect(checks.find(check => check.name === 'locale en/zh keys match')?.ok).toBe(false)
   })
 })

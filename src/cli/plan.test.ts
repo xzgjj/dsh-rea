@@ -18,6 +18,11 @@ describe('planYaml', () => {
     expect(planYaml(DEFAULT_CONFIG)).not.toContain('rea-mcp')
   })
 
+  it('follows a customized MCP server name', () => {
+    const yaml = planYaml({ ...DEFAULT_CONFIG, mcpServerName: 'rea-lab' })
+    expect(yaml).toContain("mcpServerName: 'rea-lab'")
+  })
+
   it('escapes single quotes in values', () => {
     const yaml = planYaml({ ...DEFAULT_CONFIG, engineRoot: "D:/it's" })
     expect(yaml).toContain("engineRoot: 'D:/it''s'")

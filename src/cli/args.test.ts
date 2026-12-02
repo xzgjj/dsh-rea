@@ -17,6 +17,12 @@ describe('parseArgs', () => {
     expect(parsed.positionals).toEqual(['D:/a.exe'])
   })
 
+  it('keeps a boolean flag from consuming the target', () => {
+    const parsed = parseArgs(['analyze', '--json', 'D:/a.exe'])
+    expect(parsed.flags).toEqual({ json: true })
+    expect(parsed.positionals).toEqual(['D:/a.exe'])
+  })
+
   it('does not swallow a following flag as a value', () => {
     expect(parseArgs(['verify', '--json', '--config']).flags).toEqual({ json: true, config: true })
   })

@@ -87,4 +87,26 @@ describe('runAnalyze', () => {
     expect(result.code).toBe(5)
     expect(result.output).toContain('PROVIDER_ERROR')
   })
+
+  it('maps a runtime probe failure to exit 3', async () => {
+    const result = await runAnalyze(
+      config(),
+      { kind: 'analyze', target: fixture },
+      false,
+      { probe: async () => Promise.reject(new Error('probe exploded')) },
+    )
+    expect(result.code).toBe(3)
+    expect(result.output).toContain('runtime probe failed')
+  })
+
+  it('reports ENGINE_MISSING when Ghidra is explicitly requested but absent', async () => {
+    const result = await runAnalyze(
+      config(),
+      { kind: 'decompile', target: fixture, provider: 'ghidra' },
+      false,
+      { probe: async () => ({ ...readyRuntime, ghidraPresent: false }) },
+    )
+    expect(result.code).toBe(3)
+    expect(result.output).toContain('ENGINE_MISSING')
+  })
 })

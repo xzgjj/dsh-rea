@@ -49,12 +49,34 @@ export async function runAnalyze(
   const target = validateTargetInput(request.target)
   if (!target.ok) return { code: EXIT.invalidTarget, output: `dsh-rea: ${target.reason}` }
 
-  const info = await stat(target.path).catch(() => undefined)
-  if (info === undefined || !info.isFile()) {
+  let info: Awaited<ReturnType<typeof stat>>
+  try {
+    info = await stat(target.path)
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 'ENOENT') {
+      return {
+        code: EXIT.invalidTarget,
+        output: `dsh-rea: target not found or not a file: ${target.path}`,
+      }
+    }
+    throw new ReaError(
+      ERROR_CODES.INTERNAL,
+      `cannot inspect target ${target.path}: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  if (!info.isFile()) {
     return { code: EXIT.invalidTarget, output: `dsh-rea: target not found or not a file: ${target.path}` }
   }
 
-  const runtime = await (deps.probe ?? probeRuntime)(config)
+  let runtime: RuntimeInfo
+  try {
+    runtime = await (deps.probe ?? probeRuntime)(config)
+  } catch (error) {
+    return {
+      code: EXIT.runtimeNotReady,
+      output: `dsh-rea: runtime probe failed: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
   if (!runtime.nodeCompatible) {
     return {
       code: EXIT.runtimeNotReady,
@@ -63,6 +85,12 @@ export async function runAnalyze(
   }
   if (!runtime.reaInstalled) {
     return { code: EXIT.runtimeNotReady, output: `dsh-rea: REA script not found: ${runtime.reaScript}` }
+  }
+  if (request.provider === 'ghidra' && !runtime.ghidraPresent) {
+    return {
+      code: EXIT.runtimeNotReady,
+      output: 'dsh-rea: ENGINE_MISSING: the requested Ghidra engine is not configured',
+    }
   }
 
   const started = Date.now()

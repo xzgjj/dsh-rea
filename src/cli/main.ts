@@ -4,6 +4,8 @@
  */
 
 import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { ERROR_CODES, ReaError, isJobKind, type JobRequest } from '../shared/contract.js'
 import { probeRuntime } from '../host/runtime.js'
@@ -100,8 +102,42 @@ export async function main(argv: readonly string[]): Promise<number> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(`dsh-rea: ${message}`)
-    return EXIT.usage
+    return exitCodeForError(error)
   }
+}
+
+/** Map a ReaError code to the documented CLI exit code. */
+export function exitCodeForError(error: unknown): number {
+  if (!(error instanceof ReaError)) return EXIT.analysisFailed
+  switch (error.code) {
+    case ERROR_CODES.INVALID_REQUEST:
+    case ERROR_CODES.NOT_FOUND:
+    case ERROR_CODES.METHOD_NOT_ALLOWED:
+    case ERROR_CODES.FORBIDDEN:
+      return EXIT.usage
+    case ERROR_CODES.INVALID_TARGET:
+    case ERROR_CODES.TARGET_NOT_FOUND:
+    case ERROR_CODES.TARGET_NOT_FILE:
+      return EXIT.invalidTarget
+    case ERROR_CODES.REA_NOT_INSTALLED:
+    case ERROR_CODES.NODE_INCOMPATIBLE:
+    case ERROR_CODES.ENGINE_MISSING:
+      return EXIT.runtimeNotReady
+    default:
+      return EXIT.analysisFailed
+  }
+}
+
+/** Package root, anchored to this module instead of the caller's cwd. */
+export function packageRoot(): string {
+  let dir = dirname(fileURLToPath(import.meta.url))
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (existsSync(join(dir, 'package.json'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return process.cwd()
 }
 
 function configFile(flags: Record<string, string | true>): string | undefined {
@@ -128,8 +164,9 @@ async function doctor(flags: Record<string, string | true>): Promise<number> {
 }
 
 async function verify(flags: Record<string, string | true>): Promise<number> {
-  const root = process.cwd()
-  const checks = await verifyBundle(root, existsSync(`${root}/lib`))
+  // Anchor to the installed package, not the directory the user happens to be in.
+  const root = packageRoot()
+  const checks = await verifyBundle(root, true)
   const ok = allPassed(checks)
   if (flags.json === true) {
     console.log(JSON.stringify({ ok, checks }))
@@ -156,6 +193,10 @@ async function analyze(
   const target = positionals[0]
   if (target === undefined) {
     console.error('dsh-rea: analyze needs <target>')
+    return EXIT.usage
+  }
+  if (positionals.length > 1) {
+    console.error(`dsh-rea: unexpected argument(s): ${positionals.slice(1).join(' ')}`)
     return EXIT.usage
   }
   const kind = stringFlag(flags, 'kind') ?? 'analyze'
