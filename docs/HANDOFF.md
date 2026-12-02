@@ -33,6 +33,8 @@ v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标�
 - v8.1 拖拽：页面 `DataTransfer` 模拟拖入 `micro-smoke.exe`，输入框得到
   `@C:\Users\<user>\.dsh\dsh-rea\imports\drea-...-micro-smoke.exe`，磁盘字节为
   `4D-5A-90-00-03-00-00-00-04-00-00-00`；直接 POST 同端点返回 200 且落盘 6 字节。
+- v8.1 真实 exe：`samples/micro/micro-2.0.15/micro.exe`（12,882,432 字节）经导入端点写入后，
+  源与副本 SHA-256 均为 `77a8b925c885702b5605b4aebb8e77c7b15e5b03beeb14b7aa7e12b2b8d4ef3f`。
 - v8.1 Markdown：实机回答渲染出 2 个 `<p>`、3 个 `<li>`、4 个 `<strong>`、1 个 `<code>`，
   `white-space: normal`；截图 `.e2e/v8-markdown.png`、拖拽浮层 `.e2e/v8-drop-overlay.png`。
 - v8.1：桌面实机 `Page.reload` 后断言右栏 22%、引擎下拉含五种引擎、轨迹/统计 composer 均为 0、

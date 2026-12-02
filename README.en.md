@@ -56,7 +56,7 @@ Drag a file anywhere onto the workbench. A "Drop to add to the conversation" ove
 
 Behavior and limits:
 
-- **Types**: no extension filter. DSH Harness only accepts `image/png`, `image/jpeg`, `image/webp` and `image/gif`; this plugin accepts any type and is a strict superset. `.exe` has been verified byte-for-byte.
+- **Types**: no extension filter. DSH Harness only accepts `image/png`, `image/jpeg`, `image/webp` and `image/gif`; this plugin accepts any type and is a strict superset. `.exe` has been verified byte-for-byte (a 12.3 MiB `micro.exe` kept the same SHA-256 before and after import).
 - **Size**: up to **64 MiB** per file; the import endpoint accepts a 96 MiB body (about 86 MiB after base64 encoding).
 - **Why copy to disk**: the DSH renderer exposes no Electron `File.path`, `window.webUtils` or `window.require`, so the page cannot read the native absolute path. Sending bytes back to the local Host is the only way to give the Agent a real path without an external upload.
 - **Not an upload**: files stay under the local `imports/` directory.

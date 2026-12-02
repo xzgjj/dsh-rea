@@ -56,7 +56,7 @@ DSH 里原本只有一个通用对话入口。面对逆向工程这类“长任�
 
 细节与边界：
 
-- **类型**：不限制扩展名。DSH Harness 原生拖拽只接受 `image/png`、`image/jpeg`、`image/webp`、`image/gif`；本插件接受任意类型，是它的超集，`.exe` 已验证字节一致。
+- **类型**：不限制扩展名。DSH Harness 原生拖拽只接受 `image/png`、`image/jpeg`、`image/webp`、`image/gif`；本插件接受任意类型，是它的超集。`.exe` 已验证字节一致（12.3 MiB 的 `micro.exe` 导入前后 SHA-256 相同）。
 - **大小**：单文件 ≤ **64 MiB**；导入接口请求体 ≤ 96 MiB（base64 编码后约 86 MiB）。
 - **为什么落盘**：DSH 渲染进程没有暴露 Electron `File.path`、`window.webUtils` 或 `window.require`，页面拿不到原生拖入文件的绝对路径。字节回传本机 Host 再落盘，是唯一不依赖外部上传、又能让 Agent 拿到真实路径的做法。
 - **不是上传**：文件只写到本机 `imports/`，不出网。

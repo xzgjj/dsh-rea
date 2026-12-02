@@ -103,6 +103,8 @@ interface ActivityView {
 
 - [x] `POST /rea/api/files/import` 只接受 POST；成功返回 `{path,name,bytes}`，GET 为 405。
 - [x] `.exe` 12 字节样本经页面拖拽导入后，磁盘文件字节完全一致（`4D-5A-90-00-03-00-00-00-04-00-00-00`）。
+- [x] 真实 `samples/micro/micro-2.0.15/micro.exe`（12,882,432 字节）经导入端点写入后，源与副本
+  SHA-256 均为 `77a8b925c885702b5605b4aebb8e77c7b15e5b03beeb14b7aa7e12b2b8d4ef3f`。
 - [x] 路径穿越、控制字符、Windows 非法字符被清洗；空文件与非法 base64 返回 `INVALID_REQUEST`，超限返回 `PAYLOAD_TOO_LARGE`。
 - [x] 拖入时全页浮层出现；松手后 composer 追加 `@<绝对路径>` 并提示「已加入 1 个文件」。
 - [x] DSH Harness 原生的 png/jpeg/webp/gif 属于本实现超集的子集；本实现不按扩展名过滤。
