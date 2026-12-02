@@ -75,6 +75,10 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     const turn = messages.length
     push({ type: 'turn/start', data: { turn } })
     push({ type: 'step/start', data: { turn, step: 1 } })
+    push({
+      type: 'assistant/chunk',
+      data: { turn, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: 'internal plan ' } },
+    })
     push({ type: 'assistant/chunk', data: { chunk: { type: 'text-delta', text: 'hel' } } })
     push({ type: 'tool/call', data: { callId: 'c1', name: 'mcp__rea__strings', arguments: '{"limit":2}' } })
     push({
@@ -211,11 +215,45 @@ describe('runAgentTurn', () => {
     })
     expect(events.filter(event => event.type === 'step')).toHaveLength(2)
     expect(events.filter(event => event.type === 'tool')).toHaveLength(2)
-    expect(events.at(-1)).toEqual({ type: 'stats', stats: response.stats })
+    expect(events.at(-1)).toMatchObject({ type: 'stats', stats: response.stats })
   })
 
-  it('matches a result without a call id to the newest pending call', async () => {
-    const harness = makeHarness({ omitResultCallId: true })
+  it('announces the injected context, reasoning deltas and timestamps', async () => {
+    const harness = makeHarness({ resumeFails: true })
+    const events: RunEvent[] = []
+    const response = await runAgentTurn(harness.factory, {
+      conversationId: 'c-context',
+      message: 'where is the license check',
+      cwd: 'D:\\dsh',
+      model: { provider: 'deepseek', model: 'v4' },
+      priorTurns: [
+        { role: 'user', text: 'earlier question' },
+        { role: 'assistant', text: 'earlier answer' },
+      ],
+      onEvent: event => events.push(event),
+    })
+
+    const context = events.find(event => event.type === 'context')
+    expect(context).toBeDefined()
+    if (context?.type !== 'context') return
+    expect(context.items.map(item => item.id)).toEqual(['system', 'session', 'workspace', 'model', 'tools'])
+    expect(context.items).toContainEqual({
+      id: 'session',
+      label: '会话',
+      detail: '新建（回放最近 2 轮）',
+    })
+    expect(context.items).toContainEqual({ id: 'workspace', label: '工作目录', detail: 'D:\\dsh' })
+    expect(events.every(event => typeof event.at === 'number' && event.at > 0)).toBe(true)
+
+    const thinking = events.filter(event => event.type === 'thinking')
+    expect(thinking.length).toBeGreaterThan(0)
+    expect(thinking.map(event => (event.type === 'thinking' ? event.text : '')).join('')).toContain('plan')
+    expect(response.context?.map(item => item.id)).toEqual(['system', 'session', 'workspace', 'model', 'tools'])
+    // Reasoning stays out of the reply even though it is displayed live.
+    expect(response.reply).toBe('hello')
+  })
+
+  it('matches a result without a call id to the newest pending call', async () => {    const harness = makeHarness({ omitResultCallId: true })
     const events: RunEvent[] = []
     const response = await runAgentTurn(harness.factory, {
       conversationId: 'c-result',

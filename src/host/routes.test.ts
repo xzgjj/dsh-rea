@@ -119,7 +119,7 @@ describe('handleApi', () => {
     }
     expect(body.ok).toBe(true)
     expect(body.data.ok).toBe(true)
-    expect(body.data.contractVersion).toBe(6)
+    expect(body.data.contractVersion).toBe(8)
     expect(body.data.adapters).toEqual({ reaAdapterVersion: 1, supportedReaMajors: [7] })
     expect(body.data.jobs).toEqual({ running: 1, limit: 2 })
   })

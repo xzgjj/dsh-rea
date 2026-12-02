@@ -28,6 +28,7 @@ import { randomUUID } from 'node:crypto'
 import { ERROR_CODES, ReaError } from '../shared/contract.js'
 import type {
   ChatResponse,
+  ContextItem,
   ModelChoice,
   RunEvent,
   RunStats,
@@ -224,7 +225,8 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
     throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
   }
   const accumulator = new RunAccumulator(input.onDelta, input.onEvent)
-  const live = await ensureAgent(factory, input, accumulator)
+  const opened = await ensureAgent(factory, input, accumulator)
+  const live = opened.live
   const failure = new TurnFailure()
   live.failure = failure
   const abort = () => live.handle.agent.cancel({ kind: 'user' })
@@ -235,6 +237,9 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   }
   input.signal?.addEventListener('abort', abort, { once: true })
   const startedAt = Date.now()
+  const context = contextItems(input, opened.fresh)
+  accumulator.setContext(context)
+  input.onEvent?.({ type: 'context', items: context, at: startedAt })
   let reason: TurnReason
   try {
     live.handle.agent.followup(userMessage(input.message))
@@ -274,7 +279,7 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   const stats = accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals)
   live.totals = addTotals(live.totals, accumulator.turnTotals())
   const trace = accumulator.trace()
-  input.onEvent?.({ type: 'stats', stats })
+  input.onEvent?.({ type: 'stats', stats, at: Date.now() })
   const reply = accumulator.reply()
   if (reply === '') {
     quarantine(input.conversationId)
@@ -289,6 +294,7 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
     ops: [],
     stats,
     trace,
+    context,
   }
 }
 
@@ -394,7 +400,7 @@ async function ensureAgent(
   factory: AgentFactoryLike,
   input: AgentRunInput,
   accumulator: RunAccumulator,
-): Promise<LiveAgent> {
+): Promise<{ live: LiveAgent; fresh: boolean }> {
   const cached = liveAgents.get(input.conversationId)
   if (
     cached !== undefined &&
@@ -403,7 +409,7 @@ async function ensureAgent(
   ) {
     cached.current = accumulator
     cached.failure = undefined
-    return cached
+    return { live: cached, fresh: false }
   }
 
   const config = {
@@ -446,7 +452,39 @@ async function ensureAgent(
     },
   }
   liveAgents.set(input.conversationId, live)
-  return live
+  return { live, fresh: true }
+}
+
+/**
+ * Inputs the Host actually injected for one turn, in display order.
+ *
+ * These are facts from this call: the REA prompt section, whether the Harness
+ * session was resumed or recreated (and how many stored turns were replayed),
+ * the working directory, the model route, and the tool families registered on
+ * the agent scope. The page renders them verbatim as “上下文注入”.
+ *
+ * @param input - turn request.
+ * @param fresh - true when a new Harness session was created this turn.
+ * @returns ordered context items, each with a stable id.
+ */
+function contextItems(input: AgentRunInput, fresh: boolean): ContextItem[] {
+  const replay = input.priorTurns?.slice(-8).length ?? 0
+  const items: ContextItem[] = [
+    { id: 'system', label: '系统提示', detail: 'rea-workbench' },
+    {
+      id: 'session',
+      label: '会话',
+      detail: fresh ? `新建（回放最近 ${replay} 轮）` : '续接 Harness 会话',
+    },
+  ]
+  items.push({ id: 'workspace', label: '工作目录', detail: input.cwd ?? '未指定' })
+  items.push({
+    id: 'model',
+    label: '模型路由',
+    detail: input.model === undefined ? 'Harness 默认' : `${input.model.provider}/${input.model.model}`,
+  })
+  items.push({ id: 'tools', label: '工具', detail: 'REA MCP + rea_web_search / rea_web_fetch' })
+  return items
 }
 
 /** A lost Harness session gets a compact replay so earlier turns still count. */
@@ -463,6 +501,7 @@ class RunAccumulator {
   private lastReply = ''
   private readonly tools: ToolTrace[] = []
   private readonly byCall = new Map<string, ToolTrace>()
+  private contextItems: ContextItem[] = []
   private liveTurns = 0
   private liveSteps = 0
   private liveToolCalls = 0
@@ -480,6 +519,16 @@ class RunAccumulator {
     private readonly emit?: (event: RunEvent) => void,
   ) {}
 
+  /** Record the inputs injected for this turn (also persisted on the turn). */
+  setContext(items: ContextItem[]): void {
+    this.contextItems = items.map(item => ({ ...item }))
+  }
+
+  /** Inputs recorded for this turn, in display order. */
+  context(): ContextItem[] {
+    return this.contextItems.map(item => ({ ...item }))
+  }
+
   observe(raw: unknown): void {
     const event = asEvent(raw)
     if (event === null) return
@@ -491,7 +540,12 @@ class RunAccumulator {
       const turn = numberField(data, 'turn') ?? 0
       if (type === 'turn/start') this.liveTurns += 1
       if (type === 'turn/end') this.endDeferred.resolve(turnReason(data))
-      this.emit?.({ type: 'turn', turn, phase: type === 'turn/start' ? 'start' : 'end' })
+      this.emit?.({
+        type: 'turn',
+        turn,
+        phase: type === 'turn/start' ? 'start' : 'end',
+        at: Date.now(),
+      })
       return
     }
     if (type === 'step/start' || type === 'step/end') {
@@ -501,15 +555,31 @@ class RunAccumulator {
         turn: numberField(data, 'turn') ?? 0,
         step: numberField(data, 'step') ?? 0,
         phase: type === 'step/start' ? 'start' : 'end',
+        at: Date.now(),
       })
       return
     }
     if (type === 'assistant/chunk') {
       const chunk = recordField(data, 'chunk')
-      if (chunk !== null && stringField(chunk, 'type') === 'text-delta') {
+      if (chunk === null) return
+      const kind = stringField(chunk, 'type')
+      if (kind === 'text-delta') {
         const delta = stringField(chunk, 'text') ?? ''
         this.text += delta
         if (delta !== '') this.onDelta?.(delta)
+        return
+      }
+      if (kind === 'reasoning-delta') {
+        const delta = stringField(chunk, 'text') ?? ''
+        if (delta !== '') {
+          this.emit?.({
+            type: 'thinking',
+            turn: numberField(data, 'turn') ?? 0,
+            step: numberField(data, 'step') ?? 0,
+            text: delta,
+            at: Date.now(),
+          })
+        }
       }
       return
     }
@@ -539,7 +609,14 @@ class RunAccumulator {
       this.byCall.set(callId, entry)
       this.tools.push(entry)
       if (this.tools.length > TRACE_LIMIT) this.tools.shift()
-      this.emit?.({ type: 'tool', callId, name, phase: 'call', arguments: entry.arguments })
+      this.emit?.({
+        type: 'tool',
+        callId,
+        name,
+        phase: 'call',
+        arguments: entry.arguments,
+        at: Date.now(),
+      })
       return
     }
     if (type === 'tool/result') {
@@ -560,7 +637,15 @@ class RunAccumulator {
       }
       const emitted = entry?.callId ?? callId
       if (emitted !== null && emitted !== undefined) {
-        this.emit?.({ type: 'tool', callId: emitted, name: entry?.name ?? 'tool', phase: 'result', result, ok })
+        this.emit?.({
+          type: 'tool',
+          callId: emitted,
+          name: entry?.name ?? 'tool',
+          phase: 'result',
+          result,
+          ok,
+          at: Date.now(),
+        })
       }
       return
     }

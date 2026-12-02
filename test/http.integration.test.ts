@@ -114,7 +114,7 @@ describe('HTTP carrier', () => {
     const status = await send({ method: 'GET', path: '/rea/api/status' })
     expect(status.status).toBe(200)
     const payload = JSON.parse(status.body) as { data: { contractVersion: number } }
-    expect(payload.data.contractVersion).toBe(6)
+    expect(payload.data.contractVersion).toBe(8)
 
     const jobs = await send({ method: 'GET', path: '/rea/api/jobs' })
     expect(jobs.status).toBe(200)

@@ -6,8 +6,8 @@
  * `/rea/api/*`. Keep `docs/CONTRACT.md` in sync when it changes.
  */
 
-/** Version of the HTTP/UI contract in `docs/CONTRACT.md`. */
-export const CONTRACT_VERSION = 6
+/** Version of the HTTP/UI contract in `docs/CONTRACT.md` (v8, 2026-12-02). */
+export const CONTRACT_VERSION = 8
 
 /** Analysis operations the workbench can start. `doctor` needs no target. */
 export const JOB_KINDS = [
@@ -202,6 +202,8 @@ export interface ChatResponse {
   stats?: RunStats
   /** Tool calls made while answering this turn. */
   trace?: ToolTrace[]
+  /** Inputs the Host injected for this turn, in display order. */
+  context?: ContextItem[]
 }
 
 /** One durable conversation turn owned by the Host. */
@@ -218,6 +220,8 @@ export interface StoredTurn {
   stats?: RunStats
   /** Tool calls captured for this answer. */
   trace?: ToolTrace[]
+  /** Inputs the Host injected for this answer, kept for the trajectory page. */
+  context?: ContextItem[]
 }
 
 /** One conversation in the workspace rail. */
@@ -264,12 +268,43 @@ export interface ToolTrace {
   ok?: boolean
 }
 
-/** Live event sent on the chat SSE stream while an agent turn runs. */
+/**
+ * One input the Host actually handed to the model before this turn.
+ *
+ * `label` is the human-readable name shown in the conversation's
+ * “上下文注入” row; `detail` carries the concrete value when it is short
+ * enough to show. Items are facts from the Host, never guesses.
+ */
+export interface ContextItem {
+  id: string
+  label: string
+  detail?: string
+}
+
+/**
+ * Live event sent on the chat SSE stream while an agent turn runs.
+ *
+ * Every frame carries `at` (epoch milliseconds) so the trajectory view can
+ * lay turns out on a real time axis. `context` is emitted once per turn;
+ * `thinking` carries reasoning deltas that are displayed but never merged
+ * into the reply text.
+ */
 export type RunEvent =
-  | { type: 'turn'; turn: number; phase: 'start' | 'end' }
-  | { type: 'step'; turn: number; step: number; phase: 'start' | 'end' }
-  | { type: 'tool'; callId: string; name: string; phase: 'call' | 'result'; arguments?: string; result?: string; ok?: boolean }
-  | { type: 'stats'; stats: RunStats }
+  | { type: 'turn'; turn: number; phase: 'start' | 'end'; at: number }
+  | { type: 'step'; turn: number; step: number; phase: 'start' | 'end'; at: number }
+  | {
+      type: 'tool'
+      callId: string
+      name: string
+      phase: 'call' | 'result'
+      arguments?: string
+      result?: string
+      ok?: boolean
+      at: number
+    }
+  | { type: 'context'; items: ContextItem[]; at: number }
+  | { type: 'thinking'; turn: number; step: number; text: string; at: number }
+  | { type: 'stats'; stats: RunStats; at: number }
 
 /** `GET /rea/api/chat/history` payload. */
 export interface ChatHistoryView {
@@ -445,4 +480,21 @@ export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} ms`
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
   return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`
+}
+
+/**
+ * Format a turn duration the way the harness footer shows it (`21分35秒`).
+ *
+ * Sub-second turns round up to `1秒` so a fast answer never reads `0秒`.
+ *
+ * @param ms - elapsed milliseconds.
+ * @returns a Chinese duration such as `3秒`, `1分5秒` or `21分35秒`.
+ */
+export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  const total = ms < 1000 ? 1 : Math.round(ms / 1000)
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  if (minutes === 0) return `${seconds}秒`
+  return seconds === 0 ? `${minutes}分` : `${minutes}分${seconds}秒`
 }

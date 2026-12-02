@@ -426,6 +426,7 @@ async function answerTurn(
         ...(response.ops.length === 0 ? {} : { ops: response.ops }),
         ...(response.stats === undefined ? {} : { stats: response.stats }),
         ...(response.trace === undefined ? {} : { trace: response.trace }),
+        ...(response.context === undefined ? {} : { context: response.context }),
       },
     ],
     request.conversationId,
