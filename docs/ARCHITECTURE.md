@@ -1,0 +1,47 @@
+# 架构与工程规范
+
+## 模块边界
+
+| 层 | 目录 | 职责 | 依赖 |
+|---|---|---|---|
+| shared | `src/shared` | 纯函数与类型：契约、目标校验、任务状态机、命令参数构造 | 无（不依赖 Node/React） |
+| host | `src/host` | 配置解析、运行时探测、任务管理、`/rea/api/*` 路由、错误边界 | Node 内置 + shared |
+| client | `src/client` | Plugins 页标签页与工作台 UI（React 由宿主注入） | shared（打包内联） |
+| cli | `src/cli` | 运维 CLI（doctor/verify/plan/analyze/catalog） | Node 内置 + shared |
+
+规则：
+- shared 不导入 host/client/cli；host 不导入 client；client 不直接执行进程。
+- 外部接口（HTTP 路由、CLI 命令、config schema）只在 `docs/CONTRACT.md` 定义，代码实现与文档同改。
+- 错误：底层抛 `ReaError`，只在路由边界与 CLI 顶层转成输出；不吞错。
+
+## 数据流
+
+```
+Client 工作台 --fetch /rea/api/*--> Host 路由
+Host 路由 --> JobManager --> spawn(node, reaScript, args, env) --> stdout JSON
+Host 路由 --> mcpManager.list()/restart() / 文件系统探测
+```
+
+## 构建与运行
+
+- 开发：TypeScript（strict），`tsc --noEmit` 只做类型检查。
+- 产物：esbuild 打包 `src/host/index.ts → lib/host/index.js`、`src/client/entry.ts → lib/client.js`；CLI `src/cli/index.ts → lib/cli.js`。
+- 测试：vitest，共享层与路由/任务状态机为重点；进程边界用注入的假实现。
+
+## 测试分层
+
+1. 单测（每次修改后必须跑）：shared 纯函数、host 配置解析、任务状态机、路由错误映射。
+2. 集成：用假 spawn/假 mcpManager 驱动真实路由 handler（HTTP 级）。
+3. 端到端（阶段末）：装进临时 profile，`dsh web --profile <tmp> --port 0` 启动，请求 `/rea/api/status` 验证 200；GUI 由用户确认。
+4. 回归：每个修复 bug 的场景必须留成一条测试。
+
+## CI
+
+`npm run ci` = `typecheck → test → verify → build`。每次修改后跑通才继续。
+`scripts/verify-bundle.mjs` 校验 manifest/exports/files/patch/locale/icon 与构建产物存在。
+
+## 快照与回溯
+
+- git 提交按阶段打 tag（`stage-0` … `stage-6`），回滚 `git checkout <tag>`。
+- 安装态回滚：插件页卸载 bundle，或恢复 profile 备份。
+- 详见 `docs/ROLLBACK.md`。

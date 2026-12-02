@@ -1,0 +1,142 @@
+# dsh-rea CLI
+
+运维用命令行：检查隔离运行时就绪状态、校验 bundle、打印注册片段、直接跑一次 REA 分析。
+CLI 不读写 DSH profile，不修改全局环境。
+
+## 1. 入口模式
+
+| 模式 | 命令 | 适用 |
+|---|---|---|
+| 直接执行 | `node bin/dsh-rea.mjs <cmd>` | 开发、无全局安装 |
+| npm exec | `npm exec -- dsh-rea <cmd>`（在本包目录） | 本包内使用 |
+| 全局链接 | `npm link` 后 `dsh-rea <cmd>` | 日常使用（可选） |
+| 脚本化 | `node bin/dsh-rea.mjs <cmd> --json` | CI、自动化，输出单行 JSON |
+
+`--json` 时 stdout 只有一个 JSON 对象；诊断与进度写 stderr。
+
+## 2. 命令列表
+
+| 命令 | 用途 | 关键参数 | 退出码 |
+|---|---|---|---|
+| `doctor` | 检查 Node / REA / Ghidra / JDK 就绪状态 | `--json` | 0 就绪 / 1 未就绪 |
+| `verify` | 校验 bundle 清单、文件、locale、icon、构建产物 | `--json` | 0 通过 / 1 失败 |
+| `plan` | 打印 MCP 行与插件 config 的 YAML 片段 | `--json` | 0 |
+| `analyze` | 通过隔离 Node 调用 REA CLI 执行一次分析 | `<target>` `--kind` `--selector` `--provider` `--timeout` `--json` | 0 / 2 / 3 / 4 / 5 |
+| `catalog` | 打印工具目录（family 分组） | `--json` | 0 |
+
+## 3. 子命令语法与参数
+
+### doctor
+
+```text
+dsh-rea doctor [--json]
+```
+
+检查项：Node 路径与版本（是否满足 REA 要求）、REA 入口脚本存在、Ghidra 目录与
+`Ghidra/application.properties` 版本、JDK 可执行与版本。只读，不启动引擎。
+
+### verify
+
+```text
+dsh-rea verify [--json]
+```
+
+等价于 `npm run verify`：manifest、exports、`cordis.patch.yml` 行、locale、icon、
+`lib/` 构建产物。
+
+### plan
+
+```text
+dsh-rea plan [--json]
+```
+
+输出两段可直接粘贴的 YAML：`rea-mcp` 行（MCP client）与 `dsh-rea` 行（插件 config）。
+
+### analyze
+
+```text
+dsh-rea analyze <target> [--kind analyze|function|decompile|search|instructions]
+                          [--selector <name|0xADDR>] [--provider <id>]
+                          [--timeout <ms>] [--config <file>] [--json]
+```
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `<target>` | 是 | 绝对路径；存在性、类型、NUL/空串校验 |
+| `--kind` | 否 | 默认 `analyze`；`function`/`decompile`/`instructions` 需要 `--selector` |
+| `--selector` | 视 kind | 函数名或十六进制地址 |
+| `--provider` | 否 | `ghidra` 等；省略交给 REA 选择 |
+| `--timeout` | 否 | 毫秒，默认 330000 |
+| `--config` | 否 | JSON 配置文件，覆盖默认路径 |
+| `--json` | 否 | 单行 JSON 输出 |
+
+输出（JSON）：`{ ok, provider, durationMs, truncated, text }`。
+
+### catalog
+
+```text
+dsh-rea catalog [--json]
+```
+
+## 4. Profile / 配置加载机制
+
+CLI **不读取** DSH profile；它只读本包的 `cordis.patch.yml` 与 `package.json`。
+
+优先级（高 → 低）：命令行参数 → `DSH_REA_*` 环境变量 → `--config` 文件 → bundle 默认值。
+
+| 键 | 环境变量 | 默认 |
+|---|---|---|
+| `engineRoot` | `DSH_REA_ENGINE_ROOT` | `D:/rea-engines` |
+| `nodeExecutable` | `DSH_REA_NODE` | `D:/rea-engines/node-v22.23.5-win-x64/node.exe` |
+| `reaScript` | `DSH_REA_SCRIPT` | `D:/dsh/vendor/rea-agents/node_modules/rea-agents/scripts/rea.mjs` |
+| `ghidraHome` | `DSH_REA_GHIDRA_HOME` | `D:/rea-engines/ghidra_12.2_PUBLIC` |
+| `javaHome` | `DSH_REA_JAVA_HOME` | `D:/rea-engines/jdk-25` |
+| `jobTimeoutMs` | `DSH_REA_TIMEOUT_MS` | `330000` |
+| `maxOutputChars` | — | `200000` |
+
+## 5. 插件管理方式
+
+| 操作 | 方式 |
+|---|---|
+| 安装 | DSH 插件页 → 添加插件 → 目录 `D:\dsh\plugins\dsh-rea` |
+| 启用/停用 | 插件页对应 bundle 的开关 |
+| 卸载 | 插件页卸载（同时移除 MCP 行） |
+| 升级 | 覆盖源码 → `npm run ci` → 重启 DSH |
+| 回滚 | `git checkout <tag>` → `npm install` → `npm run build` |
+
+## 6. 环境变量与权限
+
+- 仅 CLI 子进程使用 `DSH_REA_*`；不写全局。
+- REA 子进程额外注入 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`（来自配置），不读取用户环境。
+- 只执行配置里固定的 `nodeExecutable` 与 `reaScript`；参数数组传递，不经 shell。
+- 目标文件只读；不创建临时文件、不写目标目录。
+
+## 7. 典型示例
+
+```bash
+# 安装后自检
+node bin/dsh-rea.mjs doctor
+
+# 打印注册片段（手工注册时）
+node bin/dsh-rea.mjs plan
+
+# 反编译一个函数
+node bin/dsh-rea.mjs analyze "C:/Windows/System32/notepad.exe" --kind decompile --selector main --json
+
+# 脚本化：只取伪代码文本
+node bin/dsh-rea.mjs analyze D:/samples/app.exe --kind decompile --selector 0x1000 --json | jq -r .text
+
+# 校验 bundle（CI 同款）
+node bin/dsh-rea.mjs verify
+```
+
+## 8. 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 1 | 检查未通过（doctor/verify） |
+| 2 | 用法错误 |
+| 3 | 运行时就绪检查失败（Node/REA/引擎） |
+| 4 | 目标路径非法或不存在 |
+| 5 | 分析失败（REA 返回错误或超时） |

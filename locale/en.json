@@ -1,0 +1,67 @@
+{
+  "meta": {
+    "title": "REA workbench",
+    "description": "Reverse-engineer binaries, applications and packages with REA: check engine readiness and run page-side analysis without leaving DeepSeek Harness."
+  },
+  "tab": {
+    "label": "REA workbench"
+  },
+  "status": {
+    "title": "Status",
+    "connected": "MCP connected",
+    "disconnected": "MCP not connected",
+    "tools": "{count} tools",
+    "reaVersion": "REA {version}",
+    "node": "Node {version}",
+    "nodeIncompatible": "Node version is not supported by REA"
+  },
+  "engine": {
+    "title": "Engines and runtime",
+    "ready": "Ready",
+    "missing": "Not found",
+    "path": "Path",
+    "ghidra": "Ghidra",
+    "java": "JDK",
+    "node": "Node runtime",
+    "rea": "REA package",
+    "recheck": "Re-check"
+  },
+  "analyze": {
+    "title": "Analyze a target",
+    "target": "Target path",
+    "targetPlaceholder": "D:\\path\\to\\binary.exe",
+    "operation": "Operation",
+    "selector": "Function name or address",
+    "selectorPlaceholder": "main or 0x1000",
+    "provider": "Provider",
+    "run": "Run",
+    "cancel": "Cancel",
+    "running": "Running…",
+    "empty": "Results appear here.",
+    "duration": "Finished in {duration}",
+    "truncated": "Output truncated to {chars} characters.",
+    "kinds": {
+      "doctor": "Doctor",
+      "analyze": "Overview",
+      "function": "Function dossier",
+      "decompile": "Decompile",
+      "search": "Search",
+      "instructions": "Instructions"
+    }
+  },
+  "catalog": {
+    "title": "Tool catalog",
+    "search": "Filter tools",
+    "families": "{count} families"
+  },
+  "prompt": {
+    "title": "Prompt starter",
+    "copy": "Copy prompt",
+    "copied": "Copied"
+  },
+  "errors": {
+    "title": "Diagnostics",
+    "none": "No errors",
+    "requestFailed": "Request failed: {message}"
+  }
+}

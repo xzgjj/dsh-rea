@@ -1,0 +1,220 @@
+/**
+ * Shared contract for the dsh-rea workbench.
+ *
+ * This module is pure: no Node, no React, no I/O. It is the single place that
+ * names job kinds, states, error codes, and the shapes exchanged over
+ * `/rea/api/*`. Keep `docs/CONTRACT.md` in sync when it changes.
+ */
+
+/** Analysis operations the workbench can start. `doctor` needs no target. */
+export const JOB_KINDS = [
+  'doctor',
+  'analyze',
+  'function',
+  'decompile',
+  'search',
+  'instructions',
+] as const
+
+/** A job kind is one of {@link JOB_KINDS}. */
+export type JobKind = (typeof JOB_KINDS)[number]
+
+/** Lifecycle of one analysis job; terminal states never change. */
+export const JOB_STATES = ['running', 'succeeded', 'failed', 'canceled'] as const
+
+/** A job state is one of {@link JOB_STATES}. */
+export type JobState = (typeof JOB_STATES)[number]
+
+/** Request body accepted by `POST /rea/api/jobs`. */
+export interface JobRequest {
+  kind: JobKind
+  /** Absolute target path; required for every kind except `doctor`. */
+  target?: string
+  /** Function name or address for `function` / `decompile` / `instructions`. */
+  selector?: string
+  /** Explicit REA provider id; omitted lets REA choose. */
+  provider?: string
+}
+
+/** Normalized analysis output. */
+export interface JobResult {
+  provider?: string
+  text: string
+  truncated: boolean
+  meta?: Record<string, unknown>
+}
+
+/** Error payload carried in HTTP responses and job records. */
+export interface ReaErrorPayload {
+  code: ReaErrorCode
+  message: string
+  details?: Record<string, unknown>
+}
+
+/** Everything a client may observe about one job. */
+export interface JobView {
+  id: string
+  kind: JobKind
+  state: JobState
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  durationMs?: number
+  exitCode?: number | null
+  result?: JobResult
+  error?: ReaErrorPayload
+}
+
+/** A file the workbench can analyze, resolved by the Host. */
+export interface TargetInfo {
+  path: string
+  exists: boolean
+  sizeBytes?: number
+  kind: TargetKind
+}
+
+/** Coarse target classification used for hints and prompt templates. */
+export type TargetKind =
+  | 'binary'
+  | 'apk'
+  | 'dotnet'
+  | 'javascript-bundle'
+  | 'pcap'
+  | 'unknown'
+
+/** Startup checks the Host reports without spawning anything. */
+export interface RuntimeInfo {
+  nodePath: string
+  nodeVersion?: string
+  nodeCompatible: boolean
+  reaScript: string
+  reaInstalled: boolean
+  reaVersion?: string
+  ghidraPath: string
+  ghidraPresent: boolean
+  javaPath: string
+  javaPresent: boolean
+}
+
+/** MCP side effect observed through `mcpManager`. */
+export interface McpInfo {
+  serverName: string
+  connected: boolean
+  toolCount: number
+  error?: string
+}
+
+/** `GET /rea/api/status` payload. */
+export interface StatusSnapshot {
+  ok: boolean
+  runtime: RuntimeInfo
+  mcp: McpInfo
+  jobs: {
+    running: number
+    limit: number
+  }
+}
+
+/** One tool family in the shipped catalog. */
+export interface CatalogFamily {
+  id: string
+  name: string
+  summary: string
+  tools: CatalogTool[]
+}
+
+/** One MCP tool row in the shipped catalog. */
+export interface CatalogTool {
+  name: string
+  summary: string
+}
+
+/** `GET /rea/api/catalog` payload. */
+export interface CatalogView {
+  generatedFor: string
+  families: CatalogFamily[]
+}
+
+/** Error codes shared by the Host, the CLI, and the workbench. */
+export const ERROR_CODES = {
+  INVALID_REQUEST: 'INVALID_REQUEST',
+  INVALID_TARGET: 'INVALID_TARGET',
+  TARGET_NOT_FOUND: 'TARGET_NOT_FOUND',
+  TARGET_NOT_FILE: 'TARGET_NOT_FILE',
+  REA_NOT_INSTALLED: 'REA_NOT_INSTALLED',
+  NODE_INCOMPATIBLE: 'NODE_INCOMPATIBLE',
+  ENGINE_MISSING: 'ENGINE_MISSING',
+  JOB_NOT_FOUND: 'JOB_NOT_FOUND',
+  JOB_LIMIT: 'JOB_LIMIT',
+  TIMEOUT: 'TIMEOUT',
+  CANCELED: 'CANCELED',
+  SPAWN_FAILED: 'SPAWN_FAILED',
+  PROVIDER_ERROR: 'PROVIDER_ERROR',
+  INTERNAL: 'INTERNAL',
+} as const
+
+/** A known error code. */
+export type ReaErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES]
+
+/** The single error type crossing module boundaries. */
+export class ReaError extends Error {
+  readonly code: ReaErrorCode
+  readonly details?: Record<string, unknown>
+
+  /**
+   * @param code - stable machine-readable code.
+   * @param message - human-readable message; safe to show in the page.
+   * @param details - optional structured context (paths, exit codes).
+   */
+  constructor(code: ReaErrorCode, message: string, details?: Record<string, unknown>) {
+    super(message)
+    this.name = 'ReaError'
+    this.code = code
+    this.details = details
+  }
+
+  /** Serialize for HTTP responses and job records. */
+  toPayload(): ReaErrorPayload {
+    return this.details === undefined
+      ? { code: this.code, message: this.message }
+      : { code: this.code, message: this.message, details: this.details }
+  }
+}
+
+/** Whether `value` is a known job kind. */
+export function isJobKind(value: unknown): value is JobKind {
+  return typeof value === 'string' && (JOB_KINDS as readonly string[]).includes(value)
+}
+
+/** Whether `value` names a terminal job state. */
+export function isTerminal(state: JobState): boolean {
+  return state === 'succeeded' || state === 'failed' || state === 'canceled'
+}
+
+/**
+ * Truncate text to a code-unit budget without splitting a surrogate pair.
+ *
+ * @param text - source text.
+ * @param maxChars - maximum UTF-16 code units to keep.
+ * @returns the kept text and whether anything was dropped.
+ */
+export function truncateText(text: string, maxChars: number): { text: string; truncated: boolean } {
+  if (text.length <= maxChars) return { text, truncated: false }
+  let end = Math.max(0, maxChars)
+  const code = text.charCodeAt(end - 1)
+  if (end > 0 && code >= 0xd800 && code <= 0xdbff) end -= 1
+  return { text: text.slice(0, end), truncated: true }
+}
+
+/**
+ * Format a duration for the page.
+ *
+ * @param ms - elapsed milliseconds.
+ * @returns a compact human string such as `820 ms` or `1.4 s`.
+ */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
+  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`
+}
