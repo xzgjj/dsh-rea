@@ -33,6 +33,7 @@ DSH 插件页 → 添加插件 → 选择 `D:\dsh\plugins\dsh-rea`（本地目�
 ## 文档
 
 - [接口契约](docs/CONTRACT.md)
+- [工作台设计](docs/WORKBENCH-DESIGN.md)
 - [架构与工程规范](docs/ARCHITECTURE.md)
 - [版本管理与 REA 适配](docs/COMPAT.md)
 - [CLI](docs/CLI.md)

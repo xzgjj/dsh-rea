@@ -106,4 +106,23 @@ export const WORKBENCH_CSS = `
 .drea-error { margin-top: 10px; color: var(--dsw-alias-state-error-primary); font-size: 12.5px; word-break: break-word; }
 .drea-toolbar { display: flex; align-items: center; gap: 8px; }
 .drea-search { min-height: 30px; height: 30px; }
+.drea-intent { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.drea-intent-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+}
+.drea-intent-input:focus { border-color: var(--dsw-alias-brand-primary); }
+.drea-intent-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.drea-intent-actions .drea-hint { margin: 0; }
 `

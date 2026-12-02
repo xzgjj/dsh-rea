@@ -59,18 +59,20 @@
       "decompile": "Decompile",
       "search": "Search",
       "instructions": "Instructions"
-    }
+    },
+    "intentPlaceholder": "Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.",
+    "intentHint": "Parsed locally: extracts the path and suggests an operation. No model call.",
+    "intentFill": "Fill from text",
+    "intentNoMatch": "No path or operation recognized; please fill the fields manually."
   },
   "catalog": {
     "title": "Tool catalog",
     "search": "Filter tools",
     "families": "{count} families",
-    "empty": "No tools registered yet."
-  },
-  "prompt": {
-    "title": "Prompt starter",
-    "copy": "Copy prompt",
-    "copied": "Copied"
+    "empty": "No tools registered yet.",
+    "expand": "Show {count} tools",
+    "collapse": "Collapse",
+    "collapsedHint": "{count} tools available. These tools are also callable from any DSH conversation."
   },
   "errors": {
     "title": "Diagnostics",

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Client dictionaries.
  *
  * `locale/*.json` carries the Plugin Manager display metadata and stays nested;
@@ -43,6 +43,11 @@ export const EN = {
     title: 'Analyze a target',
     target: 'Target path',
     targetPlaceholder: 'D:\\path\\to\\binary.exe',
+    intentPlaceholder:
+      'Describe what you want to find out, e.g. decompile D:\\samples\\app.exe and look for the license check.',
+    intentHint: 'Parsed locally: extracts the path and suggests an operation. No model call.',
+    intentFill: 'Fill from text',
+    intentNoMatch: 'No path or operation recognized; please fill the fields manually.',
     operation: 'Operation',
     selector: 'Function name or address',
     selectorPlaceholder: 'main or 0x1000',
@@ -74,11 +79,9 @@ export const EN = {
     search: 'Filter tools',
     families: '{count} families',
     empty: 'No tools registered yet.',
-  },
-  prompt: {
-    title: 'Prompt starter',
-    copy: 'Copy prompt',
-    copied: 'Copied',
+    expand: 'Show {count} tools',
+    collapse: 'Collapse',
+    collapsedHint: '{count} tools available. These tools are also callable from any DSH conversation.',
   },
   errors: {
     title: 'Diagnostics',
@@ -128,6 +131,10 @@ export const ZH = {
     title: '分析目标',
     target: '目标路径',
     targetPlaceholder: 'D:\\path\\to\\binary.exe',
+    intentPlaceholder: '用一句话描述你想查什么，例如：反编译 D:\\samples\\app.exe，看看授权校验在哪。',
+    intentHint: '本地识别路径与操作，不调用模型；识别不了就手动填。',
+    intentFill: '识别并填充',
+    intentNoMatch: '没识别出路径或操作，请手动填写。',
     operation: '操作',
     selector: '函数名或地址',
     selectorPlaceholder: 'main 或 0x1000',
@@ -159,11 +166,9 @@ export const ZH = {
     search: '筛选工具',
     families: '{count} 个族',
     empty: '暂无已注册工具。',
-  },
-  prompt: {
-    title: '提示词启动器',
-    copy: '复制提示词',
-    copied: '已复制',
+    expand: '展开 {count} 个工具',
+    collapse: '收起',
+    collapsedHint: '共 {count} 个工具；这些工具在任意 DSH 对话里也可以直接调用。',
   },
   errors: {
     title: '诊断',
@@ -207,3 +212,4 @@ export const EN_FLAT = flattenDict(EN)
 
 /** Flat Chinese dictionary for the locale service. */
 export const ZH_FLAT = flattenDict(ZH)
+

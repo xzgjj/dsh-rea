@@ -17,9 +17,7 @@ import {
   type JobRequest,
   type JobView,
   type StatusSnapshot,
-  type TargetKind,
 } from '../shared/contract.js'
-import { detectTargetKind } from '../shared/target.js'
 import {
   ApiError,
   cancelJob,
@@ -32,8 +30,9 @@ import {
   waitForJob,
   type FetchLike,
 } from './api.js'
-import { buildPrompt } from './prompt.js'
+import { parseIntent } from './intent.js'
 import { CONTRACT_VERSION } from '../shared/contract.js'
+import { toolSummary } from './tool-locale.js'
 
 /** The host-provided React runtime. */
 export type ReactApi = typeof ReactNamespace
@@ -218,6 +217,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   function Analyzer(): ReactElement {
+    const [intent, setIntent] = React.useState('')
     const [target, setTarget] = React.useState('')
     const [kind, setKind] = React.useState<JobKind>('analyze')
     const [selector, setSelector] = React.useState('')
@@ -235,6 +235,17 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       (!needsSelector || selector.trim() !== '')
 
     const kindLabel = (value: JobKind): string => tr(`analyze.kinds.${value}`)
+
+    function fillFromIntent(): void {
+      const draft = parseIntent(intent)
+      if (draft.target !== undefined) setTarget(draft.target)
+      if (draft.kind !== undefined) setKind(draft.kind)
+      if (draft.target === undefined && draft.kind === undefined) {
+        setError(tr('analyze.intentNoMatch'))
+        return
+      }
+      setError(null)
+    }
 
     async function run(): Promise<void> {
       const controller = new AbortController()
@@ -294,6 +305,32 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               tr('analyze.run'),
             ),
       },
+      h(
+        'div',
+        { className: 'drea-intent' },
+        h('textarea', {
+          className: 'drea-intent-input',
+          value: intent,
+          placeholder: tr('analyze.intentPlaceholder'),
+          rows: 3,
+          onChange: (event: { target: { value: string } }) => setIntent(event.target.value),
+        }),
+        h(
+          'div',
+          { className: 'drea-intent-actions' },
+          h('span', { className: 'drea-hint' }, tr('analyze.intentHint')),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'drea-btn',
+              onClick: fillFromIntent,
+              disabled: intent.trim() === '' || busy,
+            },
+            tr('analyze.intentFill'),
+          ),
+        ),
+      ),
       h(
         'div',
         { className: 'drea-form' },
@@ -380,6 +417,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
   }
 
   function Catalog(props: { catalog: CatalogView | null }): ReactElement {
+    const [open, setOpen] = React.useState(false)
     const [filter, setFilter] = React.useState('')
     const families = props.catalog?.families ?? []
     const tools = families.flatMap(family => family.tools)
@@ -388,35 +426,53 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       ? tools
       : tools.filter(
           tool =>
-            tool.name.toLowerCase().includes(needle) || tool.summary.toLowerCase().includes(needle),
+            tool.name.toLowerCase().includes(needle) ||
+            toolSummary(tool.name, tool.summary).toLowerCase().includes(needle),
         )
     return h(
       Card,
       {
         title: tr('catalog.title'),
         hint: tr('catalog.families', { count: families.length }),
-        actions: h('input', {
-          className: 'drea-input drea-search',
-          value: filter,
-          placeholder: tr('catalog.search'),
-          onChange: (event: { target: { value: string } }) => setFilter(event.target.value),
-          style: { maxWidth: 180 },
-        }),
-      },
-      visible.length === 0
-        ? h('p', { className: 'drea-empty' }, tr('catalog.empty'))
-        : h(
-            'div',
-            { className: 'drea-list' },
-            ...visible.map(tool =>
-              h(
-                'div',
-                { className: 'drea-tool', key: tool.name },
-                h('span', { className: 'drea-tool-name' }, tool.name),
-                h('span', { className: 'drea-tool-desc' }, tool.summary),
-              ),
-            ),
+        actions: h(
+          'div',
+          { className: 'drea-toolbar' },
+          open
+            ? h('input', {
+                className: 'drea-input drea-search',
+                value: filter,
+                placeholder: tr('catalog.search'),
+                onChange: (event: { target: { value: string } }) => setFilter(event.target.value),
+                style: { maxWidth: 180 },
+              })
+            : null,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'drea-btn',
+              onClick: () => setOpen(value => !value),
+            },
+            open ? tr('catalog.collapse') : tr('catalog.expand', { count: tools.length }),
           ),
+        ),
+      },
+      open
+        ? visible.length === 0
+          ? h('p', { className: 'drea-empty' }, tr('catalog.empty'))
+          : h(
+              'div',
+              { className: 'drea-list' },
+              ...visible.map(tool =>
+                h(
+                  'div',
+                  { className: 'drea-tool', key: tool.name },
+                  h('span', { className: 'drea-tool-name' }, tool.name),
+                  h('span', { className: 'drea-tool-desc' }, toolSummary(tool.name, tool.summary)),
+                ),
+              ),
+            )
+        : h('p', { className: 'drea-empty' }, tr('catalog.collapsedHint', { count: tools.length })),
     )
   }
 
@@ -458,59 +514,6 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               ),
             ),
           ),
-    )
-  }
-
-  function PromptStarter(): ReactElement {
-    const [path, setPath] = React.useState('')
-    const [copied, setCopied] = React.useState(false)
-    const kind: TargetKind = detectTargetKind(path)
-    const prompt = path.trim() === '' ? '' : buildPrompt(kind, path.trim())
-
-    async function copy(): Promise<void> {
-      if (prompt === '') return
-      try {
-        await navigator.clipboard.writeText(prompt)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
-      } catch {
-        setCopied(false)
-      }
-    }
-
-    return h(
-      Card,
-      {
-        title: tr('prompt.title'),
-        actions: h(
-          'button',
-          {
-            type: 'button',
-            className: 'drea-btn',
-            onClick: () => void copy(),
-            disabled: prompt === '',
-          },
-          copied ? tr('prompt.copied') : tr('prompt.copy'),
-        ),
-      },
-      h(
-        'label',
-        { className: 'drea-field' },
-        h('span', { className: 'drea-label' }, tr('analyze.target')),
-        h('input', {
-          className: 'drea-input',
-          value: path,
-          placeholder: tr('analyze.targetPlaceholder'),
-          onChange: (event: { target: { value: string } }) => setPath(event.target.value),
-        }),
-      ),
-      h('textarea', {
-        className: 'drea-textarea',
-        value: prompt,
-        readOnly: true,
-        placeholder: tr('analyze.empty'),
-        style: { marginTop: 12 },
-      }),
     )
   }
 
@@ -632,7 +635,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
       h(
         'div',
         { className: 'drea-grid' },
-        h('div', { className: 'drea-stack' }, h(Analyzer), h(Catalog, { catalog })),
+        h('div', { className: 'drea-stack' }, h(Analyzer)),
         h(
           'div',
           { className: 'drea-stack' },
@@ -642,10 +645,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
             onRestart: () => void restart(),
             restarting,
           }),
-          h(PromptStarter),
+          h(Diagnostics, { jobs, onRefresh: () => void load(true) }),
         ),
       ),
-      h(Diagnostics, { jobs, onRefresh: () => void load(true) }),
+      h(Catalog, { catalog }),
       h('span', { style: visuallyHidden }, 'dsh-rea'),
     )
   }
@@ -661,3 +664,4 @@ function messageOf(error: unknown): string {
 export function isFinalState(state: JobView['state']): boolean {
   return DONE_STATES.has(state)
 }
+

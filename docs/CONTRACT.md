@@ -18,9 +18,9 @@
 | A 状态总览 | MCP 连接、工具数、REA 版本、Node 运行时 | `GET /rea/api/status` |
 | B 引擎与运行时 | 路径、版本、就绪状态；按钮：重新检查（重取 status）、重启连接（`POST /restart`） | status + restart |
 | C 分析面板 | 目标路径、操作、选择器、运行/取消、结果区 | `POST/GET/DELETE /rea/api/jobs` |
-| D 工具目录 | 运行时注册的 `mcp__rea__*` 工具（单 family `loaded`） | `GET /rea/api/catalog` |
-| E 提示词启动器 | 按目标类型生成调查提示词，一键复制 | 本地模板（无网络） |
-| F 诊断 | 最近任务（种类、状态、耗时、错误） | `GET /rea/api/jobs` |
+| D 工具目录 | 运行时注册的 `mcp__rea__*` 工具（单 family `loaded`，默认折叠，中文说明） | `GET /rea/api/catalog` |
+| E 最近任务 | 最近任务（种类、状态、耗时、错误） | `GET /rea/api/jobs` |
+| F 诊断 | 状态/契约/缓存异常提示 | status / jobs |
 
 ## 3. Host API（前缀 `/rea/api`）
 

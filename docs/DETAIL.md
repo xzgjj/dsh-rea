@@ -4,7 +4,7 @@ Reverse-engineer local artifacts with [REA](https://github.com/morluto/rea) from
 
 ## What it adds
 
-- **Sidebar entry**: open **REA workbench** from the left rail (same pattern as the other workbench plugins). The page shows MCP connection state, engine readiness (Ghidra, JDK, Node, REA), an analysis panel, the loaded tool catalog, and a starter-prompt builder.
+- **Sidebar entry**: open **REA workbench** from the left rail (same pattern as the other workbench plugins). The page shows MCP connection state, engine readiness (Ghidra, JDK, Node, REA), a large intent box with an analysis form, the loaded tool catalog (collapsed by default, Chinese summaries), and recent jobs.
 - **REA tools**: the workbench mounts the DSH MCP client for `rea` itself, so the agent gets `mcp__rea__*` tools (for example `mcp__rea__open_binary`, `mcp__rea__binary_session`, `mcp__rea__discover_tools`) without any extra profile row.
 - **Page-side analysis**: run overview, function dossier, decompile, string/identifier search, or instruction listing against a local target and read the result in the page. Long runs are jobs with cancel support.
 
@@ -25,7 +25,7 @@ Node, Ghidra, and the JDK live under `D:\rea-engines` and are passed only to the
 1. **Status** — refresh after changing an engine; the MCP pill turns green once the client has registered tools.
 2. **Analyze a target** — paste an absolute path, choose an operation, optionally name a function (or `0x` address) and provider, then run. Results show provider, duration, and truncation.
 3. **Tool catalog** — filters the tools currently registered from the REA server.
-4. **Prompt starter** — builds an investigation prompt for the target kind and copies it to the clipboard.
+4. **Tool catalog** — the MCP tools loaded into this session, with Chinese summaries for the common ones.
 
 ## CLI
 
@@ -35,4 +35,4 @@ Node, Ghidra, and the JDK live under `D:\rea-engines` and are passed only to the
 
 - The workbench runs the same REA CLI the CLI command uses; a first native analysis imports the target into Ghidra and can take minutes.
 - Native analysis needs Ghidra and a compatible JDK; without them only JavaScript/Electron, .NET, web, Android and capture analysis are available.
-- The page does not replace the agent conversation: it is a control surface for status, quick runs, and copyable prompts.
+- The page is a control surface for status, quick runs, and recent jobs; full investigation conversations stay in the normal DSH chat (REA tools are available there as `mcp__rea__*`).
