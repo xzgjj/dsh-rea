@@ -30,7 +30,8 @@ v8 形态：工作区五个一级页签不变；对话页顶部二级页签改�
 - 新增样例 `samples/micro/micro-2.0.15/micro.exe`：12,882,432 B，PE32+ x64，8 节，仅导入
   `kernel32.dll`，38,072 段可打印串；来源与哈希见 `samples/README.md`。
   **REA 概览在本机受限终端被 Windows 原生自检拦下（protected DACL / Win32 5），需从 DSH 桌面
-  或普通用户令牌终端重跑。**
+  或普通用户令牌终端重跑；同一文件用 Ghidra 12.2 headless 已解析成功（14,053 函数 / 213,170 符号），
+  见 `samples/micro-report.md`。**
 
 ---
 
@@ -159,7 +160,7 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 4. 工作区管理是插件内复用 DSH 交互语义，不写 DSH 原生 `workspaceRegistry`。
 5. 归档会话保留在列表并带 `🗄` 标记。
 6. 受限/沙箱终端里 REA Windows 原生自检会因 protected DACL 失败；示例 exe 分析须从桌面实例或
-   普通用户会话发起。本机 v8 验证时 `samples/micro` 的概览即受此限制，只有 PE 结构证据。
+   普通用户会话发起。Ghidra headless 不受该自检影响（本项目已用它对 micro.exe 做过成功解析）。
 7. `docs/CLI.md` 的命令、参数与示例仍需 owner 逐项确认后冻结。
 8. 联网搜索复用 360 公开结果页；Agent 被要求用 `rea_web_fetch` 打开权威原文并附 URL。
 9. 桌面实例需重启/重载后再验收 Host 改动；`contractVersion` 以实际 `/status` 为准。

@@ -91,7 +91,8 @@
 1. **契约与 CLI 需 owner 确认**：三页签命名、控件归属、助手页脚文案、`RunEvent` v8 字段、`CLI.md`
    的参数表与示例。确认前按本文档实现，不再擅自改形。
 2. **REA 解析受环境限制**：本机受限终端触发 Windows 原生自检（protected DACL），`analyze` 返回
-   `PROVIDER_ERROR`；需从 DSH 桌面或普通用户令牌终端重跑。样例与 PE 结构证据已留档。
+   `PROVIDER_ERROR`；改用 Ghidra 12.2 headless 直接分析同一文件已成功（14,053 函数 / 213,170 符号），
+   见 `samples/micro-report.md`。插件 CLI 路径仍需从 DSH 桌面或普通用户令牌终端复跑。
 3. **UI 截图未生成**：`.e2e/` 需在真实桌面/Edge 会话里跑，本轮只做了构建与契约级验证；截图命名见
    `testing.md` §4。
 4. **`components.ts` 拆分**：登记为后续任务，不影响本次验收。
