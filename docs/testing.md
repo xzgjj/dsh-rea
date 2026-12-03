@@ -153,7 +153,7 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：47 文件 / 365 例（2026-12-03 stage-18）。**
+**全量 `npm run test`：51 文件 / 402 例（2026-12-03 stage-18）。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；

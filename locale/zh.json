@@ -261,6 +261,8 @@
     "hint": "选择本页对话使用的模型路由；默认跟随 Harness 的当前选择。",
     "provider": "提供方",
     "model": "模型",
+    "effort": "思考强度",
+    "effortHint": "强度越高越会输出可展开的思路；「off」不输出思路。",
     "save": "使用该模型",
     "useDefault": "跟随 Harness 默认",
     "default": "默认模型",

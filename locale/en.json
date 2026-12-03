@@ -261,6 +261,8 @@
     "hint": "Choose the model route used for this page. Default follows the Harness selection.",
     "provider": "Provider",
     "model": "Model",
+    "effort": "Thinking level",
+    "effortHint": "Higher levels emit a visible reasoning stream; “off” hides it.",
     "save": "Use this model",
     "useDefault": "Follow Harness default",
     "default": "Default model",

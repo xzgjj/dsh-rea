@@ -72,6 +72,17 @@ export interface AgentErrorPayload {
 export interface AgentSetupContext {
   on(event: 'session/event', listener: (session: unknown, event: unknown) => void): () => void
   on(event: 'agent/error', listener: (payload: AgentErrorPayload) => void): () => void
+  /**
+   * Waterfall around one model request. The plugin only adds the thinking
+   * level here; provider/model already come from `agentOptions`.
+   */
+  on(
+    event: 'agent/request',
+    listener: (
+      payload: unknown,
+      next: () => Promise<Record<string, unknown>>,
+    ) => Promise<Record<string, unknown>>,
+  ): () => void
   systemPrompt: {
     section(section: { name: string; order: number; text: string }): () => void
   }
@@ -106,6 +117,13 @@ export interface AgentRunInput {
   /** Workspace folder used as the agent cwd; must be absolute or omitted. */
   cwd?: string
   model?: ModelChoice
+  /**
+   * Thinking level applied to every step of this live agent.
+   *
+   * Resolved once from the route's advertised efforts; omitted leaves the
+   * provider default untouched.
+   */
+  reasoningEffort?: string
   /** Tool surface for this turn; omitted means `full`. */
   profile?: CapabilityProfile
   /** Replay budget used only when a session has to be recreated. */
@@ -152,6 +170,8 @@ interface LiveAgent {
   disposed?: boolean
   /** Counters from finished turns, used when the Host exposes no session log. */
   totals: RunTotals
+  /** Latest thinking level for this route; read by the request waterfall. */
+  selection: { reasoningEffort?: string }
 }
 
 interface RunTotals {
@@ -547,6 +567,9 @@ async function ensureAgent(
   ) {
     cached.current = accumulator
     cached.failure = undefined
+    cached.selection = {
+      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+    }
     return { live: cached, fresh: false }
   }
 
@@ -569,6 +592,18 @@ async function ensureAgent(
       })
       agentCtx.on('agent/error', payload => {
         liveAgents.get(input.conversationId)?.failure?.record(payload.error)
+      })
+      // Mirror the Harness model-selection waterfall for the one field our
+      // route owns: a request must not keep an inherited `off` effort from the
+      // desktop-wide selection when the plugin asked for thinking.
+      agentCtx.on('agent/request', async (_payload, next) => {
+        const request = await next()
+        const effort = liveAgents.get(input.conversationId)?.selection.reasoningEffort
+        if (effort === undefined) {
+          const { reasoningEffort: _inherited, ...rest } = request
+          return rest
+        }
+        return { ...request, reasoningEffort: effort }
       })
     },
   }
@@ -594,6 +629,9 @@ async function ensureAgent(
       inputTokens: input.priorStats?.inputTokens ?? 0,
       outputTokens: input.priorStats?.outputTokens ?? 0,
       cacheReadTokens: input.priorStats?.cacheReadTokens ?? 0,
+    },
+    selection: {
+      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
     },
   }
   liveAgents.set(input.conversationId, live)

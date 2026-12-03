@@ -28,6 +28,7 @@ import {
   type DriveListView,
   type McpInfo,
   type ModelCatalogView,
+  type ModelProviderView,
   type RuntimeInfo,
 } from '../shared/contract.js'
 import { validateTargetInput } from '../shared/target.js'
@@ -190,16 +191,19 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     models: () => readModels(llm, llmDeps.selection),
     targetInfo: inspectTarget,
     chat: request => runChat(llmDeps, request),
-    chatStream: (request, hooks) => {
+    chatStream: async (request, hooks) => {
       if (request.mode === 'annotate') return runChat(llmDeps, request, hooks)
       const selection = hooks.signal.aborted ? null : (request.model ?? llmDeps.selection())
       const conversationId = hooks.conversationId ?? request.conversationId
       if (conversationId === undefined) {
         return Promise.reject(new ReaError(ERROR_CODES.INVALID_REQUEST, 'conversationId is required'))
       }
+      const reasoningEffort =
+        request.model?.reasoningEffort ?? await preferredEffort(llm, request.model ?? selection)
       return runAgentTurn(agents, {
         conversationId,
         message: request.message,
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
         ...(request.profile === undefined ? {} : { profile: request.profile }),
         ...(request.replay === undefined ? {} : { replay: request.replay }),
         ...(hooks.workspace === undefined ? {} : { cwd: hooks.workspace }),
@@ -567,6 +571,33 @@ async function restartServer(
 interface LlmCatalogLike {
   listProviders?: () => Array<{ id: string; name?: string }>
   listModels?: (provider: string) => Promise<Array<{ id: string; name?: string }>>
+  resolveModelInfo?: (provider: string, model: string) => Promise<{
+    reasoning?: {
+      efforts: ReadonlyArray<{ id: string; name: string }>
+      defaultEffort?: string
+    }
+  }>
+}
+
+/** Pick a thinking level for a route without guessing at unsupported values. */
+async function preferredEffort(
+  llm: LlmCatalogLike | undefined,
+  route: { provider: string; model: string } | null | undefined,
+): Promise<string | undefined> {
+  if (llm?.resolveModelInfo === undefined || route === null || route === undefined) return undefined
+  try {
+    const info = await llm.resolveModelInfo(route.provider, route.model)
+    const reasoning = info.reasoning
+    if (reasoning === undefined || reasoning.efforts.length === 0) return undefined
+    if (reasoning.efforts.some(effort => effort.id === 'high')) return 'high'
+    if (reasoning.defaultEffort !== undefined) return reasoning.defaultEffort
+    return reasoning.efforts.find(effort => effort.id !== 'off')?.id
+      ?? reasoning.efforts[0]?.id
+  } catch {
+    // Unknown capability: leave the provider default instead of forcing an
+    // effort the adapter may reject.
+    return undefined
+  }
 }
 
 /**
@@ -591,12 +622,36 @@ async function readModels(
 
   const rows = await Promise.all(
     providers.map(async provider => {
-      let models: Array<{ id: string; name: string }> = []
+      let models: ModelProviderView['models'] = []
       try {
-        models = ((await llm?.listModels?.(provider.id)) ?? []).map(model => ({
-          id: model.id,
-          name: model.name ?? model.id,
-        }))
+        const listed = (await llm?.listModels?.(provider.id)) ?? []
+        models = await Promise.all(
+          listed.map(async model => {
+            const row: ModelProviderView['models'][number] = {
+              id: model.id,
+              name: model.name ?? model.id,
+            }
+            if (llm?.resolveModelInfo === undefined) return row
+            try {
+              const info = await llm.resolveModelInfo(provider.id, model.id)
+              const reasoning = info.reasoning
+              if (reasoning === undefined || reasoning.efforts.length === 0) return row
+              return {
+                ...row,
+                reasoning: {
+                  efforts: reasoning.efforts.map(effort => ({ id: effort.id, name: effort.name })),
+                  ...(reasoning.defaultEffort === undefined
+                    ? {}
+                    : { defaultEffort: reasoning.defaultEffort }),
+                },
+              }
+            } catch {
+              // Reasoning metadata is advisory; a route that cannot resolve it
+              // still stays selectable and falls back to the provider default.
+              return row
+            }
+          }),
+        )
       } catch {
         // A provider that cannot enumerate still keeps its row; the user can
         // type nothing here, so fall back to the current route below.

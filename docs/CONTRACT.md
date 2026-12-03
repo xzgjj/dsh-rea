@@ -96,7 +96,7 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | 最近任务 | 任务列表（状态、耗时、错误、目标路径）；持久化，重启后仍可复盘 | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
 | 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索）+ 能力表（可解析 / 需 provider / 不支持）与 provider 就绪 | `GET /rea/api/catalog` |
-| 模型助手 | 提供方/模型下拉，保存为当前浏览器的单轮模型路由；可「跟随 Harness 默认」 | `GET /rea/api/models` |
+| 模型助手 | 提供方/模型/思考强度下拉，保存为当前浏览器的单轮模型路由；可「跟随 Harness 默认」 | `GET /rea/api/models` |
 
 ## 3. Host API（前缀 `/rea/api`）
 
@@ -127,7 +127,7 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | PATCH | `/rea/api/chat/workspace` | `{path,name}` 修改工作区显示名（只改显示名） | 200 | 400 |
 | DELETE | `/rea/api/chat/workspace?path=` | 从工作区栏移除该文件夹分组及其会话；不删除磁盘目录 | 200 | 400 |
 | GET | `/rea/api/chat/search?q=` | 会话全文搜索（标题 + 全部轮次），最多 60 条；不搜索 Git | 200 | — |
-| GET | `/rea/api/models` | 模型路由目录 `{current,providers[{id,name,models[]}]}` | 200 | — |
+| GET | `/rea/api/models` | 模型路由目录 `{current,providers[{id,name,models[{id,name,reasoning?{efforts,defaultEffort}}]}]}`；思考强度可由 `ModelChoice.reasoningEffort` 覆盖 | 200 | — |
 | GET | `/rea/api/tree?dir=` | 只读目录浏览（目录全部列出，文件按扩展名白名单） | 200 | 400 / 404 |
 | GET | `/rea/api/jobs` | 最近任务列表（新→旧） | 200 | — |
 | POST | `/rea/api/jobs` | 创建任务 `{kind,target?,selector?,provider?}` | 202 | 400 / 404 / 429 / 503 |

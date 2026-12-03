@@ -183,13 +183,30 @@ export interface ChatRequest {
 export interface ModelChoice {
   provider: string
   model: string
+  /**
+   * Reasoning effort for this route, e.g. `high` or `off`.
+   *
+   * Omitted means the plugin asks for the route's adverised default; the
+   * Host never silently inherits another surface's `off` setting.
+   */
+  reasoningEffort?: string
+}
+
+/** One advertised model, including its selectable reasoning efforts. */
+export interface ModelOptionView {
+  id: string
+  name: string
+  reasoning?: {
+    efforts: Array<{ id: string; name: string }>
+    defaultEffort?: string
+  }
 }
 
 /** One provider with its advertised models. */
 export interface ModelProviderView {
   id: string
   name: string
-  models: Array<{ id: string; name: string }>
+  models: ModelOptionView[]
 }
 
 export interface ConversationPatch {

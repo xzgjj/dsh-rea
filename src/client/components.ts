@@ -2618,6 +2618,15 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
+  /** Preferred thinking level for an advertised model: high when offered. */
+  function preferredEffort(model: { reasoning?: { efforts: Array<{ id: string }>; defaultEffort?: string } } | undefined): string | undefined {
+    const reasoning = model?.reasoning
+    if (reasoning === undefined || reasoning.efforts.length === 0) return undefined
+    if (reasoning.efforts.some(effort => effort.id === 'high')) return 'high'
+    return reasoning.defaultEffort ?? reasoning.efforts.find(effort => effort.id !== 'off')?.id
+      ?? reasoning.efforts[0]?.id
+  }
+
   /** Model assistant tab: pick the provider/model route used by the chat. */
   function ModelPanel(props: {
     catalog: ModelCatalogView | null
@@ -2634,6 +2643,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     }, [props.current, props.catalog])
 
     const models = providers.find(provider => provider.id === draft.provider)?.models ?? []
+    const selectedModel = models.find(model => model.id === draft.model)
+    const efforts = selectedModel?.reasoning?.efforts ?? []
+    const effortValue = draft.reasoningEffort ?? preferredEffort(selectedModel)
     const activeName =
       props.current === null
         ? tr('model.default')
@@ -2667,7 +2679,12 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                   onChange: (event: InputEvent) => {
                     const providerId = event.target.value
                     const first = providers.find(provider => provider.id === providerId)?.models[0]
-                    setDraft({ provider: providerId, model: first?.id ?? '' })
+                    const effort = preferredEffort(first)
+                    setDraft({
+                      provider: providerId,
+                      model: first?.id ?? '',
+                      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+                    })
                   },
                 },
                 ...providers.map(provider => h('option', { key: provider.id, value: provider.id }, provider.name)),
@@ -2682,11 +2699,44 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                 {
                   className: 'drea-select',
                   value: draft.model,
-                  onChange: (event: InputEvent) => setDraft({ ...draft, model: event.target.value }),
+                  onChange: (event: InputEvent) => {
+                    const next = models.find(model => model.id === event.target.value)
+                    const effort = preferredEffort(next)
+                    setDraft({
+                      ...draft,
+                      model: event.target.value,
+                      ...(effort === undefined
+                        ? { reasoningEffort: undefined }
+                        : { reasoningEffort: effort }),
+                    })
+                  },
                 },
                 ...models.map(entry => h('option', { key: entry.id, value: entry.id }, entry.name)),
               ),
             ),
+            efforts.length === 0
+              ? null
+              : h(
+                  'div',
+                  { className: 'drea-field' },
+                  h('label', { className: 'drea-label' }, tr('model.effort')),
+                  h(
+                    'select',
+                    {
+                      className: 'drea-select',
+                      value: effortValue ?? '',
+                      onChange: (event: InputEvent) => setDraft({
+                        ...draft,
+                        ...(event.target.value === ''
+                          ? { reasoningEffort: undefined }
+                          : { reasoningEffort: event.target.value }),
+                      }),
+                    },
+                    ...efforts.map(effort =>
+                      h('option', { key: effort.id, value: effort.id }, effort.name)),
+                  ),
+                  h('p', { className: 'drea-hint' }, tr('model.effortHint')),
+                ),
             h(
               'div',
               { className: 'drea-toolbar' },
@@ -3158,7 +3208,19 @@ export function readStoredModel(catalog: ModelCatalogView): ModelChoice | null {
     const provider = catalog.providers.find(item => item.id === parsed.provider)
     if (provider === undefined) return null
     if (!provider.models.some(item => item.id === parsed.model)) return null
-    return { provider: parsed.provider, model: parsed.model }
+    const model = provider.models.find(item => item.id === parsed.model)
+    const efforts = model?.reasoning?.efforts ?? []
+    const valid = typeof parsed.reasoningEffort === 'string'
+      && efforts.some(effort => effort.id === parsed.reasoningEffort)
+    if (valid) return { provider: parsed.provider, model: parsed.model, reasoningEffort: parsed.reasoningEffort }
+    const fallback = efforts.some(effort => effort.id === 'high')
+      ? 'high'
+      : model?.reasoning?.defaultEffort
+    return {
+      provider: parsed.provider,
+      model: parsed.model,
+      ...(fallback === undefined ? {} : { reasoningEffort: fallback }),
+    }
   } catch {
     return null
   }

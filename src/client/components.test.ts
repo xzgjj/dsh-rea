@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import type { ModelCatalogView } from '../shared/contract.js'
 import {
   bytesToBase64,
   cachePercent,
@@ -14,6 +15,7 @@ import {
   mentionToken,
   mentionTokenForPath,
   newConversationWorkspace,
+  readStoredModel,
   workspaceFromTarget,
 } from './components.js'
 
@@ -227,5 +229,47 @@ describe('groupByWorkspace', () => {
     ], ['D:\\empty', 'D:\\samples'])
     expect(groups.map(group => group.workspace)).toEqual(['D:\\empty', 'D:\\samples'])
     expect(groups[0]?.items).toEqual([])
+  })
+})
+
+describe('readStoredModel', () => {
+  const catalog: ModelCatalogView = {
+    current: null,
+    providers: [{
+      id: 'deepseek-official',
+      name: 'DeepSeek',
+      models: [{
+        id: 'deepseek-v4-pro',
+        name: 'DeepSeek-V4-Pro',
+        reasoning: {
+          efforts: [{ id: 'off', name: 'off' }, { id: 'high', name: 'high' }],
+          defaultEffort: 'off',
+        },
+      }],
+    }],
+  }
+
+  it('promotes a saved route without an effort to a visible thinking level', () => {
+    const storage = { getItem: vi.fn(() => JSON.stringify({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })) }
+    vi.stubGlobal('localStorage', storage)
+    expect(readStoredModel(catalog)).toEqual({
+      provider: 'deepseek-official',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: 'high',
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('drops an effort the selected model does not advertise', () => {
+    const storage = {
+      getItem: vi.fn(() => JSON.stringify({
+        provider: 'deepseek-official',
+        model: 'deepseek-v4-pro',
+        reasoningEffort: 'max',
+      })),
+    }
+    vi.stubGlobal('localStorage', storage)
+    expect(readStoredModel(catalog)).toMatchObject({ reasoningEffort: 'high' })
+    vi.unstubAllGlobals()
   })
 })
