@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import type { JobView } from '../shared/contract.js'
-import { JOB_HISTORY_VERSION, JobFileHistory } from './jobs-store.js'
+import { JOB_HISTORY_TEXT_CHARS, JOB_HISTORY_VERSION, JobFileHistory } from './jobs-store.js'
 
 function workdir(): string {
   return mkdtempSync(join(tmpdir(), 'dsh-rea-jobs-'))
@@ -95,6 +95,25 @@ describe('JobFileHistory', () => {
       const store = new JobFileHistory(file)
       const loaded = await store.load()
       expect(loaded.map(view => view.id)).toEqual(['job-1'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('caps stored result text and keeps the meta block', async () => {
+    const dir = workdir()
+    try {
+      const file = join(dir, 'jobs.json')
+      const long = {
+        ...sample,
+        result: { text: 'x'.repeat(JOB_HISTORY_TEXT_CHARS + 100), truncated: false, meta: { bytes: 7 } },
+      }
+      const store = new JobFileHistory(file)
+      await store.save([long])
+      const loaded = await store.load()
+      expect(loaded[0]?.result?.text).toHaveLength(JOB_HISTORY_TEXT_CHARS)
+      expect(loaded[0]?.result?.truncated).toBe(true)
+      expect(loaded[0]?.result?.meta).toEqual({ bytes: 7 })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

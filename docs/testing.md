@@ -24,6 +24,14 @@
 - bundle 校验：`verify.test.ts` 覆盖缺产物、产物过期、locale 键不同构与 `files` 条目缺失。
 - 新增持久化/并发：`history.test.ts` 覆盖原子写、损坏文件恢复、容量上限、并发串行、v1 迁移、
   多会话分组与 workspace 推断、畸形轮次/超长 workspace 清洗。
+- 任务历史（v8.3）：`jobs-store.test.ts` 覆盖往返、缺文件、版本不符、损坏文件隔离、坏行丢弃与
+  并发写串行；`jobs.test.ts` 覆盖首次读取回填、重启前 `running` 记为 `failed`、只持久化终态、
+  同 id 时内存中的活任务优先。
+- provider 配置（v8.3）：`providers.test.ts` 覆盖环境 > `providers.json` > 行配置的优先级、相对路径
+  与未知键被丢弃、`REA_*` 透传、缺失/损坏文件、`installed` 只看路径存在；`mcp-mount.test.ts` 断言
+  provider 变量确实进入子进程 `env`。
+- 能力表（v8.3）：`formats.test.ts` 锁住行 id 唯一、`provider` 行必须带已知 provider、每行至少一个
+  格式；`capability-panel.test.ts` 断言三种状态、provider 就绪文案、已配置路径可见与空表降级。
 - 新增流式：`reply-stream.test.ts` 覆盖分块、转义、`\uXXXX`、字段不在首位、提前结束。
 - 新增模型路由：`routes.test.ts` 覆盖 `/models` 与 `model` 覆盖透传；`chat.test.ts` 断言覆盖实际进入
   `prepareCall` 的 provider/model。
@@ -53,7 +61,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 46 文件 / 350 用例
+npm run test        # vitest run，当前 50 文件 / 380 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -124,6 +132,15 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 26. `loop` CLI：工作台运行时执行 `node bin/dsh-rea.mjs loop "回一句 ok" --url http://127.0.0.1:<port>`，
     stdout 出现回答、退出 0；`--json` 每行可被 `jq` 解析；`--profile safe-chat` 下让模型读文件应得到
     `TOOL_DENIED` 而不是文件内容。
+27. 任务记忆（v8.3）：跑一个 `analyze` 到 `succeeded`，刷新页面后「最近任务」仍列出该条（目标、状态、
+    耗时）；重启 Host（关掉 DSH 再打开）后同样可见；运行中断的任务回填为 `failed`，错误信息说明
+    重启。
+28. provider 接入（v8.3）：在 `<dataDir>/providers.json` 写入 `REA_JADX_MCP_JAR` 绝对路径（文件不存在
+    时也一样），「工具目录」能力栏显示「已配置，文件缺失」；补装该 JAR 后点「重启连接」，同一行变
+    「可用」，且 `inspect_android_package` 从不可用变为可调用；整个过程不重启 DSH 会话。
+29. 能力栏（v8.3）：工具目录底部出现「可解析格式与能力」表，`native` / `archives` 为「内置支持」，
+    `android-code` 标「需要 provider（JADX）」，`runtime-state` 等三行为「不支持」；窄窗口（<900px）
+    下表退化为单列，不横向溢出。
 
 已知环境约束：REA 的 Windows 原生自检要求调用进程拥有普通用户令牌。在受限/沙箱终端里
 `rea doctor` 会报 `windows-native-authority-unavailable`（protected DACL 拒绝访问），

@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { EN, ZH, EN_FLAT, ZH_FLAT } from './locale.js'
+import { FORMAT_ROWS } from '../shared/formats.js'
+import { PROVIDER_IDS } from '../shared/providers.js'
 
 function readLocale(name: 'en' | 'zh'): unknown {
   return JSON.parse(readFileSync(fileURLToPath(new URL(`../../locale/${name}.json`, import.meta.url)), 'utf8'))
@@ -51,6 +53,25 @@ describe('client dictionaries', () => {
       keys.add(`analyze.states.${state}`)
     }
     const missing = [...keys].filter(key => EN_FLAT[key] === undefined || ZH_FLAT[key] === undefined)
+    expect(missing).toEqual([])
+  })
+
+  it('localizes every capability row and provider', () => {
+    const missing: string[] = []
+    for (const row of FORMAT_ROWS) {
+      for (const suffix of ['title', 'detail']) {
+        const key = `catalog.caps.rows.${row.id}.${suffix}`
+        if (EN_FLAT[key] === undefined || ZH_FLAT[key] === undefined) missing.push(key)
+      }
+    }
+    for (const id of PROVIDER_IDS) {
+      const key = `catalog.caps.providers.${id}`
+      if (EN_FLAT[key] === undefined || ZH_FLAT[key] === undefined) missing.push(key)
+    }
+    for (const state of ['core', 'provider', 'unsupported']) {
+      const key = `catalog.caps.state.${state}`
+      if (EN_FLAT[key] === undefined || ZH_FLAT[key] === undefined) missing.push(key)
+    }
     expect(missing).toEqual([])
   })
 })

@@ -19,6 +19,14 @@ import { ERROR_CODES, JOB_STATES, isJobKind, type JobView, type ReaErrorCode } f
 /** File format version; a different number is ignored rather than guessed. */
 export const JOB_HISTORY_VERSION = 1
 
+/**
+ * Result text kept per job on disk. The live registry keeps the full
+ * `maxOutputChars` (200k by default); twenty of those would make the history
+ * file megabytes and rewrite it on every finish. The tab only needs enough to
+ * recognise the run, so the file keeps a prefix and marks it truncated.
+ */
+export const JOB_HISTORY_TEXT_CHARS = 4_000
+
 /** Reads and writes the job views the Manager keeps. */
 export interface JobHistory {
   load(): Promise<JobView[]>
@@ -103,8 +111,19 @@ export class JobFileHistory implements JobHistory {
   }
 }
 
-/** Keep only the fields a later render needs; result text is already bounded. */
+/** Keep only the fields a later render needs; result text is bounded. */
 function toStored(view: JobView): JobView {
+  const result =
+    view.result === undefined
+      ? undefined
+      : {
+          ...view.result,
+          text:
+            view.result.text.length > JOB_HISTORY_TEXT_CHARS
+              ? view.result.text.slice(0, JOB_HISTORY_TEXT_CHARS)
+              : view.result.text,
+          truncated: view.result.truncated || view.result.text.length > JOB_HISTORY_TEXT_CHARS,
+        }
   return {
     id: view.id,
     kind: view.kind,
@@ -115,7 +134,7 @@ function toStored(view: JobView): JobView {
     ...(view.finishedAt === undefined ? {} : { finishedAt: view.finishedAt }),
     ...(view.durationMs === undefined ? {} : { durationMs: view.durationMs }),
     ...(view.exitCode === undefined ? {} : { exitCode: view.exitCode }),
-    ...(view.result === undefined ? {} : { result: view.result }),
+    ...(result === undefined ? {} : { result }),
     ...(view.error === undefined ? {} : { error: view.error }),
   }
 }
@@ -149,9 +168,15 @@ function asJobView(raw: unknown): JobView | undefined {
     const candidate = result as Record<string, unknown>
     if (typeof candidate.text === 'string') {
       view.result = {
-        text: candidate.text,
-        truncated: candidate.truncated === true,
+        text:
+          candidate.text.length > JOB_HISTORY_TEXT_CHARS
+            ? candidate.text.slice(0, JOB_HISTORY_TEXT_CHARS)
+            : candidate.text,
+        truncated: candidate.truncated === true || candidate.text.length > JOB_HISTORY_TEXT_CHARS,
         ...(typeof candidate.provider === 'string' ? { provider: candidate.provider } : {}),
+        ...(typeof candidate.meta === 'object' && candidate.meta !== null
+          ? { meta: candidate.meta as Record<string, unknown> }
+          : {}),
       }
     }
   }
