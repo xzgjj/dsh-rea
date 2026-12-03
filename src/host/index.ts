@@ -366,7 +366,19 @@ async function writeSse(
   try {
     for await (const frame of frames) {
       if (res.writableEnded || controller.signal.aborted) break
-      res.write(frame)
+      if (!res.write(frame)) {
+        // Ignoring backpressure buffers an unbounded reply in the socket queue;
+        // pause the pump until the client drains (or goes away).
+        await new Promise<void>(resolve => {
+          const done = (): void => {
+            res.off('drain', done)
+            res.off('close', done)
+            resolve()
+          }
+          res.once('drain', done)
+          res.once('close', done)
+        })
+      }
     }
   } finally {
     // Let the async generator run its own finally instead of waiting for GC.
