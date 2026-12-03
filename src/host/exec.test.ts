@@ -92,6 +92,20 @@ describe('runReaJob error surfacing', () => {
     }
   })
 
+  it('surfaces a spawn failure as SPAWN_FAILED with the executable', async () => {
+    const config = {
+      ...DEFAULT_CONFIG,
+      nodeExecutable: join(tmpdir(), 'dsh-rea-missing-node', 'node.exe'),
+      reaScript: join(tmpdir(), 'dsh-rea-missing-node', 'rea.mjs'),
+    }
+    await expect(
+      runReaJob(config, { kind: 'analyze', target: 'D:\\a.exe' }, options),
+    ).rejects.toMatchObject({
+      code: 'SPAWN_FAILED',
+      details: { nodeExecutable: config.nodeExecutable },
+    })
+  })
+
   it('falls back to the exit code when stdout is not a REA error', async () => {
     const { dir, config } = fakeRuntime('plain failure')
     try {

@@ -11,13 +11,10 @@
  * this API can start local analysis processes.
  */
 
-import { execFile } from 'node:child_process'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { promisify } from 'node:util'
-
 import {
   ERROR_CODES,
   ReaError,
@@ -108,7 +105,6 @@ const MAX_IMPORT_BODY_BYTES = 96 << 20
 const STAT_TIMEOUT_MS = 3_000
 const RUNTIME_CACHE_MS = 30_000
 const MAX_DIR_ENTRIES = 300
-const runFile = promisify(execFile)
 
 /**
  * Mount the Host half.
@@ -241,7 +237,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
   mountMcpClient(ctx, config, mount, undefined, providerEnv)
 }
 
-function createHandler(
+export function createHandler(
   deps: RouteDeps,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
