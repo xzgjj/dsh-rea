@@ -150,6 +150,12 @@ export interface JobResultSummary {
   durationMs?: number
 }
 
+/** Tool surface an agent turn may use; enforced in code, not by prompt text. */
+export type CapabilityProfile = 'full' | 'safe-chat' | 'rea-readonly'
+
+/** Every supported capability profile, in display order. */
+export const CAPABILITY_PROFILES: readonly CapabilityProfile[] = ['full', 'safe-chat', 'rea-readonly']
+
 export interface ChatRequest {
   message: string
   history?: ChatTurn[]
@@ -161,6 +167,13 @@ export interface ChatRequest {
   conversationId?: string
   /** Per-turn model override; omitted means the Host default selection. */
   model?: ModelChoice
+  /** Tool surface for this turn; omitted means `full`. */
+  profile?: CapabilityProfile
+  /**
+   * Budget when a lost session must be recreated from text. `turns` defaults to
+   * 8 and `chars` to 600 per turn; both are clamped to a safe range.
+   */
+  replay?: { turns?: number; chars?: number }
 }
 
 /** Provider/model route chosen for one call or in the settings dialog. */
@@ -238,6 +251,13 @@ export interface StoredTurn {
   role: 'user' | 'assistant'
   text: string
   at: number
+  /**
+   * How the turn ended. Omitted means a normally completed turn; `interrupted`
+   * and `error` keep a partial answer visible after a reload.
+   */
+  state?: 'ok' | 'interrupted' | 'error'
+  /** Machine reason (`aborted`/`timeout`/`error`/`blocked`/`interrupted`). */
+  reason?: string
   model?: string
   ops?: PlanOp[]
   /** Job started from this turn, when the Host accepted one. */
@@ -318,7 +338,7 @@ export interface ContextItem {
  * into the reply text.
  */
 export type RunEvent =
-  | { type: 'turn'; turn: number; phase: 'start' | 'end'; at: number }
+  | { type: 'turn'; turn: number; phase: 'start' | 'end'; reason?: string; at: number }
   | { type: 'step'; turn: number; step: number; phase: 'start' | 'end'; at: number }
   | {
       type: 'tool'
