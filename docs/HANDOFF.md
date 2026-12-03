@@ -1,7 +1,7 @@
-# dsh-rea 交接文档（HANDOFF，v8.1）
+# dsh-rea 交接文档（HANDOFF，v8.3）
 
 > 给下一个 agent / 维护者。先读本文件，再读 `docs/CONTRACT.md`（v8 契约）、`docs/testing.md`、
-> `docs/CLI.md`、`docs/AGENT-DESIGN.md`、`docs/REVIEW-v8.md`。
+> `docs/CLI.md`、`docs/AGENT-DESIGN.md`、`docs/REVIEW-v8.md`、`docs/REVIEW-stage18-*.md`。
 > 本文件记录插件如何进入 DSH、哪些契约冻结、当前真实状态、验证方式与已知边界。
 
 ## 0. 一句话现状
@@ -18,7 +18,19 @@ v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标�
 助手正文按 Markdown 渲染并持久化原样文本；整页可拖入任意文件（含 `.exe`），Host 写入
 `<dataDir>/imports/` 后把 `@绝对路径` 插入 composer。
 
-`npm run ci`（typecheck + 41 文件 / 279 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`。
+`npm run ci`（typecheck + 50 文件 / 383 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`
+（v8.1 / v8.2 / v8.3 均为增补，不升版本号）。
+
+v8.3（stage-18）新增三件事，均已实测：
+
+- **最近任务有记忆**：终态任务写到 `<dataDir>/jobs.json`（v1，最多 20 条，`.tmp` + rename、
+  单写队列、损坏文件隔离为 `jobs.json.corrupt-<ms>`）；Host 重启后 `list` 时回填，重启前处于
+  `running` 的任务记为 `failed`（`INTERNAL`，message 含 `restarted`）。
+- **provider 可接线**：JADX / Apktool / adb / WABT / IDA / Kuna 六个变量由 `providers.json`
+  或进程环境提供，优先级「环境 > 文件 > 行配置」；`REA_*`、`GHIDRA_INSTALL_DIR`、`JAVA_HOME`
+  进 MCP 子进程**与** CLI 作业子进程，因此装好后只差一次「重启连接」，不需要重开 DSH 会话。
+- **工具目录有格式能力栏**：工具列表下方新增「可解析格式与能力」表（13 行，内置 / 需 provider /
+  不支持）与 7 个 provider 的就绪状态；中英对照，窄屏（<900px）退化为单列。
 
 **已实测的事实（2026-12-02）：**
 
@@ -49,6 +61,17 @@ v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标�
   **REA 概览在本机受限终端被 Windows 原生自检拦下（protected DACL / Win32 5），需从 DSH 桌面
   或普通用户令牌终端重跑；同一文件用 Ghidra 12.2 headless 已解析成功（14,053 函数 / 213,170 符号），
   见 `samples/micro-report.md`。**
+- v8.3 provider 实机（2026-12-03）：以下引擎装在 `D:\rea-engines\providers`，并在
+  `C:\Users\72440\.dsh\dsh-rea\providers.json` 写好四个绝对路径 ——
+  `jadx/jadx-headless-mcp-0.8.0-all.jar`（42.6 MB）、`apktool/apktool_2.12.1.jar` + `apktool.cmd`、
+  `platform-tools/adb.exe`（37.0.3）、`wabt/bin`（1.0.42）。用 esbuild 临时打包 `host/providers.ts`
+  调 `providerStatuses()` 实测：jadx / apktool / adb / wabt 均 `installed:true, source:file`；
+  ghidra / ida / kuna 未配置。`apktool --version` → `2.12.1`，`adb version` → `1.0.41 / 37.0.3`，
+  `wat2wasm --version` → `1.0.42`。
+- v8.3 provider 生效路径：已有 MCP 子进程（13:36 启动）仍持旧环境，需点一次「重启连接」；二进制
+  已在已配置路径上时，后续补装/替换无需重启，REA 每次调用重新探测。
+- v8.3 任务记忆：`jobs.test.ts` 用注入 history 复现「重启前 running」，断言回填为 `failed` 且
+  message 含 `restarted`；`jobs-store.test.ts` 覆盖缺失 / 损坏 / 版本不符 / 坏行 / 并发写 / 文本截断 6 类。
 
 ---
 
@@ -57,7 +80,11 @@ v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标�
 | 东西 | 路径 | 说明 |
 |---|---|---|
 | 本插件源码 | `D:\dsh\plugins\dsh-rea` | git 仓库；v8 提交见 `git log` |
+| stage-18 独立副本 | `D:\dsh\plugins\dsh-rea-stage18` | 分支 `stage-18`；主目录曾被另一会话并发改动时在此开发，合并前以本副本为准 |
 | 构建产物 | `D:\dsh\plugins\dsh-rea\lib` | `host/index.js`、`client.js`、`cli.js`；不入库 |
+| provider 引擎 | `D:\rea-engines\providers` | `jadx/`、`apktool/`、`platform-tools/`、`wabt/`；v8.3 实装 |
+| provider 接线文件 | `C:\Users\72440\.dsh\dsh-rea\providers.json` | 扁平字符串 map；绝对路径；改后点「重启连接」 |
+| 任务历史 | `C:\Users\72440\.dsh\dsh-rea\jobs.json` | v8.3 新增；v1，最多 20 条 |
 | 桌面 profile | `C:\Users\72440\.dsh\profiles\desktop` | 受保护区；`node_modules\dsh-rea` 为目录 junction |
 | 桌面 profile patch | `...\profiles\desktop\cordis.patch.yml` | 改前备份 |
 | 临时验证 profile | `C:\Users\72440\.dsh\profiles\rea-e2e` | 与项目 junction；`dataDir` 指向 `.e2e\state` 隔离 |
@@ -162,9 +189,10 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 `chat`、`chat/stream`、`chat/cancel`、`chat/history`、`chat/workspace`、`folder/pick`、`drives`、
 `chat/conversation`、`chat/search`、`tree`、`subagents`（GET 列表 / POST cancel）。所有请求过浏览器信任栅栏。
 
-数据：任务历史在内存（20 条 + 运行中）；对话持久化到 `<dataDir>/state.json`（最多 50 会话、
-每会话 200 轮，`.tmp` + rename、单写队列）；v1/v2 自动迁移；`workspaceNames`、`pinned`、
-`archived` 语义不变。
+数据：任务历史在内存（20 条 + 运行中），终态视图持久化到 `<dataDir>/jobs.json`（v1、最多 20 条、
+每条结果文本最多 4000 字符并标 `truncated`）；provider 接线在 `<dataDir>/providers.json`；
+对话持久化到 `<dataDir>/state.json`（最多 50 会话、每会话 200 轮，`.tmp` + rename、单写队列）；
+v1/v2 自动迁移；`workspaceNames`、`pinned`、`archived` 语义不变。
 
 ---
 
@@ -176,7 +204,9 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 - SSE 流式、多会话 + workspace 分组、工作区抽屉与右键管理、会话全文搜索、原生文件夹选择、
   盘符纵向菜单、运行/统计明细。
 - 模型目录与浏览器级单轮路由；`@` 文件引用；`/` 命令菜单；只读目录选择器。
-- REA 任务：六种 kind、并发上限、超时/取消杀进程树、结果截断、最近任务。
+- REA 任务：六种 kind、并发上限、超时/取消杀进程树、结果截断、最近任务（v8.3 起跨重启记忆）。
+- provider 接线：`providers.json` / 进程环境 → MCP 子进程与 CLI 作业子进程；工具目录能力栏显示
+  13 行格式与 7 个 provider 的就绪状态。
 - 桌面插件启停与 3 秒心跳；契约 v8、路由与 UI 对齐。
 
 **边界：**
@@ -196,6 +226,10 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
     `activity.ts` / `trajectory.ts` / `subagents.ts`，面板级拆分列为后续任务。
 12. 子代理是观察面：只展示 Harness 已创建的子代理，不主动创建、改全局并发或递归策略；
     `supported:false` 时页面明确提示，不伪造空列表。
+13. provider 就绪只看配置的路径是否存在，不探测版本、不校验哈希；版本问题由 `rea doctor` 说明。
+14. `providers.json` 只接受已知键与绝对路径，未知键显示在 `rejected` 但不进子进程；文件损坏按空处理。
+15. 主目录 `D:\dsh\plugins\dsh-rea` 可能被另一会话同时修改；合并本副本前先确认对方已收尾，
+    不要直接在主目录工作区重做 stage-18 的改动。
 
 ---
 
@@ -213,6 +247,8 @@ src/host/
   history.ts      ConversationStore：原子写、串行队列、workspaces、改名/置顶/搜索
   exec.ts         子进程：最小环境、taskkill、超时/取消、字节截断
   jobs.ts         JobManager
+  jobs-store.ts   任务历史文件（v1、原子写、单写队列、损坏隔离）
+  providers.ts    provider 解析/优先级/就绪状态（providers.json）
   mcp-mount.ts    内部挂载 MCP
   runtime.ts      node/rea/ghidra/java 版本探针
   request-trust.ts 本地页面信任栅栏
@@ -226,7 +262,7 @@ src/client/
   api.ts          fetch 封装
   locale.ts/JSON  扁平词典（zh/en 同键）
   styles.ts       drea-* 样式（白底、无渐变、reduced-motion）
-src/shared/       contract.ts、commands.ts、target.ts、result.ts、reply-stream.ts
+src/shared/       contract.ts、commands.ts、target.ts、result.ts、reply-stream.ts、providers.ts、formats.ts
 src/cli/          args/config-load/analyze/catalog/plan/verify/version
 test/             真实 HTTP 与子进程集成测试
 samples/          README、pe-inventory.mjs、micro 样本（exe/zip 被 gitignore）
@@ -237,11 +273,12 @@ samples/          README、pe-inventory.mjs、micro 样本（exe/zip 被 gitigno
 ## 7. 构建、测试、验证
 
 ```powershell
-cd D:\dsh\plugins\dsh-rea
-npm run ci          # ci:typecheck → ci:test（41 文件 / 279 例）→ ci:build → ci:verify
+cd D:\dsh\plugins\dsh-rea-stage18
+npm run ci          # ci:typecheck → ci:test（50 文件 / 383 例）→ ci:build → ci:verify
 ```
 
-- 单测与集成分层、必配用例见 `docs/testing.md`；三轮 review 记录见 `docs/REVIEW-v8.md`。
+- 单测与集成分层、必配用例见 `docs/testing.md`；三轮 review 记录见 `docs/REVIEW-v8.md` 与
+  `docs/REVIEW-stage18-{1,2,3}.md`。
 - 临时实例：
   ```powershell
   dsh --profile rea-e2e --port 3081 --no-open
@@ -286,7 +323,11 @@ npm run ci          # ci:typecheck → ci:test（41 文件 / 279 例）→ ci:bu
 4. 打开工作台：切「对话 / 轨迹 / 统计」，确认右侧设置栏只在对话页、引擎为下拉；轨迹/统计无
    composer；统计右侧有子代理栏。发一条消息看内联活动与页脚。
 5. 用 `samples/micro/micro-2.0.15/micro.exe` 从桌面实例跑一次「概览」，确认状态到 `succeeded`。
-6. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI；CLI 改动同步 `docs/CLI.md`
+6. 打开「工具目录」，确认底部能力栏 13 行、`providers.json` 里配好的 provider 显示「可用」；
+   把某个路径改错后点「重启连接」，同一行应变「已配置，文件缺失」。
+7. 重启 DSH 后回到「REA 工作台 → 对话」，确认「最近任务」仍列出上次的终态任务；重启时在跑的
+   那条应显示 `failed` 且说明重启。
+8. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI；CLI 改动同步 `docs/CLI.md`
    并让 owner 确认。
 
 

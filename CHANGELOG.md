@@ -13,7 +13,8 @@ here and in `docs/CONTRACT.md`.
   路径是否存在）。数据来自 `src/shared/formats.ts` + `src/shared/providers.ts`，页面、
   目标选择器与文档共用，不各自维护。
 - provider 接线：Host 把 `REA_*`、`GHIDRA_INSTALL_DIR`、`JAVA_HOME` 与
-  `<dataDir>/providers.json` 合并后注入 MCP 子进程；文件里只接受绝对路径与已知键，
+  `<dataDir>/providers.json` 合并后注入 MCP 子进程与 CLI 作业子进程（`dsh-rea analyze` /
+  `dsh-rea catalog` 同样生效）；文件里只接受绝对路径与已知键，
   相对路径/未知键被忽略。改文件后点「重启连接」即生效，不需要重启 DSH 会话；已配置
   路径下补装二进制无需重启（REA 每次调用重新探测）。
 - 「最近任务」持久化：终态任务写入 `<dataDir>/jobs.json`（`version: 1`，`.tmp` + rename、
@@ -28,7 +29,11 @@ here and in `docs/CONTRACT.md`.
 - 工具目录的 `GET /rea/api/catalog` 响应增加 `capabilities`（格式表 + provider 就绪），
   既有 `generatedFor` / `families` 不变。
 - 目标选择器的扩展名清单统一到 `shared/formats.ts`（新增 `.efi` `.o` `.dex` `.wasm`
-  `.asar` `.ipa` `.zip`，不再保留 `index.ts` 里的第二份列表）。
+  `.asar` `.ipa` `.zip`，不再保留 `index.ts` 里的第二份列表）；同时去掉 `.msi` / `.pcap`
+  —— 格式表里没有对应行，选中后无从解释，`.jar` `.hex` `.js` `.asar` 改为按扩展名写入对应行。
+- CLI 作业不再只继承「最小环境 + Ghidra/JDK」：`exec.ts` 的 `childEnvironment()` 现在合并
+  `providerEnvironment()`，`dsh-rea analyze` 与 MCP 调用看到同一批 provider。
+- 能力栏英文文案把「重启连接」改为 `Restart connection`，与英文界面的按钮名一致。
 
 ## [0.2.0] - 2026-12-03
 
