@@ -411,6 +411,8 @@ describe('handleApi', () => {
       undefined,
     )
     expect((response.body as { data: { turns?: unknown } }).data.turns).toEqual([])
+    // ALGO-09: the replay and the workspace/stats lookup share one read.
+    expect(routeDeps.history.read).toHaveBeenCalledTimes(1)
   })
 
   it('does not persist annotate turns', async () => {
@@ -453,6 +455,7 @@ describe('handleApi', () => {
     expect(joined).toContain('"step":1')
     expect(joined).toContain('"phase":"start"')
     expect(routeDeps.history.append).toHaveBeenCalledTimes(1)
+    expect(routeDeps.history.read).toHaveBeenCalledTimes(1)
   })
 
   it('persists the partial answer of a failed streamed turn', async () => {

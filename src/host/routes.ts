@@ -449,12 +449,15 @@ async function answerTurn(
   request: ChatRequest,
   hooks: { onDelta?: (text: string) => void; onEvent?: (event: RunEvent) => void; signal?: AbortSignal } = {},
 ): Promise<ChatResponse> {
-  const history = await completedHistory(deps, request)
+  // One read serves both the replay and the workspace/stats lookup; the turn
+  // used to copy the same O(T) transcript twice.
+  const needView = request.mode !== 'annotate' || request.history === undefined
+  const view = needView ? await deps.history.read(request.conversationId) : undefined
+  const history = request.history ?? (view === undefined ? [] : historyFromView(view))
   let workspace: string | undefined
   let conversationId: string | undefined
   let priorStats: RunStats | undefined
-  if (request.mode !== 'annotate') {
-    const view = await deps.history.read(request.conversationId)
+  if (request.mode !== 'annotate' && view !== undefined) {
     workspace = absoluteWorkspace(view.workspace)
     conversationId = view.conversationId
     priorStats = [...view.turns].reverse().find(turn => turn.role === 'assistant')?.stats
@@ -561,14 +564,9 @@ function absoluteWorkspace(workspace: string): string | undefined {
   return undefined
 }
 
-async function completedHistory(deps: RouteDeps, request: ChatRequest): Promise<ChatTurn[]> {
-  if (request.history !== undefined) return request.history
-  const view = await deps.history.read(request.conversationId)
-  return view.turns.slice(-12).map(turn => ({
-    role: turn.role,
-    text: turn.text,
-    at: turn.at,
-  }))
+/** The last twelve turns the model needs, projected from one stored view. */
+function historyFromView(view: ChatHistoryView): ChatTurn[] {
+  return view.turns.slice(-12).map(turn => ({ role: turn.role, text: turn.text, at: turn.at }))
 }
 
 /**
