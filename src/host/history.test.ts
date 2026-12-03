@@ -234,9 +234,14 @@ describe('ConversationStore', () => {
     await store.append([{ role: 'user', text: 'fresh' }])
 
     const parsed = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as {
-      conversations: Array<{ turns: Array<{ text: string }> }>
+      conversations: Array<{ id: string; turns?: unknown }>
     }
-    expect(parsed.conversations[0]?.turns.map(turn => turn.text)).toEqual(['fresh'])
+    expect(parsed.conversations[0]?.turns).toBeUndefined()
+    const conversationId = parsed.conversations[0]?.id as string
+    const log = readFileSync(join(dir, 'conversations', `${conversationId}.ndjson`), 'utf8')
+    expect(log.trim().split('\n').map(line => (JSON.parse(line) as { text: string }).text)).toEqual([
+      'fresh',
+    ])
   })
 
   it('migrates a v1 transcript into one conversation', async () => {
@@ -299,5 +304,101 @@ describe('ConversationStore', () => {
 
     const view = await store.read()
     expect(view.turns.map(turn => turn.text).sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('truncates an oversized turn instead of storing it whole', async () => {
+    const store = new ConversationStore(makeDir(), { maxTurnChars: 100 })
+    const result = await store.append([{ role: 'user', text: 'x'.repeat(500) }])
+    expect(result.turns[0]?.text).toHaveLength(100)
+    expect(result.turns[0]?.truncated).toBe(true)
+  })
+
+  it('compacts the transcript when a conversation exceeds its byte budget', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir, {
+      maxConversationBytes: 1_200,
+      maxStateBytes: 64 * 1024 * 1024,
+    })
+    for (let index = 0; index < 10; index += 1) {
+      await store.append([{ role: 'user', text: `${index}-${'a'.repeat(500)}` }])
+    }
+    const view = await store.read()
+    expect(view.turns.length).toBeLessThan(10)
+    expect(view.turns.at(-1)?.text.startsWith('9-')).toBe(true)
+    const reloaded = await new ConversationStore(dir, { maxConversationBytes: 1_200 }).read()
+    expect(reloaded.turns.length).toBe(view.turns.length)
+  })
+
+  it('drops the least recently used conversation at the state budget', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir, { maxStateBytes: 700 })
+    const first = await store.create()
+    await store.append([{ role: 'user', text: 'first' }], first.conversationId)
+    const second = await store.create()
+    await store.append([{ role: 'user', text: 'second' }], second.conversationId)
+    const third = await store.create()
+    const view = await store.append([{ role: 'user', text: 'third' }], third.conversationId)
+
+    expect(view.conversation.id).toBe(third.conversationId)
+    expect((await store.read()).conversations.map(item => item.id)).not.toContain(
+      first.conversationId,
+    )
+  })
+
+  it('keeps one turn per line and appends new rows', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir)
+    const result = await store.append([
+      { role: 'user', text: 'one' },
+      { role: 'assistant', text: 'two' },
+    ])
+    await store.append([{ role: 'user', text: 'three' }], result.conversationId)
+    const log = readFileSync(
+      join(dir, 'conversations', `${result.conversationId}.ndjson`),
+      'utf8',
+    )
+    expect(log.trim().split('\n')).toHaveLength(3)
+    const meta = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as {
+      conversations: Array<{ turns?: unknown }>
+    }
+    expect(meta.conversations[0]?.turns).toBeUndefined()
+  })
+
+  it('ignores a torn line at the end of a transcript file', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir)
+    const result = await store.append([{ role: 'user', text: 'whole' }])
+    const file = join(dir, 'conversations', `${result.conversationId}.ndjson`)
+    const before = readFileSync(file, 'utf8')
+    writeFileSync(file, `${before}{"id":"t-torn","role":"user","text":"trunc`, 'utf8')
+
+    const view = await new ConversationStore(dir).read(result.conversationId)
+    expect(view.turns.map(turn => turn.text)).toEqual(['whole'])
+  })
+
+  it('does not touch updatedAt or the active pointer for an empty patch', async () => {
+    const store = new ConversationStore(makeDir())
+    const first = await store.create('D:\\a')
+    // Give the first thread a turn so the next create mints a second thread
+    // instead of reusing the untouched draft.
+    await store.append([{ role: 'user', text: 'hi' }], first.conversationId)
+    const before = (await store.read(first.conversationId)).updatedAt
+    const second = await store.create('D:\\b')
+    const view = await store.update(first.conversationId, {})
+    expect(view.updatedAt).toBe(before)
+    // The active conversation stays the one the user was looking at.
+    expect((await store.read()).conversationId).toBe(second.conversationId)
+  })
+
+  it('deletes the transcript file together with the conversation', async () => {
+    const dir = makeDir()
+    const store = new ConversationStore(dir)
+    const result = await store.append([{ role: 'user', text: 'gone' }])
+    const file = join(dir, 'conversations', `${result.conversationId}.ndjson`)
+    expect(readFileSync(file, 'utf8')).toContain('gone')
+    await store.remove(result.conversationId)
+    expect(readdirSync(join(dir, 'conversations')).includes(`${result.conversationId}.ndjson`)).toBe(
+      false,
+    )
   })
 })

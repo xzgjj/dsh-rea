@@ -296,6 +296,8 @@ export interface StoredTurn {
   context?: ContextItem[]
   /** Ordered agent-process rows shown above the final answer. */
   activity?: ActivityView[]
+  /** True when storage truncated oversized text/trace fields for this turn. */
+  truncated?: boolean
 }
 
 /** One conversation in the workspace rail. */
