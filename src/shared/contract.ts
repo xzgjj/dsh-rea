@@ -357,7 +357,7 @@ export type RunEvent =
       at: number
     }
   | { type: 'context'; items: ContextItem[]; at: number }
-  | { type: 'thinking'; turn: number; step: number; text: string; at: number }
+  | { type: 'thinking'; turn: number; step: number; text: string; index?: number; at: number }
   | { type: 'stats'; stats: RunStats; at: number }
 
 /** `GET /rea/api/chat/history` payload. */

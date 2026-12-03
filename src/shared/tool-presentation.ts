@@ -61,6 +61,7 @@ const REA_LABELS: Readonly<Record<string, string>> = {
 
 /** Arguments preferred as the displayed summary, in priority order. */
 const SUMMARY_KEYS: readonly string[] = [
+  'description',
   'command',
   'query',
   'question',
@@ -150,6 +151,26 @@ export function toolRowText(summary: string, result: string, ok: boolean | undef
 }
 
 /**
+ * Bounded input payload for the expanded IN section.
+ *
+ * JSON arguments are pretty-printed like the Harness tool body, so a long
+ * command or nested object stays readable once expanded.
+ *
+ * @param raw - original arguments text.
+ * @param limit - characters kept before an ellipsis.
+ * @returns cleaned text, at most `limit` characters plus the marker.
+ */
+export function toolInputPayload(raw: string, limit = TOOL_PAYLOAD_LIMIT): string {
+  const args = parseArguments(raw)
+  if (args === null) return toolPayload(raw, limit)
+  try {
+    return toolPayload(JSON.stringify(args, null, 2), limit)
+  } catch {
+    return toolPayload(raw, limit)
+  }
+}
+
+/**
  * Bounded raw payload for an expanded IN/OUT section.
  *
  * @param raw - original arguments or result text.
@@ -172,6 +193,48 @@ export function thinkingTail(text: string, limit = THINKING_TAIL_LIMIT): string 
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
   const last = lines.at(-1) ?? ''
   return last.length <= limit ? last : `${last.slice(0, limit)}…`
+}
+
+/**
+ * First non-empty line of reasoning, for a settled Think row.
+ *
+ * The Harness switches a Think row from the live tail to its first line once
+ * the block stops streaming; a settled row must not keep scrolling.
+ *
+ * @param text - complete reasoning text.
+ * @param limit - characters kept before an ellipsis.
+ * @returns one line, possibly empty.
+ */
+export function thinkingHead(text: string, limit = THINKING_TAIL_LIMIT): string {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
+  const first = lines[0] ?? ''
+  return first.length <= limit ? first : `${first.slice(0, limit)}…`
+}
+
+/**
+ * Collapsed summary for a persisted row written before the summary split.
+ *
+ * Legacy rows stored raw arguments or raw results as `text`; a reopened turn
+ * must never paint that JSON as a conversation summary. Result payloads
+ * collapse to a count, terminal banners to a state line, and anything else to
+ * its first line.
+ *
+ * @param raw - legacy row text.
+ * @returns a one-line summary, never raw JSON.
+ */
+export function legacyTextSummary(raw: string): string {
+  const text = raw.trim()
+  if (text === '') return ''
+  if (text.startsWith('started terminal session')) return '终端会话已启动'
+  const args = parseArguments(text)
+  if (args !== null) {
+    const results = args['results']
+    if (Array.isArray(results)) return `已返回 ${String(results.length)} 条结果`
+    const error = args['error']
+    if (typeof error === 'string' && error !== '') return firstLine(error, TOOL_SUMMARY_LIMIT)
+    return toolArgumentSummary('tool', text)
+  }
+  return firstLine(text, TOOL_SUMMARY_LIMIT)
 }
 
 /** Parse JSON object arguments; null when the model sent plain text. */

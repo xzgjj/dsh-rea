@@ -7,7 +7,7 @@
  */
 
 import type { ActivityView, ContextItem, RunEvent, ToolTrace } from './contract.js'
-import { presentToolCall, toolPayload, toolRowText } from './tool-presentation.js'
+import { legacyTextSummary, presentToolCall, toolInputPayload, toolPayload, toolRowText } from './tool-presentation.js'
 
 /** Kinds of inline activity a turn can show. */
 export type ActivityKind = ActivityView['kind']
@@ -42,20 +42,24 @@ export const THINKING_LIMIT = 2400
  */
 export function applyActivity(items: ActivityItem[], event: RunEvent): ActivityItem[] {
   switch (event.type) {
-    case 'context':
-      return bound([
-        ...items.filter(item => item.kind !== 'context'),
-        {
-          id: 'context',
-          kind: 'context',
-          label: '上下文注入',
-          text: event.items.map(item => item.label).join(' · '),
-          at: event.at,
-          state: 'done',
-        },
-      ])
+    case 'context': {
+      // One row per injected item, like the Harness context disclosure: the
+      // reader must be able to tell the system prompt from the skill catalog.
+      const rows: ActivityItem[] = event.items.map(item => ({
+        id: `context-${item.id}`,
+        kind: 'context',
+        label: '上下文注入',
+        text: item.detail === undefined || item.detail === '' ? item.label : `${item.label} · ${item.detail}`,
+        at: event.at,
+        state: 'done',
+      }))
+      return bound([...items.filter(item => item.kind !== 'context'), ...rows])
+    }
     case 'thinking': {
-      const id = `thinking-${event.turn}-${event.step}`
+      // A reasoning block is identified by its chunk index, like the Harness
+      // assistant blocks: two same-step blocks are distinct Think rows, and the
+      // row order stays the stream order.
+      const id = `thinking-${event.turn}-${event.step}-${event.index ?? 0}`
       const existing = items.find(item => item.kind === 'thinking' && item.id === id)
       if (existing !== undefined) {
         const merged = boundText(existing.text + event.text)
@@ -83,7 +87,7 @@ export function applyActivity(items: ActivityItem[], event: RunEvent): ActivityI
             label: presented.label,
             text: presented.summary,
             name: event.name,
-            detail: toolPayload(event.arguments ?? ''),
+            detail: toolInputPayload(event.arguments ?? ''),
             at: event.at,
             state: 'running',
           },
@@ -131,14 +135,16 @@ export function activityFromTurn(
 ): ActivityItem[] {
   const rows: ActivityItem[] = []
   if (context !== undefined && context.length > 0) {
-    rows.push({
-      id: 'context',
-      kind: 'context',
-      label: '上下文注入',
-      text: context.map(item => item.label).join(' · '),
-      at,
-      state: 'done',
-    })
+    for (const item of context) {
+      rows.push({
+        id: `context-${item.id}`,
+        kind: 'context',
+        label: '上下文注入',
+        text: item.detail === undefined || item.detail === '' ? item.label : `${item.label} · ${item.detail}`,
+        at,
+        state: 'done',
+      })
+    }
   }
   for (const tool of trace ?? []) {
     const args = tool.arguments ?? ''
@@ -150,7 +156,7 @@ export function activityFromTurn(
       label: presented.label,
       text: toolRowText(presented.summary, result, tool.ok),
       name: tool.name,
-      detail: toolPayload(args),
+      detail: toolInputPayload(args),
       output: toolPayload(result),
       at,
       state: tool.ok === false ? 'failed' : 'done',
@@ -162,6 +168,48 @@ export function activityFromTurn(
 /** Build rows from a restored tool trace (no timing to draw). */
 export function activityFromTrace(trace: ToolTrace[], at = 0): ActivityItem[] {
   return activityFromTurn(undefined, trace, at)
+}
+
+/**
+ * Re-present a persisted turn whose tool rows predate the summary split.
+ *
+ * v8.1 rows stored the raw arguments/result in `text` and no `name`. Matching
+ * the row back to its trace recovers the localized label, argument summary and
+ * payloads; a row with no trace match is collapsed through
+ * {@link legacyTextSummary} so a reopened conversation never paints raw JSON
+ * where it promises a summary.
+ *
+ * @param items - rows read from storage.
+ * @param trace - the same turn's tool trace, when present.
+ * @returns rows safe to render; modern rows pass through untouched.
+ */
+export function upgradeActivity(items: ActivityItem[], trace: ToolTrace[] | undefined): ActivityItem[] {
+  const byCall = new Map((trace ?? []).map(tool => [tool.callId, tool]))
+  return items.map(item => {
+    if (item.kind !== 'tool' || item.name !== undefined) return item
+    const callId = item.id.startsWith('tool-') ? item.id.slice('tool-'.length) : ''
+    const tool = byCall.get(callId)
+    if (tool !== undefined) {
+      const args = tool.arguments ?? ''
+      const presented = presentToolCall(tool.name, args)
+      return {
+        ...item,
+        label: presented.label,
+        text: toolRowText(presented.summary, tool.result ?? '', tool.ok),
+        name: tool.name,
+        detail: toolInputPayload(args),
+        output: toolPayload(tool.result ?? ''),
+        state: tool.ok === false ? 'failed' : 'done',
+      }
+    }
+    return {
+      ...item,
+      label: '工具调用',
+      text: legacyTextSummary(item.text),
+      detail: undefined,
+      output: undefined,
+    }
+  })
 }
 
 function bound(items: ActivityItem[]): ActivityItem[] {

@@ -38,7 +38,7 @@ import {
   type SubagentView,
   type ToolTrace,
 } from '../shared/contract.js'
-import { activityFromTurn, applyActivity, settleActivity, type ActivityItem } from './activity.js'
+import { activityFromTurn, applyActivity, settleActivity, upgradeActivity, type ActivityItem } from './activity.js'
 import { parseInline, parseMarkdown, type InlineToken, type MarkdownBlock } from './markdown.js'
 
 /** Bounded cache so remounted rows do not re-parse the same historical answer. */
@@ -94,7 +94,7 @@ import {
 } from './api.js'
 import { CONTRACT_VERSION } from '../shared/contract.js'
 import { toolSummary } from './tool-locale.js'
-import { thinkingTail, presentToolCall } from '../shared/tool-presentation.js'
+import { thinkingHead, thinkingTail, presentToolCall } from '../shared/tool-presentation.js'
 
 /** The host-provided React runtime. */
 export type ReactApi = typeof ReactNamespace
@@ -2284,7 +2284,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const duration = props.turn.stats?.durationMs ?? props.elapsedMs
     const items = isUser
       ? []
-      : props.activity ?? props.turn.activity ?? activityFromTurn(props.turn.context, props.turn.trace)
+      : upgradeActivity(
+          props.activity ?? props.turn.activity ?? activityFromTurn(props.turn.context, props.turn.trace),
+          props.turn.trace,
+        )
     return h(
       'div',
       { className: isUser ? 'drea-turn is-user' : 'drea-turn' },
@@ -2401,7 +2404,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
           : item.label
     const summary =
       item.kind === 'thinking'
-        ? thinkingTail(item.text, 180)
+        ? item.state === 'running'
+          ? thinkingTail(item.text, 180)
+          : thinkingHead(item.text, 180)
         : item.kind === 'tool'
           ? oneLine(item.text, 200)
           : oneLine(item.text, 220)
