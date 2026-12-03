@@ -35,6 +35,8 @@ import {
 } from '../shared/contract.js'
 import { REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
 import { prepareJob } from './analysis.js'
+import { TurnFailureError } from './agent.js'
+import { isCapabilityProfile } from './capabilities.js'
 import type { JobManager } from './jobs.js'
 import type { AppendResult, TurnInput } from './history.js'
 import { asAnswerBatch, pendingQuestions, respondQuestion } from './question-channel.js'
@@ -439,18 +441,15 @@ async function answerTurn(
   const response =
     request.mode === 'annotate'
       ? await deps.chat({ ...request, history })
-      : await deps.chatStream(
-          { ...request, history },
-          {
-            onDelta: hooks.onDelta ?? (() => {}),
-            ...(hooks.onEvent === undefined ? {} : { onEvent: hooks.onEvent }),
-            signal: hooks.signal ?? new AbortController().signal,
-            ...(conversationId === undefined ? {} : { conversationId }),
-            ...(workspace === undefined ? {} : { workspace }),
-            priorTurns: history,
-            ...(priorStats === undefined ? {} : { priorStats }),
-          },
-        )
+      : await chatStreamTurn(deps, request, history, {
+        onDelta: hooks.onDelta ?? (() => {}),
+        ...(hooks.onEvent === undefined ? {} : { onEvent: hooks.onEvent }),
+        signal: hooks.signal ?? new AbortController().signal,
+        ...(conversationId === undefined ? {} : { conversationId }),
+        ...(workspace === undefined ? {} : { workspace }),
+        priorTurns: history,
+        ...(priorStats === undefined ? {} : { priorStats }),
+      })
   if (request.mode === 'annotate') return response
 
   const stored = await deps.history.append(
@@ -470,6 +469,68 @@ async function answerTurn(
     request.conversationId,
   )
   return { ...response, turns: stored.turns, conversationId: stored.conversationId }
+}
+
+/** Exactly the hook bag `deps.chatStream` takes for one streamed turn. */
+interface ChatStreamHooks {
+  onDelta: (text: string) => void
+  onEvent?: (event: RunEvent) => void
+  signal: AbortSignal
+  conversationId?: string
+  workspace?: string
+  priorTurns: ChatTurn[]
+  priorStats?: RunStats
+}
+
+/**
+ * Run one streamed turn and keep its partial answer when it fails.
+ *
+ * A failed turn used to vanish from history: the user saw a half answer, reloaded,
+ * and could not find it. The failure now appends the user message (always) and
+ * the partial reply (when there is text) tagged with its state, then rethrows so
+ * the SSE still ends with the documented `error` frame.
+ *
+ * @param deps - route dependencies.
+ * @param request - parsed chat request.
+ * @param history - prior turns handed to the agent.
+ * @param hooks - streaming hooks assembled by `answerTurn`.
+ * @returns the successful answer.
+ */
+async function chatStreamTurn(
+  deps: RouteDeps,
+  request: ChatRequest,
+  history: ChatTurn[],
+  hooks: ChatStreamHooks,
+): Promise<ChatResponse> {
+  try {
+    return await deps.chatStream({ ...request, history }, hooks)
+  } catch (error) {
+    if (error instanceof TurnFailureError) await persistPartial(deps, request, error)
+    throw error
+  }
+}
+
+/** Append the user message and the partial answer of one failed turn. */
+async function persistPartial(deps: RouteDeps, request: ChatRequest, error: TurnFailureError): Promise<void> {
+  const partial = error.partial
+  const turns: TurnInput[] = [{ role: 'user', text: request.message }]
+  if (partial.reply.trim() !== '') {
+    turns.push({
+      role: 'assistant',
+      text: partial.reply,
+      state: partial.state,
+      reason: partial.reason,
+      ...(partial.stats === undefined ? {} : { stats: partial.stats }),
+      ...(partial.trace.length === 0 ? {} : { trace: partial.trace }),
+      ...(partial.context.length === 0 ? {} : { context: partial.context }),
+      ...(partial.activity.length === 0 ? {} : { activity: partial.activity }),
+    })
+  }
+  try {
+    await deps.history.append(turns, request.conversationId)
+  } catch {
+    // History is a best-effort side channel; it must not mask the turn failure.
+  }
 }
 
 /** Only an absolute folder may become the agent cwd. */
@@ -611,6 +672,32 @@ function parseChatRequest(body: unknown): ChatRequest {
       .slice(-12)
   }
   if (source.mode === 'annotate') request.mode = 'annotate'
+  if (source.profile !== undefined) {
+    if (!isCapabilityProfile(source.profile)) {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'profile must be full, safe-chat or rea-readonly')
+    }
+    request.profile = source.profile
+  }
+  if (source.replay !== undefined) {
+    if (typeof source.replay !== 'object' || source.replay === null || Array.isArray(source.replay)) {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'replay must be { turns?, chars? }')
+    }
+    const replay = source.replay as Record<string, unknown>
+    const replayBudget: { turns?: number; chars?: number } = {}
+    if (replay.turns !== undefined) {
+      if (typeof replay.turns !== 'number') {
+        throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'replay.turns must be a number')
+      }
+      replayBudget.turns = replay.turns
+    }
+    if (replay.chars !== undefined) {
+      if (typeof replay.chars !== 'number') {
+        throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'replay.chars must be a number')
+      }
+      replayBudget.chars = replay.chars
+    }
+    request.replay = replayBudget
+  }
   if (typeof source.resultText === 'string') request.resultText = source.resultText.slice(0, 40_000)
   if (typeof source.lastResult === 'object' && source.lastResult !== null) {
     const result = source.lastResult as Record<string, unknown>

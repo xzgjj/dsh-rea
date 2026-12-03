@@ -96,6 +96,25 @@ describe('inline activity projection', () => {
     expect(applyActivity(failed, { type: 'step', turn: 1, step: 2, phase: 'start', at: 3 })).toBe(failed)
   })
 
+  it('settles running rows when a turn closes, with or without a reason', () => {
+    const items = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '想', at: 1 })
+    const called = applyActivity(items, {
+      type: 'tool',
+      callId: 'c1',
+      name: 'strings',
+      phase: 'call',
+      arguments: '{}',
+      at: 2,
+    })
+    expect(called.map(item => item.state)).toEqual(['running', 'running'])
+
+    const ended = applyActivity(called, { type: 'turn', turn: 1, phase: 'end', reason: 'interrupted', at: 3 })
+    expect(ended.map(item => item.state)).toEqual(['done', 'done'])
+
+    const started = applyActivity(ended, { type: 'turn', turn: 2, phase: 'start', at: 4 })
+    expect(started).toBe(ended)
+  })
+
   it('settles running rows and restores a persisted trace', () => {
     const items = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '想', at: 1 })
     expect(settleActivity(items)[0]?.state).toBe('done')

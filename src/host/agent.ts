@@ -27,9 +27,11 @@ import { randomUUID } from 'node:crypto'
 
 import { ERROR_CODES, ReaError, SUBAGENT_MAX_DEPTH, SUBAGENT_MAX_PARALLEL } from '../shared/contract.js'
 import type {
+  CapabilityProfile,
   ChatResponse,
   ContextItem,
   ModelChoice,
+  ReaErrorCode,
   RunEvent,
   RunStats,
   ToolTrace,
@@ -37,6 +39,7 @@ import type {
 import { applyActivity, settleActivity, type ActivityItem } from '../shared/activity.js'
 import { registerWebTools, type WebToolContext } from './web-tools.js'
 import { cancelAllQuestions, cancelQuestions, registerAskUserTool } from './question-channel.js'
+import { registerCapabilityGuard, type CapabilityContext } from './capabilities.js'
 
 /** Subset of `AgentRegistry` this bridge needs; kept structural on purpose. */
 export interface AgentFactoryLike {
@@ -72,7 +75,7 @@ export interface AgentSetupContext {
   systemPrompt: {
     section(section: { name: string; order: number; text: string }): () => void
   }
-  tools?: WebToolContext['tools']
+  tools?: WebToolContext['tools'] & NonNullable<CapabilityContext['tools']>
 }
 
 export interface AgentHandleLike {
@@ -103,6 +106,10 @@ export interface AgentRunInput {
   /** Workspace folder used as the agent cwd; must be absolute or omitted. */
   cwd?: string
   model?: ModelChoice
+  /** Tool surface for this turn; omitted means `full`. */
+  profile?: CapabilityProfile
+  /** Replay budget used only when a session has to be recreated. */
+  replay?: { turns?: number; chars?: number }
   /** Earlier plugin turns, used only when a fresh session replaces a lost one. */
   priorTurns?: Array<{ role: 'user' | 'assistant'; text: string }>
   /** Cumulative counters from the last stored assistant turn. */
@@ -158,43 +165,95 @@ interface RunTotals {
 
 const liveAgents = new Map<string, LiveAgent>()
 
-/** Active runs by conversation; one SSE turn at a time. */
-const activeRuns = new Map<string, Promise<ChatResponse>>()
+/** One in-flight run: its abort handle plus a settlement promise. */
+interface ActiveRun {
+  controller: AbortController
+  done: Promise<void>
+}
 
-/** Per-run abort handles; the cancel endpoint aborts these instead of dropping the SSE. */
-const runAborts = new Map<string, AbortController>()
+/** Active runs by conversation; at most one per conversation at a time. */
+const activeRuns = new Map<string, ActiveRun>()
+
+/** Serial gate per conversation; a newer turn queues behind the settling one. */
+const turnGates = new Map<string, Promise<void>>()
+
+/**
+ * Take the per-conversation turn gate.
+ *
+ * The gate makes "a newer message preempts the older turn" deterministic: the
+ * older run is aborted first, then the newer request waits here until it has
+ * actually settled, instead of being rejected with `CANCELED` while the old
+ * turn still holds the conversation.
+ *
+ * @param conversationId - conversation whose turn should be serialized.
+ * @returns the release function; callers must invoke it exactly once.
+ */
+async function acquireTurn(conversationId: string): Promise<() => void> {
+  const previous = turnGates.get(conversationId) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  turnGates.set(conversationId, previous.then(() => gate))
+  await previous
+  return release
+}
 
 /**
  * Run one user turn through the Harness agent loop.
  *
+ * A message that arrives while another turn is streaming is the normal "user
+ * changed their mind" case: the older turn is aborted (it settles as
+ * `interrupted` and is persisted by the route), then this turn starts. The
+ * conversation never rejects a prompt with `CANCELED` just because it is busy.
+ *
  * @param factory - `ctx.agents` or undefined when the Host did not expose it.
  * @param input - conversation identity, prompt, route, and stream hooks.
  * @returns final assistant text plus cumulative stats and tool trace.
- * @throws ReaError `PROVIDER_ERROR` when the loop is unavailable;
- *   `CANCELED` when the browser aborts or a turn is already running.
+ * @throws ReaError `PROVIDER_ERROR` when the loop is unavailable.
  */
-export function runAgentTurn(factory: AgentFactoryLike | undefined, input: AgentRunInput): Promise<ChatResponse> {
+export async function runAgentTurn(factory: AgentFactoryLike | undefined, input: AgentRunInput): Promise<ChatResponse> {
   if (factory === undefined) {
     return Promise.reject(
       new ReaError(ERROR_CODES.PROVIDER_ERROR, 'the Harness agent loop is not available in this Host'),
     )
   }
-  const running = activeRuns.get(input.conversationId)
-  if (running !== undefined) {
-    return Promise.reject(new ReaError(ERROR_CODES.CANCELED, 'another turn is already running'))
+  // Latest input wins: abort whatever is still streaming before queueing.
+  activeRuns.get(input.conversationId)?.controller.abort()
+  const release = await acquireTurn(input.conversationId)
+  try {
+    return await startTurn(factory, input)
+  } finally {
+    release()
   }
+}
+
+/**
+ * Start one turn inside the gate.
+ *
+ * @param factory - Harness agent factory.
+ * @param input - caller-provided turn input.
+ * @returns the settled response.
+ */
+async function startTurn(factory: AgentFactoryLike, input: AgentRunInput): Promise<ChatResponse> {
   const controller = new AbortController()
   const relay = (): void => controller.abort()
   if (input.signal?.aborted === true) controller.abort()
   input.signal?.addEventListener('abort', relay, { once: true })
-  runAborts.set(input.conversationId, controller)
-  const run = executeTurn(factory, { ...input, signal: controller.signal }).finally(() => {
-    input.signal?.removeEventListener('abort', relay)
-    activeRuns.delete(input.conversationId)
-    runAborts.delete(input.conversationId)
+  const run = executeTurn(factory, { ...input, signal: controller.signal })
+  let settle!: () => void
+  const done = new Promise<void>(resolve => {
+    settle = resolve
   })
-  activeRuns.set(input.conversationId, run)
-  return run
+  const entry: ActiveRun = { controller, done }
+  activeRuns.set(input.conversationId, entry)
+  try {
+    return await run
+  } finally {
+    input.signal?.removeEventListener('abort', relay)
+    if (activeRuns.get(input.conversationId) === entry) activeRuns.delete(input.conversationId)
+    settle()
+  }
 }
 
 /**
@@ -207,16 +266,16 @@ export function runAgentTurn(factory: AgentFactoryLike | undefined, input: Agent
  * @returns true when a run was found and aborted.
  */
 export function cancelAgentTurn(conversationId: string): boolean {
-  const controller = runAborts.get(conversationId)
-  if (controller === undefined) return false
-  controller.abort()
+  const active = activeRuns.get(conversationId)
+  if (active === undefined) return false
+  active.controller.abort()
   return true
 }
 
 /** Dispose every live handle; called when the plugin fiber unloads. */
 export async function disposeAgents(): Promise<void> {
-  const controllers = [...runAborts.values()]
-  runAborts.clear()
+  const controllers = [...activeRuns.values()].map(entry => entry.controller)
+  activeRuns.clear()
   for (const controller of controllers) controller.abort()
   const handles = [...liveAgents.values()].map(entry => {
     entry.disposed = true
@@ -229,7 +288,14 @@ export async function disposeAgents(): Promise<void> {
 
 async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Promise<ChatResponse> {
   if (aborted(input.signal)) {
-    throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
+    throw new TurnFailureError(ERROR_CODES.CANCELED, 'the turn was canceled', {
+      reply: '',
+      trace: [],
+      activity: [],
+      context: [],
+      state: 'interrupted',
+      reason: 'aborted',
+    })
   }
   const accumulator = new RunAccumulator(input.onDelta, input.onEvent)
   const opened = await ensureAgent(factory, input, accumulator)
@@ -237,13 +303,43 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   const failure = new TurnFailure()
   live.failure = failure
   const abort = () => live.handle.agent.cancel({ kind: 'user' })
+  const startedAt = Date.now()
+
+  /** What the user already saw, captured before a failed turn is reported. */
+  const partial = (state: 'interrupted' | 'error', reason: TurnPartial['reason']): TurnPartial => ({
+    reply: accumulator.reply(),
+    trace: accumulator.trace(),
+    activity: settleActivity(accumulator.activity()),
+    context: accumulator.context(),
+    state,
+    reason,
+    stats: accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals),
+  })
+
+  /**
+   * Report a failed turn with its partial answer.
+   *
+   * A reusable agent stays alive: the next prompt resumes this conversation
+   * with its earlier turns instead of starting from a truncated replay. Only an
+   * already-disposed handle is dropped from the registry.
+   */
+  const fail: (code: ReaErrorCode, message: string, state: 'interrupted' | 'error', reason: TurnPartial['reason']) => never = (
+    code,
+    message,
+    state,
+    reason,
+  ) => {
+    // A half-answered question must not outlive the turn that asked it.
+    cancelQuestions(input.conversationId)
+    retireIfDisposed(input.conversationId, live)
+    throw new TurnFailureError(code, message, partial(state, reason))
+  }
+
   if (aborted(input.signal)) {
     abort()
-    quarantine(input.conversationId)
-    throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
+    fail(ERROR_CODES.CANCELED, 'the turn was canceled', 'interrupted', 'aborted')
   }
   input.signal?.addEventListener('abort', abort, { once: true })
-  const startedAt = Date.now()
   const context = contextItems(input, opened.fresh)
   accumulator.setContext(context, startedAt)
   input.onEvent?.({ type: 'context', items: context, at: startedAt })
@@ -258,29 +354,30 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
       input.turnTimeoutMs ?? TURN_TIMEOUT_MS,
     )
   } catch (caught) {
-    quarantine(input.conversationId)
     if (aborted(input.signal)) {
-      throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
+      fail(ERROR_CODES.CANCELED, 'the turn was canceled', 'interrupted', 'aborted')
     }
-    throw caught
+    if (caught instanceof ReaError && caught.code === ERROR_CODES.TIMEOUT) {
+      fail(ERROR_CODES.TIMEOUT, caught.message, 'error', 'timeout')
+    }
+    fail(ERROR_CODES.PROVIDER_ERROR, failureText(caught), 'error', 'error')
   } finally {
     input.signal?.removeEventListener('abort', abort)
   }
   if (reason.kind === 'aborted' || aborted(input.signal)) {
-    quarantine(input.conversationId)
-    throw new ReaError(ERROR_CODES.CANCELED, 'the turn was canceled')
+    fail(ERROR_CODES.CANCELED, 'the turn was canceled', 'interrupted', 'aborted')
   }
   if (reason.kind === 'error') {
-    quarantine(input.conversationId)
-    throw new ReaError(ERROR_CODES.PROVIDER_ERROR, failureText(reason.error))
+    fail(ERROR_CODES.PROVIDER_ERROR, failureText(reason.error), 'error', 'error')
   }
   if (reason.kind === 'blocked' || reason.kind === 'interrupted') {
-    quarantine(input.conversationId)
-    throw new ReaError(
+    fail(
       ERROR_CODES.PROVIDER_ERROR,
       reason.kind === 'blocked'
         ? 'the agent rejected this turn before entering a model step'
         : 'the previous turn was interrupted before it finished',
+      'error',
+      reason.kind,
     )
   }
   const stats = accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals)
@@ -290,10 +387,11 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
   input.onEvent?.({ type: 'stats', stats, at: Date.now() })
   const reply = accumulator.reply()
   if (reply === '') {
-    quarantine(input.conversationId)
-    throw new ReaError(
+    fail(
       ERROR_CODES.PROVIDER_ERROR,
       'the turn ended without assistant text; the model or a tool may have failed silently',
+      'error',
+      'error',
     )
   }
   return {
@@ -304,6 +402,28 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
     trace,
     context,
     activity,
+  }
+}
+
+/** Keep the partial answer of a failed turn so a reload still shows it. */
+export interface TurnPartial {
+  reply: string
+  trace: ToolTrace[]
+  activity: ActivityItem[]
+  context: ContextItem[]
+  state: 'interrupted' | 'error'
+  reason: 'aborted' | 'timeout' | 'error' | 'blocked' | 'interrupted'
+  stats?: RunStats
+}
+
+/** A failed turn carrying what the user already saw; routes persist the partial. */
+export class TurnFailureError extends ReaError {
+  readonly partial: TurnPartial
+
+  constructor(code: ReaErrorCode, message: string, partial: TurnPartial) {
+    super(code, message)
+    this.name = 'TurnFailureError'
+    this.partial = partial
   }
 }
 
@@ -388,6 +508,13 @@ function quarantine(conversationId: string): void {
   })
 }
 
+/** Drop a live handle when the Harness disposed it or marked it failed. */
+function retireIfDisposed(conversationId: string, live: LiveAgent): void {
+  const status = live.handle.agent.status
+  if (status !== 'disposed' && status !== 'error') return
+  quarantine(conversationId)
+}
+
 /** Human-readable failure from an `agent/error` payload or `turn/end.error`. */
 function failureText(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== '') return error.message
@@ -434,6 +561,9 @@ async function ensureAgent(
       // no tools still runs, and a question that is never answered is cancelled
       // with the turn instead of hanging the tool.
       registerAskUserTool(agentCtx, input.conversationId)
+      // The profile guard is monotonic: an MCP tool mounted by the Host is also
+      // covered because it runs before any tool body, purely by name.
+      registerCapabilityGuard(agentCtx, input.profile ?? 'full')
       agentCtx.on('session/event', (_session, event) => {
         liveAgents.get(input.conversationId)?.current?.observe(event)
       })
@@ -451,7 +581,7 @@ async function ensureAgent(
       ...(input.cwd === undefined ? {} : { meta: { cwd: input.cwd } }),
       ...config,
     })
-    const prior = priorContext(input.priorTurns)
+    const prior = priorContext(input.priorTurns, input.replay)
     if (prior !== null) handle.agent.inject(pluginMessage(prior))
   }
   const live: LiveAgent = {
@@ -503,11 +633,22 @@ function contextItems(input: AgentRunInput, fresh: boolean): ContextItem[] {
 }
 
 /** A lost Harness session gets a compact replay so earlier turns still count. */
-function priorContext(turns: Array<{ role: 'user' | 'assistant'; text: string }> | undefined): string | null {
+function priorContext(
+  turns: Array<{ role: 'user' | 'assistant'; text: string }> | undefined,
+  budget: { turns?: number; chars?: number } | undefined,
+): string | null {
   if (turns === undefined || turns.length === 0) return null
-  const tail = turns.slice(-8)
-  const lines = tail.map(turn => `${turn.role === 'user' ? '用户' : '助手'}：${turn.text.slice(0, 600)}`)
+  const limit = clampInteger(budget?.turns, 1, 20, 8)
+  const chars = clampInteger(budget?.chars, 100, 4000, 600)
+  const tail = turns.slice(-limit)
+  const lines = tail.map(turn => `${turn.role === 'user' ? '用户' : '助手'}：${turn.text.slice(0, chars)}`)
   return ['这是此前同一工作台对话的最近记录，请把它作为上下文继续：', ...lines].join('\n')
+}
+
+/** Read an optional integer budget, falling back when absent or out of range. */
+function clampInteger(value: number | undefined, min: number, max: number, fallback: number): number {
+  if (value === undefined || !Number.isSafeInteger(value)) return fallback
+  return Math.min(max, Math.max(min, value))
 }
 
 /** Convert one SSE-visible session event into page events and accounting. */
@@ -572,6 +713,7 @@ class RunAccumulator {
         type: 'turn',
         turn,
         phase: type === 'turn/start' ? 'start' : 'end',
+        ...(type === 'turn/end' ? { reason: turnReason(data).kind } : {}),
         at: Date.now(),
       })
       return

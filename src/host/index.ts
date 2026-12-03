@@ -203,6 +203,8 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
       return runAgentTurn(agents, {
         conversationId,
         message: request.message,
+        ...(request.profile === undefined ? {} : { profile: request.profile }),
+        ...(request.replay === undefined ? {} : { replay: request.replay }),
         ...(hooks.workspace === undefined ? {} : { cwd: hooks.workspace }),
         ...(request.model === undefined && selection === null ? {} : { model: request.model ?? selection ?? undefined }),
         ...(hooks.priorTurns === undefined ? {} : { priorTurns: hooks.priorTurns }),

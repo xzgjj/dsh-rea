@@ -5,6 +5,7 @@ import {
   cancelAgentTurn,
   disposeAgents,
   runAgentTurn,
+  TurnFailureError,
   type AgentFactoryLike,
   type AgentHandleLike,
   type AgentLike,
@@ -288,6 +289,45 @@ describe('runAgentTurn', () => {
     expect(harness.messages).toHaveLength(1)
   })
 
+  it('honours the replay budget when recreating a session', async () => {
+    const harness = makeHarness({ resumeFails: true })
+    const turns = Array.from({ length: 10 }, (_, index) => ({
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      text: `t${String(index)}-${'x'.repeat(50)}`,
+    }))
+    await runAgentTurn(harness.factory, {
+      conversationId: 'c-replay-budget',
+      message: 'continue',
+      model: { provider: 'p', model: 'm' },
+      priorTurns: turns,
+      replay: { turns: 2, chars: 10 },
+    })
+    const injected = harness.injected[0]?.content[0] as { type: string; text?: string } | undefined
+    const text = injected?.text ?? ''
+    expect(text).toContain('t9-xxxxxxxx')
+    expect(text).not.toContain('t7-')
+    expect(text.split('\n')).toHaveLength(3)
+  })
+
+  it('reports a pre-aborted turn with an empty partial', async () => {
+    const harness = makeHarness()
+    const controller = new AbortController()
+    controller.abort()
+    const run = runAgentTurn(harness.factory, {
+      conversationId: 'c-pre-abort',
+      message: 'x',
+      model: { provider: 'p', model: 'm' },
+      signal: controller.signal,
+    })
+    await expect(run).rejects.toBeInstanceOf(TurnFailureError)
+    await expect(run).rejects.toMatchObject({
+      code: ERROR_CODES.CANCELED,
+      partial: { reply: '', state: 'interrupted', reason: 'aborted' },
+    })
+    expect(harness.created).toBe(0)
+    expect(harness.cancelled).toBe(0)
+  })
+
   it('reuses one live agent across turns', async () => {
     const harness = makeHarness()
     await runAgentTurn(harness.factory, {
@@ -355,22 +395,23 @@ describe('runAgentTurn', () => {
     })
   })
 
-  it('rejects a second concurrent turn and a missing factory', async () => {
+  it('lets the newest input preempt the streaming turn', async () => {
     const harness = makeHarness({ holdIdle: true, holdTurn: true })
     const first = runAgentTurn(harness.factory, {
       conversationId: 'c-busy',
       message: 'one',
       model: { provider: 'p', model: 'm' },
     })
-    await expect(
-      runAgentTurn(harness.factory, {
-        conversationId: 'c-busy',
-        message: 'two',
-        model: { provider: 'p', model: 'm' },
-      }),
-    ).rejects.toMatchObject({ code: ERROR_CODES.CANCELED })
+    await vi.waitFor(() => expect(harness.messages).toHaveLength(1))
+    const second = runAgentTurn(harness.factory, {
+      conversationId: 'c-busy',
+      message: 'two',
+      model: { provider: 'p', model: 'm' },
+    })
+    await expect(first).rejects.toMatchObject({ code: ERROR_CODES.CANCELED })
     harness.release()
-    await first
+    const reply = await second
+    expect(reply.reply).toBe('hello')
 
     await expect(
       runAgentTurn(undefined, {
@@ -390,6 +431,7 @@ describe('runAgentTurn', () => {
       model: { provider: 'p', model: 'm' },
       signal: controller.signal,
     })
+    await vi.waitFor(() => expect(harness.messages).toHaveLength(1))
     controller.abort()
     harness.release()
     await expect(run).rejects.toMatchObject({ code: ERROR_CODES.CANCELED })
@@ -403,6 +445,7 @@ describe('runAgentTurn', () => {
       message: 'long',
       model: { provider: 'p', model: 'm' },
     })
+    await vi.waitFor(() => expect(harness.messages).toHaveLength(1))
     expect(cancelAgentTurn('c-remote-cancel')).toBe(true)
     await expect(first).rejects.toMatchObject({ code: ERROR_CODES.CANCELED })
     expect(harness.cancelled).toBe(1)
@@ -410,7 +453,7 @@ describe('runAgentTurn', () => {
 
     const secondHarness = makeHarness()
     const second = await runAgentTurn(secondHarness.factory, {
-      conversationId: 'c-remote-cancel',
+      conversationId: 'c-remote-cancel-next',
       message: 'again',
       model: { provider: 'p', model: 'm' },
     })
@@ -428,7 +471,7 @@ describe('runAgentTurn', () => {
     expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('surfaces turn/end error, quarantines the handle, and lets the next turn run', async () => {
+  it('surfaces turn/end error, keeps the handle, and lets the next turn run', async () => {
     const harness = makeHarness({ turnReasonAt: { turn: 1, reason: 'error' } })
     await expect(
       runAgentTurn(harness.factory, {
@@ -437,7 +480,8 @@ describe('runAgentTurn', () => {
         model: { provider: 'p', model: 'm' },
       }),
     ).rejects.toMatchObject({ code: ERROR_CODES.PROVIDER_ERROR, message: 'provider exploded（AUTH）' })
-    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+    // A failed turn no longer destroys the conversation handle.
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(0)
 
     const second = await runAgentTurn(harness.factory, {
       conversationId: 'c-turn-error',
@@ -445,7 +489,9 @@ describe('runAgentTurn', () => {
       model: { provider: 'p', model: 'm' },
     })
     expect(second.reply).toBe('hello')
-    expect(harness.resumed).toBe(2)
+    // Same live agent, so the second prompt reuses it instead of resuming.
+    expect(harness.messages).toHaveLength(2)
+    expect(harness.resumed).toBe(1)
   })
 
   it('fails fast on agent/error without waiting for a turn boundary', async () => {
@@ -458,7 +504,7 @@ describe('runAgentTurn', () => {
         turnTimeoutMs: 10_000,
       }),
     ).rejects.toMatchObject({ code: ERROR_CODES.PROVIDER_ERROR, message: 'tool bridge died' })
-    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(0)
   })
 
   it('times out a silent turn, releases the conversation, and accepts the next turn', async () => {
@@ -471,7 +517,7 @@ describe('runAgentTurn', () => {
     })
     await expect(first).rejects.toMatchObject({ code: ERROR_CODES.TIMEOUT })
     expect(harness.cancelled).toBe(1)
-    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(0)
 
     const second = runAgentTurn(harness.factory, {
       conversationId: 'c-timeout',

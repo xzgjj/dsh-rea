@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ERROR_CODES, ReaError, type CatalogView, type RuntimeInfo } from '../shared/contract.js'
 import { handleApi, type RouteDeps } from './routes.js'
+import { TurnFailureError } from './agent.js'
 import { questionChannelFor } from './question-channel.js'
 
 const runtime: RuntimeInfo = {
@@ -440,6 +441,109 @@ describe('handleApi', () => {
     expect(joined).toContain('"step":1')
     expect(joined).toContain('"phase":"start"')
     expect(routeDeps.history.append).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists the partial answer of a failed streamed turn', async () => {
+    const routeDeps = deps({
+      chatStream: vi.fn(async (_request, hooks) => {
+        hooks.onDelta('半截')
+        throw new TurnFailureError(
+          ERROR_CODES.CANCELED,
+          'the turn was canceled',
+          {
+            reply: '半截',
+            trace: [],
+            activity: [],
+            context: [],
+            state: 'interrupted',
+            reason: 'aborted',
+          },
+        )
+      }),
+    })
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/stream', body: { message: 'hello', conversationId: 'c-9' } },
+      routeDeps,
+    )
+    const frames: string[] = []
+    for await (const frame of response.sse as AsyncIterable<string>) frames.push(frame)
+    expect(frames.join('')).toContain('event: error')
+    expect(routeDeps.history.append).toHaveBeenCalledTimes(1)
+    expect(routeDeps.history.append).toHaveBeenCalledWith(
+      [
+        { role: 'user', text: 'hello' },
+        expect.objectContaining({ role: 'assistant', text: '半截', state: 'interrupted', reason: 'aborted' }),
+      ],
+      'c-9',
+    )
+  })
+
+  it('keeps the user message even when no answer text arrived', async () => {
+    const routeDeps = deps({
+      chatStream: vi.fn(async () => {
+        throw new TurnFailureError(ERROR_CODES.TIMEOUT, 'no turn boundary', {
+          reply: '',
+          trace: [],
+          activity: [],
+          context: [],
+          state: 'error',
+          reason: 'timeout',
+        })
+      }),
+    })
+    const response = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/stream', body: { message: 'hello' } },
+      routeDeps,
+    )
+    for await (const _frame of response.sse as AsyncIterable<string>) {
+      // drain
+    }
+    expect(routeDeps.history.append).toHaveBeenCalledWith([{ role: 'user', text: 'hello' }], undefined)
+  })
+
+  it('validates and forwards a capability profile', async () => {
+    const routeDeps = deps()
+    const bad = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/stream', body: { message: 'x', profile: 'root' } },
+      routeDeps,
+    )
+    expect(bad.status).toBe(400)
+    expect(routeDeps.chatStream).not.toHaveBeenCalled()
+
+    const streamed = await handleApi(
+      { method: 'POST', url: '/rea/api/chat/stream', body: { message: 'x', profile: 'safe-chat' } },
+      routeDeps,
+    )
+    for await (const _frame of streamed.sse as AsyncIterable<string>) {
+      // drain so the lazy turn actually starts
+    }
+    expect(routeDeps.chatStream).toHaveBeenCalledWith(
+      expect.objectContaining({ profile: 'safe-chat' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+
+  it('validates the replay budget and rejects a non-object', async () => {
+    const stage = deps()
+    const bad = await handleApi(
+      { method: 'POST', url: '/rea/api/chat', body: { message: 'x', replay: 'big' } },
+      stage,
+    )
+    expect(bad.status).toBe(400)
+    const badTurn = await handleApi(
+      { method: 'POST', url: '/rea/api/chat', body: { message: 'x', replay: { turns: 'many' } } },
+      stage,
+    )
+    expect(badTurn.status).toBe(400)
+
+    await handleApi(
+      { method: 'POST', url: '/rea/api/chat', body: { message: 'x', replay: { turns: 3, chars: 200 } } },
+      stage,
+    )
+    expect(stage.chatStream).toHaveBeenCalledWith(
+      expect.objectContaining({ replay: { turns: 3, chars: 200 } }),
+      expect.objectContaining({ priorTurns: expect.any(Array) }),
+    )
   })
 
   it('turns a mid-stream failure into an error frame', async () => {

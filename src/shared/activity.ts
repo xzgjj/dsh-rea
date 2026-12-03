@@ -70,8 +70,11 @@ export function applyActivity(items: ActivityItem[], event: RunEvent): ActivityI
         { id, kind: 'thinking', label: '思考', text: boundText(event.text), at: event.at, state: 'running' },
       ])
     }
-    case 'tool': {
-      if (event.phase === 'call') {
+    case 'turn':
+      // A closed turn seals whatever row was still streaming, so the page never
+      // leaves a half-open thinking/tool block after an aborted turn.
+      return event.phase === 'end' ? settleActivity(items) : items
+    case 'tool': {      if (event.phase === 'call') {
         return bound([
           ...items,
           {
