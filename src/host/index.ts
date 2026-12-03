@@ -300,6 +300,11 @@ async function readJsonBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Pr
   if (contentType !== undefined && !contentType.toLowerCase().includes('application/json')) {
     throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'content-type must be application/json')
   }
+  const declared = Number(req.headers['content-length'])
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    // Browsers declare the body size; reject before reading a single chunk.
+    throw new ReaError(ERROR_CODES.PAYLOAD_TOO_LARGE, 'request body is too large')
+  }
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
@@ -312,6 +317,9 @@ async function readJsonBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Pr
   }
   if (chunks.length === 0) return undefined
   const text = Buffer.concat(chunks).toString('utf8').trim()
+  // The concatenated copy owns the bytes now; drop the chunk references before
+  // parsing so the JSON tree is the only large structure alive.
+  chunks.length = 0
   if (text === '') return undefined
   try {
     return JSON.parse(text)
