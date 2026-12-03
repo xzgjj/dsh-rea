@@ -338,7 +338,7 @@ SSE `event: run` 的载荷是 `RunEvent`，每一帧都带 `at`（epoch 毫秒�
 | `step` | `turn` `step` `phase` `at` | 子调用（模型一次采样）边界 |
 | `tool` | `callId` `name` `phase(call/result)` `arguments?` `result?` `ok?` `at` | 工具调用与结果；结果按 `callId` 回填 |
 | `context` | `items: ContextItem[]` `at` | 每轮开始时 Host 真实注入的输入（系统提示、会话新建/续接与回放轮数、工作目录、模型路由、工具族） |
-| `thinking` | `turn` `step` `text` `at` | 模型 reasoning 增量；**只用于展示**，不并入 `reply` |
+| `thinking` | `turn` `step` `text` `at` `index?` | 模型 reasoning 增量；**只用于展示**，不并入 `reply`；`index` 对应 assistant 块下标，用以区分同一步的多个推理块 |
 | `stats` | `stats` `at` | 本轮结算的累计用量（帧序最后） |
 
 `ContextItem = { id, label, detail? }`，`id` 稳定（`system` / `session` / `workspace` / `model` / `tools`）。
