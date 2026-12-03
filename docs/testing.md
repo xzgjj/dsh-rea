@@ -47,13 +47,16 @@
   引擎下拉与 composer 同时存在；`api.test.ts` 断言子代理列表 URL 编码与取消 body；
   `host/subagents.test.ts` 覆盖 DTO 投影、不支持/诊断、空白 id、服务缺失与 `PROVIDER_ERROR`。
 - 工作区空草稿：`history.test.ts` 覆盖未使用草稿复用；`components.test.ts` 覆盖空“新对话”只保留一个。
+- 对话摘要 vs 轨迹载荷：`tool-presentation.test.ts` 覆盖标签映射、参数优先级、120 字截断、失败行取错误首行、
+  ANSI 清理与 IN/OUT 载荷上限、思考尾行；`activity.test.ts` 用两张截图场景做回归——终端启动横幅不得顶替
+  命令摘要、`{"query":"…"}` 必须显示为「联网搜索 · 查询词」。
 - 配置新增键：`config.test.ts` + 所有构造 `ReaConfig` 的 fixture 同步补齐（tsc 会拦住遗漏）。
 
 ## 3. 命令
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 46 文件 / 350 用例
+npm run test        # vitest run，当前 47 文件 / 361 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -131,7 +134,7 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：46 文件 / 350 例（2026-12-03 stage-17）。**
+**全量 `npm run test`：47 文件 / 361 例（2026-12-03 stage-18）。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；

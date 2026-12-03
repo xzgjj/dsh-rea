@@ -344,9 +344,15 @@ SSE `event: run` 的载荷是 `RunEvent`，每一帧都带 `at`（epoch 毫秒�
 `ContextItem = { id, label, detail? }`，`id` 稳定（`system` / `session` / `workspace` / `model` / `tools`）。
 `ChatResponse.context` 与 `StoredTurn.context` 保存同一份注入项，供轨迹页离线回放。
 
-`ActivityView = { id, kind: 'context' | 'thinking' | 'tool', label, text, at, state: 'running' | 'done' | 'failed' }`。
+`ActivityView = { id, kind: 'context' | 'thinking' | 'tool', label, text, at, state: 'running' | 'done' | 'failed', name?, detail?, output? }`。
 `ChatResponse.activity` 与 `StoredTurn.activity` 保存同一组运行过程行；旧回合缺少该字段时，
 页面从 `context + trace` 重建上下文与工具行（无法重建思考文本）。
+
+v8.2 增补：工具行的 `label` 改为本地化动作名（`运行命令`、`联网搜索`、`反编译`…），`text` 只保存参数摘要
+（命令首行、query、路径），**不再是原始结果**；`name` 保留 wire 工具名，`detail` 保留原始入参，`output`
+保留原始结果。三个新字段可选，旧回合仍可读。对话页只用 `label + text`；展开某一行才读取 `detail/output`；
+轨迹页与统计记录页仍读 `trace` 的完整载荷。展示映射集中在 `src/shared/tool-presentation.ts`（纯函数），
+Host 与页面共用，避免“流式显示轨迹原文”。
 
 `StoredTurn.state? = 'ok' | 'interrupted' | 'error'`（省略＝正常完成）、`StoredTurn.reason?` 记录
 失败原因（`aborted/timeout/error/blocked/interrupted`）。失败回合总是先写 user 行，再写非空的
@@ -364,5 +370,6 @@ assistant 行；两者都进入同一会话历史，刷新页面仍能看到那�
   `正在执行 · N 条过程 · 用时 X`；回合结算后自动折叠为 `已完成，用时 X · N 条过程`，明细行全部收起；
   读者可手动展开组或单行详情。助手行不渲染 `model` 字段。
 
-测试对齐：`activity.test.ts`（投影 6 例）、`trajectory.test.ts`（分组/宽度/预览/在途轮次 6 例）、
+测试对齐：`tool-presentation.test.ts`（标签/摘要/错误行/载荷截断/思考尾行 9 例）、
+`activity.test.ts`（投影 10 例，含终端启动横幅不得顶替摘要、搜索显示动作+query 两例截图回归）、`trajectory.test.ts`（分组/宽度/预览/在途轮次 6 例）、
 `agent.test.ts`（上下文注入、思考隔离、时间戳）、`locale.test.ts`（中英键一致且覆盖组件用键）。
