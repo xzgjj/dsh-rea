@@ -39,7 +39,7 @@ import {
   type SubagentView,
   type ToolTrace,
 } from '../shared/contract.js'
-import { activityFromTurn, applyActivity, settleActivity, type ActivityItem } from './activity.js'
+import { activityFromTurn, applyActivity, settleActivity, upgradeActivity, type ActivityItem } from './activity.js'
 import { parseInline, parseMarkdown, type InlineToken, type MarkdownBlock } from './markdown.js'
 
 /** Bounded cache so remounted rows do not re-parse the same historical answer. */
@@ -95,6 +95,7 @@ import {
 } from './api.js'
 import { CONTRACT_VERSION } from '../shared/contract.js'
 import { toolSummary } from './tool-locale.js'
+import { thinkingHead, thinkingTail, presentToolCall } from '../shared/tool-presentation.js'
 
 /** The host-provided React runtime. */
 export type ReactApi = typeof ReactNamespace
@@ -1353,7 +1354,7 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                       h(
                         'div',
                         { className: 'drea-run-tool-text' },
-                        toolSummary(item.name, item.arguments || item.result || ''),
+                        presentToolCall(item.name, item.arguments ?? '').summary,
                       ),
                     ),
                   ),
@@ -1655,9 +1656,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               liveStartedAt === 0 ? null : Math.max(0, (clock === 0 ? Date.now() : clock) - liveStartedAt),
             tools: trace,
             context: runContext,
+            activity,
             steps: runStats?.steps ?? 0,
           })
-    }, [view, turns, sending, liveStartedAt, clock, live, trace, runContext, runStats])
+    }, [view, turns, sending, liveStartedAt, clock, live, trace, runContext, activity, runStats])
     const trajectoryPanel = h(
       'div',
       {
@@ -1737,19 +1739,34 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
                             .join(' · '),
                         ),
                       ),
-                  ...round.tools.map(tool =>
-                    h(
+                  ...round.activity
+                    .filter(item => item.kind === 'thinking')
+                    .map((item, index) =>
+                      h(
+                        'div',
+                        { key: `think-${round.index}-${index}`, className: 'drea-traj-row is-thinking' },
+                        h('span', { className: 'drea-traj-tag' }, tr('chat.thinkingLabel')),
+                        h('span', { className: 'drea-traj-text', title: item.text }, oneLine(item.text, 240)),
+                      ),
+                    ),
+                  ...round.tools.map(tool => {
+                    const presented = presentToolCall(tool.name, tool.arguments)
+                    return h(
                       'div',
                       { key: `tool-${round.index}-${tool.callId}`, className: 'drea-traj-row is-tool' },
                       h('span', { className: 'drea-traj-tag' }, tr('traj.tool')),
-                      h('span', { className: 'drea-traj-text' }, oneLine(`${tool.name} · ${toolSummary(tool.name, tool.arguments || tool.result || '')}`, 200)),
+                      h(
+                        'span',
+                        { className: 'drea-traj-text', title: tool.arguments },
+                        oneLine(`${presented.label} · ${presented.summary}`, 200),
+                      ),
                       h(
                         'span',
                         { className: tool.ok === false ? 'drea-hint is-err' : 'drea-hint' },
                         tool.ok === undefined ? tr('run.running') : tool.ok ? 'ok' : 'error',
                       ),
-                    ),
-                  ),
+                    )
+                  }),
                   h(
                     'div',
                     { className: 'drea-traj-row is-assistant' },
@@ -2273,7 +2290,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     const duration = props.turn.stats?.durationMs ?? props.elapsedMs
     const items = isUser
       ? []
-      : props.activity ?? props.turn.activity ?? activityFromTurn(props.turn.context, props.turn.trace)
+      : upgradeActivity(
+          props.activity ?? props.turn.activity ?? activityFromTurn(props.turn.context, props.turn.trace),
+          props.turn.trace,
+        )
     return h(
       'div',
       { className: isUser ? 'drea-turn is-user' : 'drea-turn' },
@@ -2375,7 +2395,10 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
-  /** One activity row; detail stays collapsed unless the reader opens it. */
+  /**
+   * One activity row: a single-line summary, expandable only to that action's
+   * own body. Cross-turn records stay on the trajectory/records pages.
+   */
   function ActivityRow(props: { item: ActivityItem }): ReactElement {
     const [open, setOpen] = React.useState(false)
     const item = props.item
@@ -2384,9 +2407,32 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         ? tr('traj.context')
         : item.kind === 'thinking'
           ? tr('chat.thinkingLabel')
-          : tr('traj.tool')
+          : item.label
     const summary =
-      item.kind === 'tool' ? toolSummary(item.label, item.text) : oneLine(item.text, 220)
+      item.kind === 'thinking'
+        ? item.state === 'running'
+          ? thinkingTail(item.text, 180)
+          : thinkingHead(item.text, 180)
+        : item.kind === 'tool'
+          ? oneLine(item.text, 200)
+          : oneLine(item.text, 220)
+    const segment = (labelKey: string, text: string, error: boolean): ReactElement[] => [
+      h('div', { key: `${labelKey}-label`, className: 'drea-act-section' }, tr(labelKey)),
+      h('pre', { key: `${labelKey}-body`, className: 'drea-act-detail', 'data-error': error || undefined }, text),
+    ]
+    const segments: ReactElement[] | null =
+      item.kind === 'thinking'
+        ? [h('pre', { key: 'thought', className: 'drea-act-detail' }, item.text)]
+        : item.kind === 'tool'
+          ? [
+              ...(item.detail === undefined || item.detail === '' ? [] : segment('record.input', item.detail, false)),
+              ...(item.output === undefined || item.output === ''
+                ? []
+                : segment('record.output', item.output, item.state === 'failed')),
+            ]
+          : null
+    const body = segments !== null && segments.length > 0 ? segments : null
+    const expandable = body !== null
     return h(
       'div',
       { className: `drea-act is-${item.kind} is-${item.state}` },
@@ -2395,18 +2441,16 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
         {
           type: 'button',
           className: 'drea-act-head',
-          'aria-expanded': open,
-          title: item.text,
-          onClick: () => setOpen(value => !value),
+          'aria-expanded': expandable ? open : undefined,
+          title: item.kind === 'tool' && item.name !== undefined ? item.name : summary,
+          onClick: expandable ? () => setOpen(value => !value) : undefined,
         },
-        h('span', { className: 'drea-act-chevron' }, open ? '▾' : '▸'),
+        h('span', { className: 'drea-act-chevron' }, expandable ? (open ? '▾' : '▸') : ''),
         h('span', { className: 'drea-act-state', 'aria-hidden': true }),
         h('span', { className: 'drea-act-label' }, label),
         h('span', { className: 'drea-act-text' }, summary),
       ),
-      open && item.text !== ''
-        ? h('pre', { className: 'drea-act-detail' }, item.text)
-        : null,
+      open && expandable ? h('div', { className: 'drea-act-body' }, ...(body ?? [])) : null,
     )
   }
 

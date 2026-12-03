@@ -7,11 +7,12 @@ import {
   activityFromTurn,
   applyActivity,
   settleActivity,
+  upgradeActivity,
   type ActivityItem,
 } from './activity.js'
 
 describe('inline activity projection', () => {
-  it('keeps one context row and lists the injected labels', () => {
+  it('lists one context row per injected item', () => {
     const first = applyActivity([], {
       type: 'context',
       items: [
@@ -20,13 +21,8 @@ describe('inline activity projection', () => {
       ],
       at: 1,
     })
-    const second = applyActivity(first, {
-      type: 'context',
-      items: [{ id: 'system', label: '系统提示' }],
-      at: 2,
-    })
-    expect(second.filter(item => item.kind === 'context')).toHaveLength(1)
-    expect(second[0]?.text).toBe('系统提示')
+    expect(first.map(item => item.id)).toEqual(['context-system', 'context-workspace'])
+    expect(first[1]?.text).toBe('工作目录 · D:\\dsh')
   })
 
   it('merges reasoning deltas into one bounded thinking row', () => {
@@ -45,32 +41,90 @@ describe('inline activity projection', () => {
     let items = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '先看', at: 1 })
     items = applyActivity(items, { type: 'tool', callId: 'c1', name: 'doctor', arguments: '{}', phase: 'call', at: 2 })
     items = applyActivity(items, { type: 'thinking', turn: 1, step: 1, text: '再看', at: 3 })
-    expect(items.map(item => item.id)).toEqual(['thinking-1-1', 'tool-c1'])
+    expect(items.map(item => item.id)).toEqual(['thinking-1-1-0', 'tool-c1'])
     expect(items[0]?.text).toBe('先看再看')
   })
 
   it('updates the tool row created by its call', () => {
+    const args = '{"selector":"main"}'
     const picked = applyActivity([], {
       type: 'tool',
       callId: 'c1',
-      name: 'mcp__rea__analyze',
+      name: 'mcp__rea__decompile',
       phase: 'call',
-      arguments: '{"target":"a.exe"}',
+      arguments: args,
       at: 1,
     })
-    expect(picked[0]).toMatchObject({ id: 'tool-c1', kind: 'tool', state: 'running' })
+    expect(picked[0]).toMatchObject({
+      id: 'tool-c1',
+      kind: 'tool',
+      label: '反编译',
+      text: 'main',
+      detail: '{\n  "selector": "main"\n}',
+      state: 'running',
+    })
 
     const done = applyActivity(picked, {
       type: 'tool',
       callId: 'c1',
-      name: 'mcp__rea__analyze',
+      name: 'mcp__rea__decompile',
       phase: 'result',
       result: 'ok',
       ok: true,
       at: 2,
     })
     expect(done).toHaveLength(1)
-    expect(done[0]).toMatchObject({ state: 'done', text: 'ok' })
+    expect(done[0]).toMatchObject({ state: 'done', text: 'main', output: 'ok' })
+  })
+
+  it('keeps the argument summary when a terminal call returns its startup banner', () => {
+    const command = 'python -X utf8 -c "import pandas; print(pandas.__version__)"'
+    const called = applyActivity([], {
+      type: 'tool',
+      callId: 'pty-1',
+      name: 'terminal',
+      phase: 'call',
+      arguments: JSON.stringify({ command, description: 'Probe pandas' }),
+      at: 1,
+    })
+    expect(called[0]).toMatchObject({ label: '运行命令', text: 'Probe pandas' })
+
+    const done = applyActivity(called, {
+      type: 'tool',
+      callId: 'pty-1',
+      name: 'terminal',
+      phase: 'result',
+      result: 'started terminal session pty-1 (main) [type: shell] (no startup output)',
+      ok: true,
+      at: 2,
+    })
+    const row = done[0]
+    expect(row?.text).toBe('Probe pandas')
+    expect(row?.detail).toContain('import pandas')
+    expect(row?.text).not.toContain('started terminal session')
+    expect(row?.output).toContain('started terminal session')
+  })
+
+  it('renders a web search as action plus query, never as the raw JSON payload', () => {
+    const called = applyActivity([], {
+      type: 'tool',
+      callId: 'search-1',
+      name: 'rea_web_search',
+      phase: 'call',
+      arguments: '{"query":"网络通信 加密"}',
+      at: 1,
+    })
+    expect(called[0]).toMatchObject({ label: '联网搜索', text: '网络通信 加密' })
+    const done = applyActivity(called, {
+      type: 'tool',
+      callId: 'search-1',
+      name: 'rea_web_search',
+      phase: 'result',
+      result: '{"results":[{"title":"TLS"}]}',
+      ok: true,
+      at: 2,
+    })
+    expect(done[0]?.text).toBe('网络通信 加密')
   })
 
   it('marks a failed tool result and ignores progress frames', () => {
@@ -132,9 +186,40 @@ describe('inline activity projection', () => {
       ],
       [{ callId: 'a', name: 'analyze', arguments: '{}', ok: true }],
     )
-    expect(withContext.map(item => item.kind)).toEqual(['context', 'tool'])
-    expect(withContext[0]?.text).toBe('系统提示 · 工作目录')
+    expect(withContext.map(item => item.kind)).toEqual(['context', 'context', 'tool'])
+    expect(withContext.map(item => item.text)).toEqual(['系统提示', '工作目录 · D:\\dsh', ''])
   })
+
+  it('keeps a reasoning block per chunk index and stream order', () => {
+    let items = applyActivity([], { type: 'thinking', turn: 1, step: 1, text: '先看导入', index: 0, at: 1 })
+    items = applyActivity(items, { type: 'tool', callId: 'c1', name: 'terminal', arguments: '{"command":"dir"}', phase: 'call', at: 2 })
+    items = applyActivity(items, { type: 'thinking', turn: 1, step: 1, text: '结果不完整', index: 1, at: 3 })
+    expect(items.map(item => item.id)).toEqual(['thinking-1-1-0', 'tool-c1', 'thinking-1-1-1'])
+    items = applyActivity(items, { type: 'thinking', turn: 1, step: 1, text: '，再查一次', index: 1, at: 4 })
+    expect(items[2]?.text).toBe('结果不完整，再查一次')
+  })
+
+  it('re-presents legacy tool rows from the trace instead of raw JSON', () => {
+    const legacy: ActivityItem[] = [
+      { id: 'tool-c1', kind: 'tool', label: '工具', text: '{"query":"成都天气","results":[{"title":"预报"}]}', at: 1, state: 'done' },
+      { id: 'tool-c2', kind: 'tool', label: '工具', text: 'started terminal session pty-3', at: 2, state: 'done' },
+    ]
+    const upgraded = upgradeActivity(legacy, [
+      { callId: 'c1', name: 'rea_web_search', arguments: '{"query":"成都天气"}', result: '{"results":[]}', ok: true },
+    ])
+    expect(upgraded[0]).toMatchObject({ label: '联网搜索', text: '成都天气', name: 'rea_web_search' })
+    expect(upgraded[0]?.text).not.toContain('results')
+    expect(upgraded[1]).toMatchObject({ label: '工具调用', text: '终端会话已启动' })
+  })
+
+  it('never paints a legacy result payload as the summary', () => {
+    const upgraded = upgradeActivity(
+      [{ id: 'tool-x', kind: 'tool', label: '工具', text: '{"query":"成都天气","results":[{"title":"a"},{"title":"b"}]}', at: 1, state: 'done' }],
+      [],
+    )
+    expect(upgraded[0]?.text).toBe('已返回 2 条结果')
+  })
+
 
   it('bounds the row list to the newest entries', () => {
     let items: ActivityItem[] = []

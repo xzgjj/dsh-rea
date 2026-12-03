@@ -18,7 +18,7 @@ v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标�
 助手正文按 Markdown 渲染并持久化原样文本；整页可拖入任意文件（含 `.exe`），Host 写入
 `<dataDir>/imports/` 后把 `@绝对路径` 插入 composer。
 
-`npm run ci`（typecheck + 50 文件 / 383 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`
+`npm run ci`（typecheck + 51 文件 / 398 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`
 （v8.1 / v8.2 / v8.3 均为增补，不升版本号）。
 
 v8.3（stage-18）新增三件事，均已实测：
@@ -274,7 +274,7 @@ samples/          README、pe-inventory.mjs、micro 样本（exe/zip 被 gitigno
 
 ```powershell
 cd D:\dsh\plugins\dsh-rea-stage18
-npm run ci          # ci:typecheck → ci:test（50 文件 / 383 例）→ ci:build → ci:verify
+npm run ci          # ci:typecheck → ci:test（51 文件 / 398 例）→ ci:build → ci:verify
 ```
 
 - 单测与集成分层、必配用例见 `docs/testing.md`；三轮 review 记录见 `docs/REVIEW-v8.md` 与
@@ -329,6 +329,7 @@ npm run ci          # ci:typecheck → ci:test（50 文件 / 383 例）→ ci:bu
    那条应显示 `failed` 且说明重启。
 8. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI；CLI 改动同步 `docs/CLI.md`
    并让 owner 确认。
+
 
 
 

@@ -747,6 +747,7 @@ class RunAccumulator {
             turn: numberField(data, 'turn') ?? 0,
             step: numberField(data, 'step') ?? 0,
             text: delta,
+            index: numberField(chunk, 'index') ?? 0,
             at: Date.now(),
           })
         }
