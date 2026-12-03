@@ -149,6 +149,27 @@ export function resolveProviders(options: ResolveProviderOptions): ProviderResol
 }
 
 /**
+ * Provider environment for any REA child this plugin starts (MCP or CLI).
+ *
+ * Central entry point so the workbench, the CLI and the docs use one
+ * precedence rule and one file name.
+ *
+ * @param config - row config with the data directory and engine defaults.
+ * @param env - host environment (injected in tests).
+ * @returns the variables to merge into the child environment.
+ */
+export function providerEnvironment(
+  config: { dataDir: string; ghidraHome: string; javaHome: string },
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  return resolveProviders({
+    env,
+    dataDir: config.dataDir,
+    defaults: { GHIDRA_INSTALL_DIR: config.ghidraHome, JAVA_HOME: config.javaHome },
+  }).env
+}
+
+/**
  * Provider rows for the capability panel.
  *
  * @param options - same inputs as {@link resolveProviders}.

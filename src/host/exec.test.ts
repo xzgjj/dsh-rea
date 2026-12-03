@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_CONFIG } from './config.js'
-import { runReaJob } from './exec.js'
+import { childEnvironment, runReaJob } from './exec.js'
 
 function fakeRuntime(log: string, exitCode = 1): { dir: string; config: typeof DEFAULT_CONFIG } {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-rea-exec-'))
@@ -25,6 +25,19 @@ const options = {
   signal: new AbortController().signal,
   maxOutputBytes: 1 << 20,
 }
+
+describe('childEnvironment', () => {
+  it('merges provider variables over the row defaults', () => {
+    const env = childEnvironment(DEFAULT_CONFIG, {
+      REA_JADX_MCP_JAR: 'D:/engines/jadx.jar',
+      JAVA_HOME: 'D:/jdk-from-file',
+    })
+    expect(env.REA_JADX_MCP_JAR).toBe('D:/engines/jadx.jar')
+    expect(env.JAVA_HOME).toBe('D:/jdk-from-file')
+    expect(env.GHIDRA_INSTALL_DIR).toBe(DEFAULT_CONFIG.ghidraHome)
+    expect(env.ComSpec ?? env.SystemRoot ?? '').toBeTypeOf('string')
+  })
+})
 
 describe('runReaJob error surfacing', () => {
   it('parses the REA error JSON on stdout instead of reporting only the exit code', async () => {

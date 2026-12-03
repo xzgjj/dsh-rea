@@ -7,6 +7,7 @@
 import { ERROR_CODES, ReaError, type JobRequest, type RuntimeInfo } from '../shared/contract.js'
 import type { ReaConfig } from '../host/config.js'
 import { runAnalysis, type AnalysisRun } from '../host/analysis.js'
+import { providerEnvironment } from '../host/providers.js'
 import { probeRuntime } from '../host/runtime.js'
 
 /** Injectable probe so tests do not depend on the machine's Node version. */
@@ -53,6 +54,7 @@ export async function runAnalyze(
         timeoutMs: config.jobTimeoutMs,
         signal: new AbortController().signal,
         maxOutputBytes: config.maxOutputChars * 4,
+        providerEnv: providerEnvironment(config),
       },
       { runtime: () => (deps.probe ?? probeRuntime)(config) },
     )

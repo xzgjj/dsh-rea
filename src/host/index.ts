@@ -12,7 +12,6 @@
  */
 
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -40,7 +39,7 @@ import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
 import { pickFolder, type NativeDirectoryPicker } from './folder-picker.js'
 import { ConversationStore } from './history.js'
-import { providerStatuses, resolveProviders } from './providers.js'
+import { providerEnvironment, providerStatuses, resolveProviders } from './providers.js'
 import { saveDroppedFile } from './imports.js'
 import { JobManager } from './jobs.js'
 import { JobFileHistory } from './jobs-store.js'
@@ -120,14 +119,14 @@ const runFile = promisify(execFile)
 export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): void {
   const config = resolveConfig(rawConfig)
   const mount: MountState = { status: 'idle', generation: 0 }
-  // Read on every mount and every catalog request so a providers.json edit is
+  // Read on every mount, catalog request and job so a providers.json edit is
   // picked up by "重启连接" without restarting the DSH session.
   const providerOptions = (): Parameters<typeof resolveProviders>[0] => ({
     env: process.env,
     dataDir: config.dataDir,
     defaults: { GHIDRA_INSTALL_DIR: config.ghidraHome, JAVA_HOME: config.javaHome },
   })
-  const providerEnv = (): Record<string, string> => resolveProviders(providerOptions()).env
+  const providerEnv = (): Record<string, string> => providerEnvironment(config)
 
   const jobs = new JobManager({
     timeoutMs: config.jobTimeoutMs,
@@ -141,6 +140,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
         timeoutMs: context.timeoutMs,
         signal: context.signal,
         maxOutputBytes: config.maxOutputChars * 4,
+        providerEnv: providerEnv(),
       }),
   })
 

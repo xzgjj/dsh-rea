@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import { ERROR_CODES, ReaError } from '../shared/contract.js'
 import type { ReaConfig } from '../host/config.js'
 import { childEnvironment } from '../host/exec.js'
+import { providerEnvironment } from '../host/providers.js'
 import { MCP_PROTOCOL_VERSION, REA_MCP_SUBCOMMAND } from '../host/rea-adapter.js'
 
 /** One tool advertised by the REA MCP server. */
@@ -40,7 +41,7 @@ export function listMcpTools(config: ReaConfig, timeoutMs = 60_000): Promise<Mcp
     const pending = new Map<number, (message: RpcMessage) => void>()
 
     const child = spawn(config.nodeExecutable, [config.reaScript, REA_MCP_SUBCOMMAND], {
-      env: childEnvironment(config),
+      env: childEnvironment(config, providerEnvironment(config)),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
