@@ -4,8 +4,10 @@ import {
   THINKING_TAIL_LIMIT,
   TOOL_PAYLOAD_LIMIT,
   TOOL_SUMMARY_LIMIT,
+  legacyTextSummary,
   oneLine,
   presentToolCall,
+  thinkingHead,
   thinkingTail,
   toolArgumentSummary,
   toolLabel,
@@ -33,6 +35,7 @@ describe('tool presentation', () => {
     expect(toolArgumentSummary('rea_web_search', '{"query":"网络通信 加密"}')).toBe('网络通信 加密')
     expect(toolArgumentSummary('open_binary', '{"target":"a.exe","selector":"main"}')).toBe('a.exe')
     expect(toolArgumentSummary('terminal', '{"command":"echo 1\\necho 2"}')).toBe('echo 1')
+    expect(toolArgumentSummary('terminal', '{"description":"Probe pandas","command":"python -c 1"}')).toBe('Probe pandas')
     expect(toolArgumentSummary('unknown_tool', '{"foo":"bar"}')).toBe('foo=bar')
     expect(toolArgumentSummary('unknown_tool', 'plain text')).toBe('plain text')
     expect(toolArgumentSummary('unknown_tool', '')).toBe('')
@@ -71,10 +74,18 @@ describe('tool presentation', () => {
   it('shows only the newest non-empty thinking line as the live tail', () => {
     const text = 'first line\n\nsecond line\n   \nthird line'
     expect(thinkingTail(text, 140)).toBe('third line')
+    expect(thinkingHead(text, 140)).toBe('first line')
     expect(thinkingTail('single', 140)).toBe('single')
     expect(thinkingTail('', 140)).toBe('')
     const long = 'z'.repeat(THINKING_TAIL_LIMIT + 10)
     expect(thinkingTail(long).length).toBe(THINKING_TAIL_LIMIT + 1)
+  })
+
+  it('collapses legacy raw rows to a readable summary', () => {
+    expect(legacyTextSummary('{"query":"成都天气","results":[{"title":"a"}]}')).toBe('已返回 1 条结果')
+    expect(legacyTextSummary('started terminal session pty-3 (main) [type: shell]')).toBe('终端会话已启动')
+    expect(legacyTextSummary('{"error":"Error: tool call aborted"}')).toBe('Error: tool call aborted')
+    expect(legacyTextSummary('plain note')).toBe('plain note')
   })
 
   it('collapses whitespace for single-line rows', () => {
