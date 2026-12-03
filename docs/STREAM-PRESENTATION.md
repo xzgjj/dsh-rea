@@ -99,6 +99,7 @@
 - 旧回合：`upgradeActivity` 从 trace 回填；连 trace 都没有时折叠成“已返回 N 条结果 / 终端会话已启动”，
   旧 JSON 不会重新出现在对话行。
 - 契约 §11 增补 `ActivityItem.name/detail/output`，§10 的 `thinking` 帧增补可选 `index`（均不提升契约版本）。
-- 模型路由目录补充 `reasoning.efforts/defaultEffort`，模型助手新增「思考强度」；每条请求经
-  `agent/request` 瀑布显式写入强度（默认 high），不再继承桌面端全局的 `off`，否则上游模型不会发送
-  `reasoning-delta`，页面自然没有「思考」行。
+- 模型路由目录补充 `reasoning.efforts/defaultEffort`，模型助手新增「思考强度」；每轮在
+  `followup` 之前调用 `agent.model.select(...)` 写入强度（默认 high），不等到 `agent/request`
+  才改，否则 Harness 会以“步骤已准备”拒绝。没有思考强度时上游模型不会发送 `reasoning-delta`，
+  页面自然没有「思考」行。

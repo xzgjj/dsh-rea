@@ -23,7 +23,7 @@ interface Harness {
   readonly resumed: number
   readonly cancelled: number
   readonly release: () => void
-  readonly applyRequest: (config: Record<string, unknown>) => Promise<Record<string, unknown>>
+  readonly selections: Array<{ provider: string; model: string; reasoningEffort?: string }>
 }
 
 interface HarnessOptions {
@@ -46,9 +46,7 @@ function makeHarness(options: HarnessOptions = {}): Harness {
   const session = options.exposeEvents === false ? ({} as { readonly events: readonly unknown[] }) : { events: sessionLog }
   let listener: ((session: unknown, event: unknown) => void) | null = null
   let errorListener: ((payload: { error?: unknown }) => void) | null = null
-  let requestListener:
-    | ((payload: unknown, next: () => Promise<Record<string, unknown>>) => Promise<Record<string, unknown>>)
-    | null = null
+  const selections: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
   let releaseIdle: (() => void) | null = null
   let pendingTurn: (() => void) | null = null
   let created = 0
@@ -122,6 +120,12 @@ function makeHarness(options: HarnessOptions = {}): Harness {
   const agent: AgentLike = {
     status: 'idle',
     session,
+    model: {
+      current: () => selections[selections.length - 1],
+      select(selection) {
+        selections.push(selection)
+      },
+    },
     followup(message) {
       messages.push(message)
       if (options.holdTurn === true) pendingTurn = runTurn
@@ -145,12 +149,6 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     const on = ((name: string, fn: unknown) => {
       if (name === 'session/event') listener = fn as (session: unknown, event: unknown) => void
       if (name === 'agent/error') errorListener = fn as (payload: { error?: unknown }) => void
-      if (name === 'agent/request') {
-        requestListener = fn as (
-          payload: unknown,
-          next: () => Promise<Record<string, unknown>>,
-        ) => Promise<Record<string, unknown>>
-      }
       return () => {}
     }) as unknown as AgentSetupContext['on']
     setup?.({
@@ -188,10 +186,7 @@ function makeHarness(options: HarnessOptions = {}): Harness {
     get cancelled() {
       return cancelled
     },
-    applyRequest: (config: Record<string, unknown>) =>
-      requestListener === null
-        ? Promise.resolve(config)
-        : requestListener({}, async () => config),
+    selections,
     release: () => {
       pendingTurn?.()
       pendingTurn = null
@@ -275,15 +270,19 @@ describe('runAgentTurn', () => {
     expect(response.reply).toBe('hello')
   })
 
-  it('applies the resolved thinking level to every model request', async () => {
+  it('selects the thinking level before step preparation', async () => {
     const harness = makeHarness({ resumeFails: true })
     await runAgentTurn(harness.factory, {
       conversationId: 'c-effort',
       message: 'think about it',
+      model: { provider: 'deepseek', model: 'v4' },
       reasoningEffort: 'high',
     })
-    await expect(harness.applyRequest({ provider: 'deepseek', model: 'v4', reasoningEffort: 'off' }))
-      .resolves.toMatchObject({ provider: 'deepseek', model: 'v4', reasoningEffort: 'high' })
+    expect(harness.selections.at(-1)).toEqual({
+      provider: 'deepseek',
+      model: 'v4',
+      reasoningEffort: 'high',
+    })
   })
 
   it('clears a remembered effort when the next turn asks for the provider default', async () => {
@@ -291,14 +290,15 @@ describe('runAgentTurn', () => {
     await runAgentTurn(harness.factory, {
       conversationId: 'c-effort-reset',
       message: 'first',
+      model: { provider: 'p', model: 'm' },
       reasoningEffort: 'high',
     })
     await runAgentTurn(harness.factory, {
       conversationId: 'c-effort-reset',
       message: 'second',
+      model: { provider: 'p', model: 'm' },
     })
-    await expect(harness.applyRequest({ provider: 'p', model: 'm', reasoningEffort: 'off' }))
-      .resolves.toEqual({ provider: 'p', model: 'm' })
+    expect(harness.selections.at(-1)).toEqual({ provider: 'p', model: 'm' })
   })
 
   it('matches a result without a call id to the newest pending call', async () => {    const harness = makeHarness({ omitResultCallId: true })
