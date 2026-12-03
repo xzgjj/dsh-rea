@@ -27,6 +27,10 @@ interface Harness {
   readonly cancelled: number
   readonly release: () => void
   readonly selections: Array<{ provider: string; model: string; reasoningEffort?: string }>
+  /** Numeric event reads; lets a test prove the stats cursor does not rescan. */
+  readonly eventReads: () => number
+  /** Number of events currently in the session log. */
+  readonly eventCount: () => number
 }
 
 interface HarnessOptions {
@@ -34,6 +38,7 @@ interface HarnessOptions {
   holdIdle?: boolean
   holdTurn?: boolean
   exposeEvents?: boolean
+  countReads?: boolean
   omitResultCallId?: boolean
   turnReason?: 'completed' | 'error' | 'blocked'
   turnReasonAt?: { turn: number; reason: 'completed' | 'error' | 'blocked' }
@@ -46,7 +51,17 @@ function makeHarness(options: HarnessOptions = {}): Harness {
   const messages: AgentMessageLike[] = []
   const injected: AgentMessageLike[] = []
   const sessionLog: unknown[] = []
-  const session = options.exposeEvents === false ? ({} as { readonly events: readonly unknown[] }) : { events: sessionLog }
+  let reads = 0
+  const counted =
+    options.countReads === true
+      ? new Proxy(sessionLog, {
+          get(target, property, receiver) {
+            if (typeof property === 'string' && /^\d+$/.test(property)) reads += 1
+            return Reflect.get(target, property, receiver)
+          },
+        })
+      : sessionLog
+  const session = options.exposeEvents === false ? ({} as { readonly events: readonly unknown[] }) : { events: counted }
   let listener: ((session: unknown, event: unknown) => void) | null = null
   let errorListener: ((payload: { error?: unknown }) => void) | null = null
   const selections: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
@@ -190,6 +205,8 @@ function makeHarness(options: HarnessOptions = {}): Harness {
       return cancelled
     },
     selections,
+    eventReads: () => reads,
+    eventCount: () => sessionLog.length,
     release: () => {
       pendingTurn?.()
       pendingTurn = null
@@ -427,6 +444,18 @@ describe('runAgentTurn', () => {
       outputTokens: 60,
       cacheReadTokens: 270,
     })
+  })
+
+  it('scans only newly appended session events', async () => {
+    const harness = makeHarness({ countReads: true })
+    const request = { conversationId: 'c-cursor', model: { provider: 'p', model: 'm' } } as const
+    await runAgentTurn(harness.factory, { ...request, message: 'one' })
+    const readsAfterFirst = harness.eventReads()
+    const eventsAfterFirst = harness.eventCount()
+    await runAgentTurn(harness.factory, { ...request, message: 'two' })
+    expect(harness.eventCount()).toBeGreaterThan(eventsAfterFirst)
+    // The second turn reads exactly the events it appended, not the log prefix.
+    expect(harness.eventReads() - readsAfterFirst).toBe(harness.eventCount() - eventsAfterFirst)
   })
 
   it('continues cumulative totals from the stored assistant turn', async () => {

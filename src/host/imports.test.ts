@@ -53,6 +53,20 @@ describe('dropped file import', () => {
     expect(await readdir(join(dir, 'imports')).catch(() => [])).toEqual([])
   })
 
+  it('rejects a second concurrent import before it decodes', async () => {
+    const dir = await makeDir()
+    const payload = Buffer.from('first payload').toString('base64')
+    const first = saveDroppedFile(dir, 'first.exe', payload)
+    await expect(saveDroppedFile(dir, 'second.exe', payload)).rejects.toMatchObject({
+      code: ERROR_CODES.JOB_LIMIT,
+    })
+    await expect(first).resolves.toMatchObject({ name: 'first.exe' })
+    // The slot is released after the first import settles.
+    await expect(saveDroppedFile(dir, 'third.exe', payload)).resolves.toMatchObject({
+      name: 'third.exe',
+    })
+  })
+
   it('normalizes Windows trailing dots and reserved device names', async () => {
     const dir = await makeDir()
     const dotted = await saveDroppedFile(dir, 'report.exe.', 'AA==')
