@@ -167,15 +167,21 @@
     if (typeof state.emit === 'function') state.emit(label, payload)
   }
 
-  /** 一题的草稿：选中标签集合 + 自定义文本。 */
+  /** 一题的草稿：选中标签集合 + 自定义文本 + 是否已跳过。 */
   function draftOf(question) {
-    if (!state.drafts.has(question.id)) state.drafts.set(question.id, { selected: [], custom: '' })
+    if (!state.drafts.has(question.id)) state.drafts.set(question.id, { selected: [], custom: '', skipped: false })
     return state.drafts.get(question.id)
   }
 
+  /** 「有答案」：选了标签或填了自定义文本。 */
   function isAnswered(question) {
     const draft = draftOf(question)
     return draft.selected.length > 0 || draft.custom.trim() !== ''
+  }
+
+  /** 「已了结」：有答案或已显式跳过；提交只认这一条，跳过才算真的跳过。 */
+  function isSettled(question) {
+    return isAnswered(question) || draftOf(question).skipped === true
   }
 
   function paint() {
@@ -271,7 +277,8 @@
       input.setAttribute('aria-label', '输入你的答案')
       input.oninput = () => {
         draft.custom = input.value
-        // 单选：自定义答案与选项互斥，输入即清空选中（与 QuestionComposer 一致）。
+        // 输入即作答：撤销跳过标记；单选下自定义与选项互斥，输入即清空选中。
+        draft.skipped = false
         if (!multi && input.value.trim() !== '') {
           draft.selected = []
           for (const row of options.querySelectorAll('.option')) row.setAttribute('aria-checked', 'false')
@@ -291,7 +298,7 @@
       area.value = draft.custom
       area.placeholder = '输入你的答案'
       area.setAttribute('aria-label', '输入你的答案')
-      area.oninput = () => { draft.custom = area.value; clearError() }
+      area.oninput = () => { draft.custom = area.value; draft.skipped = false; clearError() }
       area.onkeydown = (event) => onEnter(event, () => next())
       el.card.appendChild(area)
       area.focus()
@@ -360,6 +367,8 @@
   /** 选项点击：单选即自动前进，多选只切换。 */
   function choose(question, label, multi) {
     const draft = draftOf(question)
+    // 一旦作答就撤销「已跳过」，否则提交时会按跳过处理。
+    draft.skipped = false
     if (multi) {
       draft.selected = draft.selected.includes(label)
         ? draft.selected.filter(item => item !== label)
@@ -381,10 +390,11 @@
     paint()
   }
 
-  /** 跳过当前题：清空草稿后前进，末题直接提交整组。 */
+  /** 跳过当前题：记为「已跳过」后前进，末题直接提交整组。 */
   function skipCurrent() {
     const question = state.questions[state.index]
-    state.drafts.set(question.id, { selected: [], custom: '' })
+    state.drafts.set(question.id, { selected: [], custom: '', skipped: true })
+    clearError()
     if (state.index < state.questions.length - 1) {
       state.index += 1
       paint()
@@ -393,10 +403,10 @@
     submit()
   }
 
-  /** 未作答不许前进：跳回该题并提示，与 error.unanswered 文案一致。 */
+  /** 未作答不许前进：留在本题并提示，与 error.unanswered 文案一致。 */
   function next() {
     const question = state.questions[state.index]
-    if (!isAnswered(question)) {
+    if (!isSettled(question)) {
       showError('请选择一个选项或填写自定义答案。')
       return
     }
@@ -408,8 +418,9 @@
     submit()
   }
 
+  /** 提交：跳过的题算已了结；真有漏答才跳回该题并提示 error.incomplete。 */
   function submit() {
-    const missing = state.questions.findIndex(item => !isAnswered(item))
+    const missing = state.questions.findIndex(item => !isSettled(item))
     if (missing !== -1) {
       state.index = missing
       paint()

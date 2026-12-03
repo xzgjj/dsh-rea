@@ -28,6 +28,16 @@ changes that do not alter the plugin protocol.
   (§3.2); `CONTRACT_VERSION` stays 8 because no existing shape changed.
 - Testing baseline is now 44 files / 327 cases.
 
+### Fixed
+
+- The card's `跳过` (skip) used to clear the draft without recording that the
+  question was skipped, so submit treated it as unanswered and bounced the user
+  back to that question with `请先完成这道问题。` — on the last question it looked
+  like the button did nothing. Drafts now carry `skipped`, submit accepts
+  "answered or skipped", and re-answering a skipped question clears the mark.
+  Regression: `test/question-card.test.ts` in `dsh-min-agent` runs the card's
+  real script under a minimal DOM stub (4 cases).
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
