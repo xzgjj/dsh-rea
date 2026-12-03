@@ -64,7 +64,7 @@ describe('tool presentation', () => {
   })
 
   it('strips ANSI escapes and bounds the expanded payload', () => {
-    const payload = toolPayload('\u001b[31mred\u001b[0m\n' + 'y'.repeat(TOOL_PAYLOAD_LIMIT + 50))
+    const payload = toolPayload(`\u001b[31mred\u001b[0m\n${'y'.repeat(TOOL_PAYLOAD_LIMIT + 50)}`)
     expect(payload.startsWith('red\n')).toBe(true)
     expect(payload).not.toContain('\u001b[')
     expect(payload.length).toBeLessThanOrEqual(TOOL_PAYLOAD_LIMIT + 1)

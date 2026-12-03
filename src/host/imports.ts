@@ -67,6 +67,7 @@ export async function saveDroppedFile(
 function sanitizeName(name: string): string {
   const base = (name.split(/[\\/]/).pop() ?? '').trim()
   const cleaned = base
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL and control bytes must be replaced in Windows file names.
     .replace(/[\u0000-\u001f<>:"|?*]/g, '_')
     .replace(/\s+/g, ' ')
     .replace(/^\.+/, '')

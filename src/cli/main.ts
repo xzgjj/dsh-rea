@@ -18,7 +18,7 @@ import { allPassed, verifyBundle } from './verify.js'
 import { parseLoopRequest, runLoop } from './loop.js'
 
 /** CLI version; a test keeps it equal to package.json. */
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.1'
 
 const USAGE = `dsh-rea <command> [options]
 

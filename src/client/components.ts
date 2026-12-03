@@ -3273,13 +3273,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Last segment of a Windows path, used for search result labels. */
-function basenameOf(path: string): string {
-  const parts = path.replace(/\//g, '\\').replace(/\\+$/, '').split('\\')
-  const name = parts[parts.length - 1]
-  return name === undefined || name === '' ? path : name
-}
-
 /** Whether a job state is terminal (re-exported for the UI tests). */
 export function isFinalState(state: JobView['state']): boolean {
   return DONE_STATES.has(state)

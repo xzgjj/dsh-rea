@@ -301,7 +301,8 @@ describe('runAgentTurn', () => {
     expect(harness.selections.at(-1)).toEqual({ provider: 'p', model: 'm' })
   })
 
-  it('matches a result without a call id to the newest pending call', async () => {    const harness = makeHarness({ omitResultCallId: true })
+  it('matches a result without a call id to the newest pending call', async () => {
+    const harness = makeHarness({ omitResultCallId: true })
     const events: RunEvent[] = []
     const response = await runAgentTurn(harness.factory, {
       conversationId: 'c-result',

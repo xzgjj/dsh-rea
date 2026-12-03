@@ -5,5 +5,20 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     environment: 'node',
     reporters: 'default',
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: ['src/**/*.test.ts'],
+      reportsDirectory: 'coverage',
+      reporter: ['text-summary'],
+      // Ratchet only: thresholds sit just under the measured baseline and must
+      // never be lowered without a recorded reason in docs/testing.md.
+      thresholds: {
+        statements: 68,
+        branches: 56,
+        functions: 61,
+        lines: 70,
+      },
+    },
   },
 })

@@ -1,6 +1,6 @@
 {
   "name": "dsh-rea-studio",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "REA reverse-engineering workbench for DeepSeek Harness: full-page chat, trajectory and stats tabs over the REA MCP server",
   "license": "Apache-2.0",
@@ -45,15 +45,19 @@
     "build": "node scripts/build.mjs",
     "locale:sync": "node scripts/sync-locale.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "biome lint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
     "verify": "node lib/cli.js verify",
     "ci:typecheck": "npm run typecheck",
+    "ci:lint": "npm run lint",
     "ci:test": "npm run test",
+    "ci:coverage": "npm run coverage",
     "ci:build": "npm run build",
     "ci:verify": "npm run verify",
-    "ci:fast": "npm run ci:typecheck && npm run ci:test",
-    "ci": "npm run ci:fast && npm run ci:build && npm run ci:verify"
+    "ci:fast": "npm run ci:typecheck && npm run ci:lint && npm run ci:test",
+    "ci": "npm run ci:fast && npm run ci:coverage && npm run ci:build && npm run ci:verify"
   },
   "dsh": {
     "bundle": {
@@ -74,9 +78,11 @@
     "access": "public"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
     "@types/node": "^26.6.11",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "^0.28.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

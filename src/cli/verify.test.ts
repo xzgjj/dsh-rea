@@ -32,7 +32,7 @@ function makeBundle(options: { withIcon?: boolean; withLib?: boolean } = {}): st
   write('docs/CLI.md', '# cli')
   write('docs/testing.md', '# testing')
   write('docs/CONTRACT.md', '# contract\n\nCONTRACT_VERSION = 8')
-  write('CHANGELOG.md', '# changelog')
+  write('CHANGELOG.md', '## [0.1.0] - 2026-01-01\n\n- initial')
   write('bin/dsh-rea.mjs', '#!/usr/bin/env node\n')
   if (options.withIcon !== false) write('icon.svg', '<svg/>')
   if (options.withLib !== false) {
@@ -99,5 +99,19 @@ describe('verifyBundle', () => {
     )
     const checks = await verifyBundle(root, true)
     expect(checks.find(check => check.name === 'locale en/zh keys match')?.ok).toBe(false)
+  })
+
+  it('fails when the CHANGELOG version drifts from package.json', async () => {
+    const root = makeBundle()
+    writeFileSync(join(root, 'CHANGELOG.md'), '## [0.2.0] - 2026-01-01\n')
+    const checks = await verifyBundle(root, true)
+    expect(checks.find(check => check.name === 'version matches CHANGELOG')?.ok).toBe(false)
+  })
+
+  it('fails when the CHANGELOG has no version heading', async () => {
+    const root = makeBundle()
+    writeFileSync(join(root, 'CHANGELOG.md'), '# changelog\n')
+    const checks = await verifyBundle(root, true)
+    expect(checks.find(check => check.name === 'version matches CHANGELOG')?.ok).toBe(false)
   })
 })

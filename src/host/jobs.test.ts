@@ -28,7 +28,10 @@ function manager(run: JobRunner, overrides: Partial<ConstructorParameters<typeof
     run,
     createId: (() => {
       let n = 0
-      return () => `job-${(n += 1)}`
+      return () => {
+        n += 1
+        return `job-${n}`
+      }
     })(),
     ...overrides,
   })

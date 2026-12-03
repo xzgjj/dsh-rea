@@ -66,15 +66,22 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 51 文件 / 398 用例
+npm run lint        # biome lint（正确性规则；warning 不阻断，error 阻断）
+npm run test        # vitest run，当前 52 文件 / 406 用例
+npm run coverage    # vitest run --coverage（ratchet 基线，低于阈值即失败）
 npm run build       # esbuild → lib/host、lib/cli、lib/client
-npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
-npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
-npm run ci          # ci:fast + ci:build + ci:verify（提交前必跑）
+npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib/版本一致性）
+npm run ci:fast     # ci:typecheck + ci:lint + ci:test（快速门禁）
+npm run ci          # ci:fast + ci:coverage + ci:build + ci:verify（提交前必跑）
 ```
 
-CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`ci:typecheck` / `ci:test` /
-`ci:build` / `ci:verify` 对应单个阶段，供排障和分步调用。任何阶段失败都不得提交。
+CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 跑类型、lint 与单测；`ci:typecheck` / `ci:lint` /
+`ci:test` / `ci:coverage` / `ci:build` / `ci:verify` 对应单个阶段，供排障和分步调用。任何阶段失败
+都不得提交。
+
+覆盖率阈值是 ratchet：语句 68% / 分支 56% / 函数 61% / 行 70%（2026-12-03 stage-19 实测
+68.28 / 56.24 / 61.22 / 70.86）。只允许上调；要下调必须在本文记录原因与替代验证方式。
+`verify` 额外检查 `package.json.version` 与 `CHANGELOG.md` 最新版本标题一致。
 
 单文件调试：`npx vitest run src/host/routes.test.ts`。
 
@@ -153,13 +160,14 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：51 文件 / 402 例（2026-12-03 stage-18）。**
+**全量 `npm run test`：52 文件 / 406 例（2026-12-03 stage-19）。覆盖率基线：语句 68.28% /
+分支 56.24% / 函数 61.22% / 行 70.86%。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；
   `args.test.ts` 6 例（含布尔 `--json` 不吞目标）；`catalog.test.ts` 2 例；`config-load.test.ts` 4 例；
-  `plan.test.ts` 4 例（含自定义 `mcpServerName`）；`verify.test.ts` 6 例（完整 bundle、缺 icon/lib、
-  `requireBuild=false`、产物过期、locale 键不一致）；`version.test.ts` 1 例；`loop.test.ts` 10 例
+  `plan.test.ts` 4 例（含自定义 `mcpServerName`）；`verify.test.ts` 8 例（完整 bundle、缺 icon/lib、
+  `requireBuild=false`、产物过期、locale 键不一致、版本标题漂移、无版本标题）；`version.test.ts` 1 例；`loop.test.ts` 10 例
   （SSE 分帧、loopback 校验、档位/超时校验、文本与 NDJSON 输出、error 帧 6、不可达/非 2xx 3）。
 - 路由与错误映射：`routes.test.ts` 32 例（含 `ENGINE_MISSING` 显式 Ghidra 缺失 503、失败回合部分
   回答入库、空回答只写 user、`profile` 校验与透传）；
@@ -190,7 +198,7 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
   paths 5 / tool-locale 2`。
 - Host 其它：`jobs.test.ts` 7；`mcp-mount.test.ts` 8；`subagents.test.ts` 9；`chat.test.ts` 7；
   `config.test.ts` 4；`runtime.test.ts` 6；`request-trust.test.ts` 6；`node-version.test.ts` 5；
-  `exec.test.ts` 2。
+  `exec.test.ts` 3（含 `SPAWN_FAILED`）；`index.test.ts` 1（`FORBIDDEN` 403 信封）。
 - 真实子进程：`exec.integration.test.ts` 5 例（含超时杀进程树、取消）。
 - HTTP carrier：`http.integration.test.ts` 6 例（含 Origin/信任栅栏、drives、native pick seam）。
 

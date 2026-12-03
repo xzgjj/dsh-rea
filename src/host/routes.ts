@@ -29,7 +29,6 @@ import {
   type RunStats,
   type RuntimeInfo,
   type StatusSnapshot,
-  type StoredTurn,
   type SubagentListView,
   type TargetInfo,
 } from '../shared/contract.js'

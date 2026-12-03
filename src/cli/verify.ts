@@ -64,6 +64,19 @@ export async function verifyBundle(root: string, requireBuild = true): Promise<B
     add('manifest.dsh.bundle.patch', dsh?.bundle?.patch === './cordis.patch.yml')
     add('manifest.dsh.client.platform is web', dsh?.client?.platform === 'web')
 
+    // Release version consistency: package.json is the source of truth and the
+    // newest CHANGELOG heading must agree, otherwise `npm publish` and the
+    // changelog describe different releases.
+    if (typeof manifest.version === 'string') {
+      const changelog = await readFile(join(root, 'CHANGELOG.md'), 'utf8').catch(() => '')
+      const top = /^##\s*\[?([0-9]+(?:\.[0-9]+){2})\]?/m.exec(changelog)?.[1]
+      add(
+        'version matches CHANGELOG',
+        top === manifest.version,
+        top === undefined ? 'no versioned CHANGELOG heading' : `changelog ${top} vs package ${manifest.version}`,
+      )
+    }
+
     const exportsMap = manifest.exports as Record<string, unknown> | undefined
     for (const [key, target] of Object.entries(exportsMap ?? {})) {
       if (typeof target !== 'string' || target.includes('*')) continue

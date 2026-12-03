@@ -107,7 +107,7 @@ export function toolLabel(name: string): string {
  * @param raw - raw JSON arguments as the model produced them.
  * @returns a flattened summary, never empty when raw is non-empty.
  */
-export function toolArgumentSummary(name: string, raw: string): string {
+export function toolArgumentSummary(_name: string, raw: string): string {
   const args = parseArguments(raw)
   if (args === null) return oneLine(raw, TOOL_SUMMARY_LIMIT)
   for (const key of SUMMARY_KEYS) {
@@ -228,9 +228,9 @@ export function legacyTextSummary(raw: string): string {
   if (text.startsWith('started terminal session')) return '终端会话已启动'
   const args = parseArguments(text)
   if (args !== null) {
-    const results = args['results']
+    const results = args.results
     if (Array.isArray(results)) return `已返回 ${String(results.length)} 条结果`
-    const error = args['error']
+    const error = args.error
     if (typeof error === 'string' && error !== '') return firstLine(error, TOOL_SUMMARY_LIMIT)
     return toolArgumentSummary('tool', text)
   }
@@ -280,5 +280,6 @@ export function oneLine(text: string, limit: number): string {
 
 /** Remove ANSI colour codes and carriage-return progress noise. */
 function cleanTerminal(text: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escapes are exactly what this cleanup targets.
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '\n')
 }

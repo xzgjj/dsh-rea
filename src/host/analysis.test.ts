@@ -1,12 +1,8 @@
-import { fileURLToPath } from 'node:url'
-
 import { describe, expect, it, vi } from 'vitest'
 
-import { ERROR_CODES, ReaError, type JobRequest, type RuntimeInfo, type TargetInfo } from '../shared/contract.js'
+import { ERROR_CODES, type JobRequest, type RuntimeInfo, type TargetInfo } from '../shared/contract.js'
 import { DEFAULT_CONFIG } from './config.js'
 import { prepareJob, runAnalysis, type RunDeps } from './analysis.js'
-
-const fixture = fileURLToPath(new URL('../../test/fixtures/fake-rea.mjs', import.meta.url))
 
 const readyRuntime: RuntimeInfo = {
   nodePath: 'D:/n/node.exe',
