@@ -37,6 +37,7 @@ import { REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
 import { prepareJob } from './analysis.js'
 import type { JobManager } from './jobs.js'
 import type { AppendResult, TurnInput } from './history.js'
+import { asAnswerBatch, pendingQuestions, respondQuestion } from './question-channel.js'
 
 /** Carrier-neutral request. */
 export interface ApiRequest {
@@ -381,6 +382,32 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       return ok(deps.jobs.cancel(id))
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+  }
+
+  if (path === '/rea/api/questions') {
+    if (method !== 'GET') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const conversation = url.searchParams.get('conversation')
+    if (conversation === null || conversation.trim() === '') {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'conversation is required')
+    }
+    return ok({ pending: pendingQuestions(conversation.trim()) })
+  }
+
+  if (path === '/rea/api/questions/respond') {
+    if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
+    const body = asRecord(request.body)
+    const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : ''
+    const rpcId = typeof body.rpcId === 'string' ? body.rpcId.trim() : ''
+    if (conversationId === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'conversationId is required')
+    if (rpcId === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'rpcId is required')
+    if (body.cancelled === true) {
+      return ok(respondQuestion({ conversationId, rpcId, response: { ok: false, code: 'cancelled' } }))
+    }
+    const answer = asAnswerBatch(body.answer)
+    if (answer === null) {
+      throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'answer must be { answers: [{ id, selected }] }')
+    }
+    return ok(respondQuestion({ conversationId, rpcId, response: { ok: true, answer } }))
   }
 
   throw new ReaError(ERROR_CODES.NOT_FOUND, `no route for ${method} ${path}`)

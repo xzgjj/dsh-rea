@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ERROR_CODES, ReaError, type CatalogView, type RuntimeInfo } from '../shared/contract.js'
 import { handleApi, type RouteDeps } from './routes.js'
+import { questionChannelFor } from './question-channel.js'
 
 const runtime: RuntimeInfo = {
   nodePath: 'D:/n/node.exe',
@@ -550,6 +551,59 @@ describe('handleApi', () => {
     const missing = await handleApi({ method: 'GET', url: '/rea/api/tree' }, deps())
     expect(missing.status).toBe(400)
     expect((missing.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_REQUEST)
+  })
+
+  it('serves pending questions and accepts one answer over HTTP', async () => {
+    const conversationId = 'route-questions-1'
+    const channel = questionChannelFor(conversationId)
+    const pending = channel.ask({
+      questions: [{ id: 'pkg', question: 'Which package manager?', options: [{ label: 'pnpm (Recommended)' }, { label: 'npm' }] }],
+    })
+
+    const listed = await handleApi(
+      { method: 'GET', url: `/rea/api/questions?conversation=${conversationId}` },
+      deps(),
+    )
+    expect(listed.status).toBe(200)
+    const frames = (listed.body as { data: { pending: Array<{ rpcId: string }> } }).data.pending
+    expect(frames).toHaveLength(1)
+
+    const answered = await handleApi(
+      {
+        method: 'POST',
+        url: '/rea/api/questions/respond',
+        body: {
+          conversationId,
+          rpcId: frames[0]?.rpcId,
+          answer: { answers: [{ id: 'pkg', selected: ['pnpm (Recommended)'] }] },
+        },
+      },
+      deps(),
+    )
+    expect(answered.status).toBe(200)
+    expect((answered.body as { data: { accepted: boolean } }).data.accepted).toBe(true)
+    await expect(pending).resolves.toMatchObject({ answers: [{ id: 'pkg' }] })
+  })
+
+  it('rejects a malformed question response and an empty conversation id', async () => {
+    const conversationId = 'route-questions-2'
+    const channel = questionChannelFor(conversationId)
+    const pending = channel.ask({ questions: [{ id: 'only', question: 'yes?' }] })
+    channel.cancelAll()
+    await expect(pending).rejects.toMatchObject({ code: 'ASK_ABORTED' })
+
+    const badBody = await handleApi(
+      { method: 'POST', url: '/rea/api/questions/respond', body: { conversationId, rpcId: 'x', answer: {} } },
+      deps(),
+    )
+    expect(badBody.status).toBe(400)
+    expect((badBody.body as { error: { code: string } }).error.code).toBe(ERROR_CODES.INVALID_REQUEST)
+
+    const noConversation = await handleApi({ method: 'GET', url: '/rea/api/questions' }, deps())
+    expect(noConversation.status).toBe(400)
+
+    const wrongMethod = await handleApi({ method: 'PUT', url: '/rea/api/questions' }, deps())
+    expect(wrongMethod.status).toBe(405)
   })
 })
 

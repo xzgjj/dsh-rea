@@ -36,6 +36,7 @@ import type {
 } from '../shared/contract.js'
 import { applyActivity, settleActivity, type ActivityItem } from '../shared/activity.js'
 import { registerWebTools, type WebToolContext } from './web-tools.js'
+import { cancelAllQuestions, cancelQuestions, registerAskUserTool } from './question-channel.js'
 
 /** Subset of `AgentRegistry` this bridge needs; kept structural on purpose. */
 export interface AgentFactoryLike {
@@ -222,6 +223,7 @@ export async function disposeAgents(): Promise<void> {
     return entry.handle
   })
   liveAgents.clear()
+  cancelAllQuestions()
   await Promise.allSettled(handles.map(handle => handle.dispose()))
 }
 
@@ -375,6 +377,8 @@ async function waitForTurn(
 
 /** Drop a live handle after a failed turn so the next message starts clean. */
 function quarantine(conversationId: string): void {
+  // A half-answered question must not outlive the turn that asked it.
+  cancelQuestions(conversationId)
   const live = liveAgents.get(conversationId)
   if (live === undefined) return
   live.disposed = true
@@ -426,6 +430,10 @@ async function ensureAgent(
     setup: (agentCtx: AgentSetupContext) => {
       agentCtx.systemPrompt.section({ name: 'rea-workbench', order: 90, text: REA_PROMPT })
       registerWebTools(agentCtx)
+      // Question capability is optional and per-conversation: a Host that mounts
+      // no tools still runs, and a question that is never answered is cancelled
+      // with the turn instead of hanging the tool.
+      registerAskUserTool(agentCtx, input.conversationId)
       agentCtx.on('session/event', (_session, event) => {
         liveAgents.get(input.conversationId)?.current?.observe(event)
       })
