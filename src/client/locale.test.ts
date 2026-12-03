@@ -74,4 +74,13 @@ describe('client dictionaries', () => {
     }
     expect(missing).toEqual([])
   })
+
+  it('keeps the English capability copy free of untranslated Chinese', () => {
+    const cjk = /[\u4e00-\u9fff]/u
+    const leaked = Object.entries(EN_FLAT)
+      .filter(([key]) => key.startsWith('catalog.caps.'))
+      .filter(([, value]) => cjk.test(value))
+      .map(([key]) => key)
+    expect(leaked).toEqual([])
+  })
 })

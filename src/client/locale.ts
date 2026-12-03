@@ -103,7 +103,7 @@ export const EN = {
       ready: 'Ready',
       notReady: 'Configured, binary missing',
       notConfigured: 'Not configured',
-      foot: 'Set the variable in providers.json under the plugin data directory, or in the process environment, then press 重启连接 once. Swapping a binary at an already configured path needs no restart at all.',
+      foot: 'Set the variable in providers.json under the plugin data directory, or in the process environment, then use Restart connection once. Swapping a binary at an already configured path needs no restart at all.',
       state: {
         core: 'Built in',
         provider: 'Needs provider',
