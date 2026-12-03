@@ -50,27 +50,84 @@ describe('inline activity projection', () => {
   })
 
   it('updates the tool row created by its call', () => {
+    const args = '{"selector":"main"}'
     const picked = applyActivity([], {
       type: 'tool',
       callId: 'c1',
-      name: 'mcp__rea__analyze',
+      name: 'mcp__rea__decompile',
       phase: 'call',
-      arguments: '{"target":"a.exe"}',
+      arguments: args,
       at: 1,
     })
-    expect(picked[0]).toMatchObject({ id: 'tool-c1', kind: 'tool', state: 'running' })
+    expect(picked[0]).toMatchObject({
+      id: 'tool-c1',
+      kind: 'tool',
+      label: '反编译',
+      text: 'main',
+      detail: args,
+      state: 'running',
+    })
 
     const done = applyActivity(picked, {
       type: 'tool',
       callId: 'c1',
-      name: 'mcp__rea__analyze',
+      name: 'mcp__rea__decompile',
       phase: 'result',
       result: 'ok',
       ok: true,
       at: 2,
     })
     expect(done).toHaveLength(1)
-    expect(done[0]).toMatchObject({ state: 'done', text: 'ok' })
+    expect(done[0]).toMatchObject({ state: 'done', text: 'main', output: 'ok' })
+  })
+
+  it('keeps the argument summary when a terminal call returns its startup banner', () => {
+    const command = 'python -X utf8 -c "import pandas; print(pandas.__version__)"'
+    const called = applyActivity([], {
+      type: 'tool',
+      callId: 'pty-1',
+      name: 'terminal',
+      phase: 'call',
+      arguments: JSON.stringify({ command, description: 'Probe pandas' }),
+      at: 1,
+    })
+    expect(called[0]).toMatchObject({ label: '运行命令', text: command })
+
+    const done = applyActivity(called, {
+      type: 'tool',
+      callId: 'pty-1',
+      name: 'terminal',
+      phase: 'result',
+      result: 'started terminal session pty-1 (main) [type: shell] (no startup output)',
+      ok: true,
+      at: 2,
+    })
+    const row = done[0]
+    expect(row?.text).toBe(command)
+    expect(row?.text).not.toContain('started terminal session')
+    expect(row?.output).toContain('started terminal session')
+  })
+
+  it('renders a web search as action plus query, never as the raw JSON payload', () => {
+    const called = applyActivity([], {
+      type: 'tool',
+      callId: 'search-1',
+      name: 'rea_web_search',
+      phase: 'call',
+      arguments: '{"query":"网络通信 加密"}',
+      at: 1,
+    })
+    expect(called[0]).toMatchObject({ label: '联网搜索', text: '网络通信 加密' })
+    const done = applyActivity(called, {
+      type: 'tool',
+      callId: 'search-1',
+      name: 'rea_web_search',
+      phase: 'result',
+      result: '{"results":[{"title":"TLS"}]}',
+      ok: true,
+      at: 2,
+    })
+    expect(done[0]?.text).toBe('网络通信 加密')
   })
 
   it('marks a failed tool result and ignores progress frames', () => {

@@ -108,5 +108,27 @@ describe('trajectory model', () => {
       steps: 0,
     })
     expect(unchanged).toBe(base)
+
+    const carried = withLiveRound(base, {
+      user: '追问',
+      at: 10,
+      text: '正在回答',
+      durationMs: null,
+      tools: [],
+      context: [],
+      activity: [{ id: 'thinking-1-1', kind: 'thinking', label: '思考', text: '先看导入表', at: 10, state: 'running' }],
+      steps: 0,
+    })
+    expect(carried.rounds[1]?.activity).toEqual([
+      expect.objectContaining({ kind: 'thinking', text: '先看导入表' }),
+    ])
+
+    const stored = buildTrajectory([
+      turn('user', 'q', 1),
+      turn('assistant', 'a', 2, {
+        activity: [{ id: 'tool-c1', kind: 'tool', label: '运行命令', text: 'npm test', at: 2, state: 'done' }],
+      }),
+    ])
+    expect(stored.rounds[0]?.activity[0]).toMatchObject({ label: '运行命令', text: 'npm test' })
   })
 })
