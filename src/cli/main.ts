@@ -15,6 +15,7 @@ import { listMcpTools } from './catalog.js'
 import { resolveCliConfig } from './config-load.js'
 import { planYaml } from './plan.js'
 import { allPassed, verifyBundle } from './verify.js'
+import { parseLoopRequest, runLoop } from './loop.js'
 
 /** CLI version; a test keeps it equal to package.json. */
 export const VERSION = '0.1.0'
@@ -27,6 +28,7 @@ Commands:
   plan      print the dsh-rea plugin config as YAML
   analyze   run one REA analysis through the isolated runtime
   catalog   list tools the REA MCP server advertises
+  loop      drive one agent turn through a running workbench (SSE/NDJSON)
 
 Options:
   doctor    [--json] [--config <file>]
@@ -36,9 +38,12 @@ Options:
             [--selector <name|0xADDR>] [--provider <id>] [--timeout <ms>]
             [--config <file>] [--json]
   catalog   [--timeout <ms>] [--config <file>] [--json]
+  loop      <prompt> --url <http://127.0.0.1:port>
+            [--profile full|safe-chat|rea-readonly] [--conversation <id>]
+            [--timeout <ms>] [--json]
 
-Exit codes: 0 ok, 1 check failed, 2 usage, 3 runtime not ready,
-            4 invalid target, 5 analysis failed.
+Exit codes: 0 ok, 1 check failed, 2 usage, 3 runtime not ready / host
+            unreachable, 4 invalid target, 5 analysis failed, 6 turn failed.
 `
 
 const ALLOWED: Record<string, readonly string[]> = {
@@ -47,6 +52,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   plan: ['json', 'config'],
   analyze: ['json', 'kind', 'selector', 'provider', 'timeout', 'config'],
   catalog: ['json', 'timeout', 'config'],
+  loop: ['json', 'url', 'profile', 'conversation', 'timeout'],
 }
 
 /**
@@ -96,6 +102,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         return await analyze(parsed.flags, parsed.positionals)
       case 'catalog':
         return await catalog(parsed.flags)
+      case 'loop':
+        return await runLoop(parseLoopRequest(parsed.flags, parsed.positionals))
       default:
         return EXIT.usage
     }
