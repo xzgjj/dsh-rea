@@ -6,26 +6,22 @@
  * bare final answer. The projection is pure: callers feed run events in order.
  */
 
-import type { ContextItem, RunEvent, ToolTrace } from './contract.js'
+import type { ActivityView, ContextItem, RunEvent, ToolTrace } from './contract.js'
+import { presentToolCall, toolPayload, toolRowText } from './tool-presentation.js'
 
 /** Kinds of inline activity a turn can show. */
-export type ActivityKind = 'context' | 'thinking' | 'tool'
+export type ActivityKind = ActivityView['kind']
 
 /** Lifecycle of one inline row. */
-export type ActivityState = 'running' | 'done' | 'failed'
+export type ActivityState = ActivityView['state']
 
-/** One inline activity row, persisted with the assistant turn. */
-export interface ActivityItem {
-  id: string
-  kind: ActivityKind
-  /** Row label, e.g. `上下文注入`, `思考`, or the tool name. */
-  label: string
-  /** Row body; for tools this is the argument/result summary. */
-  text: string
-  /** Epoch milliseconds of the latest update. */
-  at: number
-  state: ActivityState
-}
+/**
+ * One inline activity row, persisted with the assistant turn.
+ *
+ * The wire contract owns the shape ({@link ActivityView}); the projection
+ * reuses it so a stored turn can never drift from what the page streamed.
+ */
+export type ActivityItem = ActivityView
 
 /** Maximum rows kept for one turn. */
 export const ACTIVITY_LIMIT = 40
@@ -74,29 +70,47 @@ export function applyActivity(items: ActivityItem[], event: RunEvent): ActivityI
       // A closed turn seals whatever row was still streaming, so the page never
       // leaves a half-open thinking/tool block after an aborted turn.
       return event.phase === 'end' ? settleActivity(items) : items
-    case 'tool': {      if (event.phase === 'call') {
+    case 'tool': {
+      const id = `tool-${event.callId}`
+      const existing = items.find(item => item.id === id)
+      if (event.phase === 'call') {
+        const presented = presentToolCall(event.name, event.arguments ?? '')
         return bound([
           ...items,
           {
-            id: `tool-${event.callId}`,
+            id,
             kind: 'tool',
-            label: event.name,
-            text: event.arguments ?? '',
+            label: presented.label,
+            text: presented.summary,
+            name: event.name,
+            detail: toolPayload(event.arguments ?? ''),
             at: event.at,
             state: 'running',
           },
         ])
       }
-      const id = `tool-${event.callId}`
-      const existing = items.find(item => item.id === id)
-      const next: ActivityItem = {
-        id,
-        kind: 'tool',
-        label: existing?.label ?? event.name,
-        text: event.result === undefined || event.result === '' ? existing?.text ?? '' : event.result,
-        at: event.at,
-        state: event.ok === false ? 'failed' : 'done',
-      }
+      const result = event.result ?? ''
+      const ok = event.ok
+      const next: ActivityItem = existing === undefined
+        ? {
+            id,
+            kind: 'tool',
+            label: presentToolCall(event.name, '').label,
+            text: toolRowText('', result, ok),
+            name: event.name,
+            output: toolPayload(result),
+            at: event.at,
+            state: ok === false ? 'failed' : 'done',
+          }
+        : {
+            ...existing,
+            // The collapsed row keeps its argument summary; only a failure
+            // replaces it with the error headline (Harness error-row rule).
+            text: toolRowText(existing.text, result, ok),
+            output: toolPayload(result),
+            at: event.at,
+            state: ok === false ? 'failed' : 'done',
+          }
       return existing === undefined ? bound([...items, next]) : items.map(item => (item.id === id ? next : item))
     }
     default:
@@ -127,11 +141,17 @@ export function activityFromTurn(
     })
   }
   for (const tool of trace ?? []) {
+    const args = tool.arguments ?? ''
+    const presented = presentToolCall(tool.name, args)
+    const result = tool.result ?? ''
     rows.push({
       id: `tool-${tool.callId}`,
       kind: 'tool',
-      label: tool.name,
-      text: tool.result === undefined || tool.result === '' ? tool.arguments : tool.result,
+      label: presented.label,
+      text: toolRowText(presented.summary, result, tool.ok),
+      name: tool.name,
+      detail: toolPayload(args),
+      output: toolPayload(result),
       at,
       state: tool.ok === false ? 'failed' : 'done',
     })

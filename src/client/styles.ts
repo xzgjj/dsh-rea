@@ -1057,6 +1057,13 @@ export const WORKBENCH_CSS = `
 .drea-act-label { flex: none; color: var(--dsw-alias-label-secondary); }
 .drea-act-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drea-act.is-failed .drea-act-label { color: var(--dsw-alias-state-error-primary); }
+.drea-act-body { display: block; }
+.drea-act-section {
+  margin: 4px 0 0 31px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
+}
 .drea-act-detail {
   margin: 2px 0 4px 31px;
   padding: 6px 8px;

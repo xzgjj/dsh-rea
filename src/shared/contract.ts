@@ -243,6 +243,12 @@ export interface ActivityView {
   text: string
   at: number
   state: 'running' | 'done' | 'failed'
+  /** Wire tool name, kept for icons and older-history fallback. */
+  name?: string
+  /** Raw arguments, shown only when the row is expanded (IN). */
+  detail?: string
+  /** Raw result, shown only when the row is expanded (OUT). */
+  output?: string
 }
 
 /** One durable conversation turn owned by the Host. */
