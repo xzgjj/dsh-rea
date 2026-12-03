@@ -169,6 +169,8 @@ interface LiveAgent {
   disposed?: boolean
   /** Counters from finished turns, used when the Host exposes no session log. */
   totals: RunTotals
+  /** Last time this conversation used the handle; LRU eviction reads it. */
+  lastUsed: number
   /**
    * Incremental cursor over `agent.session.events`. The Harness keeps the
    * whole session log, so re-scanning it on every turn is O(T·E); this keeps
@@ -213,6 +215,13 @@ interface RunTotals {
 }
 
 const liveAgents = new Map<string, LiveAgent>()
+
+/**
+ * Warm handles retained across conversations. Every handle pins its Harness
+ * session log, so the registry must not grow with the number of conversations
+ * ever opened: the least recently used idle handle is closed beyond this cap.
+ */
+export const MAX_LIVE_AGENTS = 8
 
 /** One in-flight run: its abort handle plus a settlement promise. */
 interface ActiveRun {
@@ -319,6 +328,50 @@ export function cancelAgentTurn(conversationId: string): boolean {
   if (active === undefined) return false
   active.controller.abort()
   return true
+}
+
+/**
+ * Close one conversation's warm handle and drop every registry entry that
+ * pinned its Harness session.
+ *
+ * Deleting a conversation or clearing it must release the agent too: otherwise
+ * `liveAgents` keeps the whole session log reachable and the store keeps
+ * getting heavier until the Host restarts. A turn that is still streaming is
+ * left alone; it settles through its normal route first.
+ *
+ * @param conversationId - conversation whose handle should be released.
+ */
+export async function releaseAgent(conversationId: string): Promise<void> {
+  if (activeRuns.has(conversationId)) return
+  const entry = liveAgents.get(conversationId)
+  if (entry === undefined) {
+    turnGates.delete(conversationId)
+    return
+  }
+  liveAgents.delete(conversationId)
+  entry.disposed = true
+  entry.current = undefined
+  turnGates.delete(conversationId)
+  try {
+    await entry.handle.dispose()
+  } catch {
+    // A handle that already disposed itself needs no further cleanup.
+  }
+}
+
+/** Close the oldest idle handles until the warm registry fits its cap. */
+async function retireOverflow(keepId: string): Promise<void> {
+  if (liveAgents.size <= MAX_LIVE_AGENTS) return
+  const candidates = [...liveAgents.entries()]
+    .filter(([id]) => id !== keepId && !activeRuns.has(id))
+    .sort((left, right) => left[1].lastUsed - right[1].lastUsed)
+  const excess = liveAgents.size - MAX_LIVE_AGENTS
+  await Promise.allSettled(candidates.slice(0, excess).map(([id]) => releaseAgent(id)))
+}
+
+/** Number of warm handles; used by tests and the status snapshot. */
+export function liveAgentCount(): number {
+  return liveAgents.size
 }
 
 /** Dispose every live handle; called when the plugin fiber unloads. */
@@ -613,6 +666,7 @@ async function ensureAgent(
   ) {
     cached.current = accumulator
     cached.failure = undefined
+    cached.lastUsed = Date.now()
     return { live: cached, fresh: false }
   }
 
@@ -653,6 +707,7 @@ async function ensureAgent(
   const live: LiveAgent = {
     handle,
     current: accumulator,
+    lastUsed: Date.now(),
     scan: emptyScan(),
     totals: {
       turns: input.priorStats?.turns ?? 0,
@@ -664,6 +719,7 @@ async function ensureAgent(
     },
   }
   liveAgents.set(input.conversationId, live)
+  await retireOverflow(input.conversationId)
   return { live, fresh: true }
 }
 

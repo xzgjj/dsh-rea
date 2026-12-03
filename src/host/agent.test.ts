@@ -4,6 +4,9 @@ import { ERROR_CODES, ReaError, type RunEvent } from '../shared/contract.js'
 import {
   cancelAgentTurn,
   disposeAgents,
+  liveAgentCount,
+  MAX_LIVE_AGENTS,
+  releaseAgent,
   runAgentTurn,
   TurnFailureError,
   type AgentFactoryLike,
@@ -586,5 +589,41 @@ describe('runAgentTurn', () => {
     })
     setTimeout(() => harness.release(), 20)
     await expect(second).resolves.toMatchObject({ reply: 'hello' })
+  })
+})
+
+describe('warm handle lifecycle', () => {
+  it('releaseAgent disposes the handle and rebuilds on the next turn', async () => {
+    const harness = makeHarness()
+    await runAgentTurn(harness.factory, {
+      conversationId: 'c-release',
+      message: 'one',
+      model: { provider: 'p', model: 'm' },
+    })
+    await releaseAgent('c-release')
+    expect(harness.handle.dispose).toHaveBeenCalledTimes(1)
+
+    await runAgentTurn(harness.factory, {
+      conversationId: 'c-release',
+      message: 'two',
+      model: { provider: 'p', model: 'm' },
+    })
+    // A released conversation resumes or creates a fresh session.
+    expect(harness.resumed + harness.created).toBe(2)
+    await releaseAgent('c-release')
+  })
+
+  it('keeps at most MAX_LIVE_AGENTS warm handles', async () => {
+    const harness = makeHarness()
+    for (let index = 0; index < MAX_LIVE_AGENTS + 2; index += 1) {
+      await runAgentTurn(harness.factory, {
+        conversationId: `c-warm-${index}`,
+        message: 'hello',
+        model: { provider: 'p', model: 'm' },
+      })
+    }
+    expect(liveAgentCount()).toBeLessThanOrEqual(MAX_LIVE_AGENTS)
+    await disposeAgents()
+    expect(liveAgentCount()).toBe(0)
   })
 })

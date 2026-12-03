@@ -34,7 +34,7 @@ import {
 } from '../shared/contract.js'
 import { REA_ADAPTER_VERSION, SUPPORTED_REA_MAJORS } from './rea-adapter.js'
 import { prepareJob } from './analysis.js'
-import { TurnFailureError } from './agent.js'
+import { releaseAgent, TurnFailureError } from './agent.js'
 import { isCapabilityProfile } from './capabilities.js'
 import type { JobManager } from './jobs.js'
 import type { AppendResult, TurnInput } from './history.js'
@@ -239,7 +239,11 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     }
     if (method === 'DELETE') {
       const id = url.searchParams.get('conversation') ?? undefined
-      return ok(await deps.history.clear(id))
+      const view = await deps.history.clear(id)
+      // Clearing the transcript must also drop the warm Harness session; the
+      // handle otherwise keeps the deleted log alive until the Host restarts.
+      await releaseAgent(view.conversationId)
+      return ok(view)
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
   }
@@ -258,7 +262,9 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
     if (method === 'DELETE') {
       const id = (url.searchParams.get('id') ?? '').trim()
       if (id === '') throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'id is required')
-      return ok(await deps.history.remove(id))
+      const view = await deps.history.remove(id)
+      await releaseAgent(id)
+      return ok(view)
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
   }
@@ -284,7 +290,15 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       if (workspacePath === null || workspacePath.trim() === '') {
         throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'path is required')
       }
-      return ok(await deps.history.removeWorkspace(workspacePath.trim()))
+      const key = workspacePath.trim()
+      // Resolve the members before the delete so their warm handles can close.
+      const before = await deps.history.read()
+      const removed = before.conversations
+        .filter(item => item.workspace === key)
+        .map(item => item.id)
+      const view = await deps.history.removeWorkspace(key)
+      await Promise.allSettled(removed.map(id => releaseAgent(id)))
+      return ok(view)
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
   }
