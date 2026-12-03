@@ -12,6 +12,7 @@
  */
 
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -21,6 +22,7 @@ import { promisify } from 'node:util'
 import {
   ERROR_CODES,
   ReaError,
+  type CatalogProviderView,
   type CatalogView,
   type DirView,
   type DriveEntry,
@@ -30,6 +32,7 @@ import {
   type RuntimeInfo,
 } from '../shared/contract.js'
 import { validateTargetInput } from '../shared/target.js'
+import { FORMAT_ROWS, isAnalyzableExtension } from '../shared/formats.js'
 import { resolveConfig, type ReaConfig } from './config.js'
 import { inspectTarget } from './analysis.js'
 import { cancelAgentTurn, disposeAgents, runAgentTurn, type AgentFactoryLike } from './agent.js'
@@ -37,6 +40,7 @@ import { runChat, type LlmLike } from './chat.js'
 import { runReaJob } from './exec.js'
 import { pickFolder, type NativeDirectoryPicker } from './folder-picker.js'
 import { ConversationStore } from './history.js'
+import { providerStatuses, resolveProviders } from './providers.js'
 import { saveDroppedFile } from './imports.js'
 import { JobManager } from './jobs.js'
 import { JobFileHistory } from './jobs-store.js'
@@ -106,25 +110,6 @@ const RUNTIME_CACHE_MS = 30_000
 const MAX_DIR_ENTRIES = 300
 const runFile = promisify(execFile)
 
-/** Extensions the picker offers: formats REA documents it can open. */
-const PICKER_EXTENSIONS = new Set([
-  '.exe',
-  '.dll',
-  '.sys',
-  '.so',
-  '.dylib',
-  '.bin',
-  '.elf',
-  '.apk',
-  '.jar',
-  '.msi',
-  '.js',
-  '.pcap',
-  '.pcapng',
-  '.hex',
-  '.rom',
-])
-
 /**
  * Mount the Host half.
  *
@@ -135,6 +120,14 @@ const PICKER_EXTENSIONS = new Set([
 export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): void {
   const config = resolveConfig(rawConfig)
   const mount: MountState = { status: 'idle', generation: 0 }
+  // Read on every mount and every catalog request so a providers.json edit is
+  // picked up by "重启连接" without restarting the DSH session.
+  const providerOptions = (): Parameters<typeof resolveProviders>[0] => ({
+    env: process.env,
+    dataDir: config.dataDir,
+    defaults: { GHIDRA_INSTALL_DIR: config.ghidraHome, JAVA_HOME: config.javaHome },
+  })
+  const providerEnv = (): Record<string, string> => resolveProviders(providerOptions()).env
 
   const jobs = new JobManager({
     timeoutMs: config.jobTimeoutMs,
@@ -172,7 +165,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
   let restartQueue: Promise<void> = Promise.resolve()
   const enqueueRestart = (): Promise<void> => {
     const run = restartQueue.then(async () => {
-      await restartServer(ctx, config, mount)
+      await restartServer(ctx, config, mount, providerEnv)
     })
     restartQueue = run.catch(() => {})
     return run.finally(() => {
@@ -193,7 +186,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     mcp: async () => readMcp(ctx, config, mount),
     jobs,
     restart: enqueueRestart,
-    catalog: () => readCatalog(ctx, config.mcpServerName),
+    catalog: () => readCatalog(ctx, config.mcpServerName, () => providerStatuses(providerOptions())),
     models: () => readModels(llm, llmDeps.selection),
     targetInfo: inspectTarget,
     chat: request => runChat(llmDeps, request),
@@ -241,7 +234,7 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     void disposeAgents()
   })
 
-  mountMcpClient(ctx, config, mount)
+  mountMcpClient(ctx, config, mount, undefined, providerEnv)
 }
 
 function createHandler(
@@ -463,7 +456,7 @@ async function inspectDirectory(dir: string): Promise<DirView> {
   }
 
   const entries = rows
-    .filter(row => (row.isDirectory ? !row.name.startsWith('$') : PICKER_EXTENSIONS.has(extensionOf(row.name))))
+    .filter(row => (row.isDirectory ? !row.name.startsWith('$') : isAnalyzableExtension(extensionOf(row.name))))
     .sort((left, right) => {
       if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1
       return left.name.localeCompare(right.name, 'en')
@@ -553,6 +546,7 @@ async function restartServer(
   ctx: HostContext,
   config: ReaConfig,
   mount: MountState,
+  providerEnv?: () => Record<string, string>,
 ): Promise<void> {
   const manager = ctx.get('mcpManager')
   let hasRow = false
@@ -566,7 +560,7 @@ async function restartServer(
     return
   }
   unmountMcpClient(mount)
-  mountMcpClient(ctx, config, mount)
+  mountMcpClient(ctx, config, mount, undefined, providerEnv)
 }
 
 /** Shape of the `llm` service this plugin reads; extra members are ignored. */
@@ -630,7 +624,19 @@ async function readModels(
   return { current, providers: rows }
 }
 
-function readCatalog(ctx: HostContext, serverName: string): CatalogView {  const prefix = `mcp__${serverName}__`
+/**
+ * Tool catalog plus the static capability table and provider readiness.
+ *
+ * @param ctx - host context (tool schemas).
+ * @param serverName - MCP server name.
+ * @param providers - provider rows, read fresh so a settings edit shows up.
+ */
+function readCatalog(
+  ctx: HostContext,
+  serverName: string,
+  providers: () => CatalogProviderView[],
+): CatalogView {
+  const prefix = `mcp__${serverName}__`
   let tools: ReadonlyArray<{ name: string; description?: string }> = []
   try {
     tools = ctx.get('tools')?.schemas() ?? []
@@ -652,6 +658,7 @@ function readCatalog(ctx: HostContext, serverName: string): CatalogView {  const
           })),
       },
     ],
+    capabilities: { formats: [...FORMAT_ROWS], providers: providers() },
   }
 }
 

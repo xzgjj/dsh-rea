@@ -21,7 +21,11 @@ const runtime: RuntimeInfo = {
   javaVersion: '25.0.5.1',
 }
 
-const catalog: CatalogView = { generatedFor: 'test', families: [] }
+const catalog: CatalogView = {
+  generatedFor: 'test',
+  families: [],
+  capabilities: { formats: [], providers: [] },
+}
 
 function historyView() {
   return {

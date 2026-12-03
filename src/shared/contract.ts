@@ -6,6 +6,9 @@
  * `/rea/api/*`. Keep `docs/CONTRACT.md` in sync when it changes.
  */
 
+import type { FormatRow } from './formats.js'
+import type { ProviderId, ProviderSource } from './providers.js'
+
 /** Version of the HTTP/UI contract in `docs/CONTRACT.md` (v8, 2026-12-02). */
 export const CONTRACT_VERSION = 8
 
@@ -475,10 +478,26 @@ export interface CatalogTool {
   summary: string
 }
 
+/** One provider row in the catalog's capability panel. */
+export interface CatalogProviderView {
+  id: ProviderId
+  envVariable: string
+  value?: string
+  source?: ProviderSource
+  installed: boolean
+}
+
+/** What REA can open, and which engines are wired to open more. */
+export interface CatalogCapabilities {
+  formats: FormatRow[]
+  providers: CatalogProviderView[]
+}
+
 /** `GET /rea/api/catalog` payload. */
 export interface CatalogView {
   generatedFor: string
   families: CatalogFamily[]
+  capabilities: CatalogCapabilities
 }
 
 /** Error codes shared by the Host, the CLI, and the workbench. */

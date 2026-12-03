@@ -149,6 +149,31 @@ describe('mountMcpClient', () => {
     }
   })
 
+  it('injects provider variables into the child environment', async () => {
+    const state: MountState = { status: 'idle', generation: 0 }
+    let seen: { env?: Record<string, string> } | undefined
+    const plugin = (_plugin: unknown, config?: unknown): { dispose: () => void } => {
+      seen = config as { env?: Record<string, string> }
+      return { dispose: () => {} }
+    }
+    const profile = makeProfile(true)
+    try {
+      mountMcpClient(
+        ctxWith({ plugin }),
+        baseConfig,
+        state,
+        () => profile.entry,
+        () => ({ REA_JADX_MCP_JAR: 'D:/engines/jadx-all.jar' }),
+      )
+      await waitFor(() => state.status !== 'mounting', 2000)
+      expect(seen?.env?.REA_JADX_MCP_JAR).toBe('D:/engines/jadx-all.jar')
+      expect(seen?.env?.REA_MCP_TOOL_CATALOG_PROFILE).toBe('hot-cold')
+      expect(seen?.env?.GHIDRA_INSTALL_DIR).toBe('D:/ghidra')
+    } finally {
+      rmSync(profile.dir, { recursive: true, force: true })
+    }
+  })
+
   it('never publishes a mount superseded by unmount', async () => {
     const state: MountState = { status: 'idle', generation: 0 }
     let pluginCalls = 0
