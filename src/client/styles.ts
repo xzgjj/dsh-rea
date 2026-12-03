@@ -1229,6 +1229,7 @@ export const WORKBENCH_CSS = `
   color: var(--dsw-alias-label-tertiary);
 }
 .drea-caps-state.is-core { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+.drea-caps-state.is-provider { border-style: dashed; color: var(--dsw-alias-label-secondary); }
 .drea-caps-state.is-unsupported { opacity: 0.72; }
 .drea-caps-requires { font-size: 11px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
 .drea-caps-providers {
