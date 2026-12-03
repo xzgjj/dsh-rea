@@ -1,8 +1,34 @@
 # Changelog
 
 All notable changes to `dsh-rea-studio`. The external contract remains frozen at
-`CONTRACT_VERSION=8`; entries below record documentation, build and maintenance
-changes that do not alter the plugin protocol.
+`CONTRACT_VERSION=8`; v8.3 additions are optional fields and behaviour, recorded
+here and in `docs/CONTRACT.md`.
+
+## [0.2.1] - 2026-12-03
+
+### Added
+
+- 工具目录底部新增「可解析格式与能力」栏（v8.3）：13 行格式族（`core` / `provider` /
+  `unsupported`）、每行可读格式与边界、7 个 provider 的就绪行（环境变量、配置来源、
+  路径是否存在）。数据来自 `src/shared/formats.ts` + `src/shared/providers.ts`，页面、
+  目标选择器与文档共用，不各自维护。
+- provider 接线：Host 把 `REA_*`、`GHIDRA_INSTALL_DIR`、`JAVA_HOME` 与
+  `<dataDir>/providers.json` 合并后注入 MCP 子进程；文件里只接受绝对路径与已知键，
+  相对路径/未知键被忽略。改文件后点「重启连接」即生效，不需要重启 DSH 会话；已配置
+  路径下补装二进制无需重启（REA 每次调用重新探测）。
+- 「最近任务」持久化：终态任务写入 `<dataDir>/jobs.json`（`version: 1`，`.tmp` + rename、
+  单写队列、最多 20 条、每条结果文本最多 4000 字符），首次读取回填；重启前仍在运行的
+  任务记为 `failed`（`INTERNAL`，message 含 `restarted`），不再静默消失。损坏文件移到
+  `jobs.json.corrupt-<ms>` 后按空历史处理。
+- `npm run locale:sync`：从 `src/client/locale.ts` 重新生成 `locale/en.json` / `locale/zh.json`，
+  避免手改两份 JSON 漂移。
+
+### Changed
+
+- 工具目录的 `GET /rea/api/catalog` 响应增加 `capabilities`（格式表 + provider 就绪），
+  既有 `generatedFor` / `families` 不变。
+- 目标选择器的扩展名清单统一到 `shared/formats.ts`（新增 `.efi` `.o` `.dex` `.wasm`
+  `.asar` `.ipa` `.zip`，不再保留 `index.ts` 里的第二份列表）。
 
 ## [0.2.0] - 2026-12-03
 

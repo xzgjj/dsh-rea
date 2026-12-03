@@ -165,10 +165,20 @@ CLI **不读取** DSH profile，也不解析 profile patch；它只读本包 `pa
 |---|---|---|---|
 | `DSH_REA_ENGINE_ROOT` 等 `DSH_REA_*` | CLI 子进程 | 否 | 只影响本次进程，不写全局环境 |
 | `GHIDRA_INSTALL_DIR` / `JAVA_HOME` | REA 子进程 | 否 | 由配置注入，不透传宿主凭据 |
+| `REA_JADX_MCP_JAR` / `REA_APKTOOL_COMMAND` / `REA_ADB_PATH` / `REA_WABT_BIN_DIRECTORY` / `REA_IDA_MCP_CONFIG` / `REA_KUNA_COMMAND` | MCP 与 CLI 子进程 | 否（可写 `providers.json`） | provider 开关；只接受绝对路径，相对路径被丢弃 |
+| `<dataDir>/providers.json` | Host → MCP/CLI 子进程 | 是 | 扁平字符串 map，键为上一行的变量名；Host 每次挂载、每次任务与每次 CLI 调用重新读取 |
+| `<dataDir>/jobs.json` | Host | 是 | 「最近任务」持久化（`version: 1`，最多 20 条） |
 | `DSH_HOME` | Host / CLI 数据目录 | 否 | 默认 `~/.dsh`，插件状态在 `<DSH_HOME>/dsh-rea` |
 | `PATH/PATHEXT/SystemRoot/TEMP/TMP/USERPROFILE/APPDATA/LOCALAPPDATA/ComSpec` | REA 子进程 | 否 | 最小白名单，其余变量丢弃 |
 
 - 仅 CLI 子进程使用 `DSH_REA_*`；不写全局。
+- provider 解析顺序：宿主进程环境 > `<dataDir>/providers.json` > 行配置的 `ghidraHome` / `javaHome`。
+  文件里未知的键、非字符串、相对路径都会被忽略，不会进入子进程环境。
+- 生效时机：MCP 子进程在启动时拿到这份环境，改 `providers.json` 后点一次「重启连接」重挂子进程
+  即可；`dsh-rea analyze` / `dsh-rea catalog` 每次调用重新读取，不需要重挂。已配置路径下补装二进制
+  无需重启，REA 每次调用重新探测。
+- 自检：`rea doctor --provider jadx --json`（或 `ida`）给出该 provider 的缺失项与 remediation；
+  `GET /rea/api/catalog.capabilities.providers` 给出同样的配置/安装状态，供页面展示。
 - `loop` 不读任何 `DSH_REA_*`：它只接受 `--url`/`--profile`/`--conversation`，并把能力档交给工作台执行。
 - `loop` 只能连 loopback；工作台自身仍校验 `Origin`/`Host`，无 `Origin` 的脚本请求只允许 loopback `Host`。
 - REA 子进程使用最小白名单环境 + 配置注入的 `GHIDRA_INSTALL_DIR`、`JAVA_HOME`。
@@ -190,6 +200,9 @@ npm run ci
 # 首次初始化：确认引擎与运行时
 node bin/dsh-rea.mjs doctor
 node bin/dsh-rea.mjs doctor --json
+
+# provider 自检（REA 自带 CLI，不是本插件的 doctor）
+node <REA>/scripts/rea.mjs doctor --provider jadx --json
 
 # 打印注册片段（手工注册时）
 node bin/dsh-rea.mjs plan

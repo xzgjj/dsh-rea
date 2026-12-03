@@ -29,7 +29,7 @@
   同 id 时内存中的活任务优先。
 - provider 配置（v8.3）：`providers.test.ts` 覆盖环境 > `providers.json` > 行配置的优先级、相对路径
   与未知键被丢弃、`REA_*` 透传、缺失/损坏文件、`installed` 只看路径存在；`mcp-mount.test.ts` 断言
-  provider 变量确实进入子进程 `env`。
+  provider 变量确实进入子进程 `env`；`exec.test.ts` 断言 CLI 作业子进程同样合并这份环境且覆盖行默认值。
 - 能力表（v8.3）：`formats.test.ts` 锁住行 id 唯一、`provider` 行必须带已知 provider、每行至少一个
   格式；`capability-panel.test.ts` 断言三种状态、provider 就绪文案、已配置路径可见与空表降级。
 - 新增流式：`reply-stream.test.ts` 覆盖分块、转义、`\uXXXX`、字段不在首位、提前结束。
@@ -61,7 +61,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 50 文件 / 380 用例
+npm run test        # vitest run，当前 50 文件 / 381 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）

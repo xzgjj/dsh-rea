@@ -1,4 +1,4 @@
-# dsh-rea 接口契约（v8，2026-12-02 定稿；v8.1 / v8.2 增补）
+# dsh-rea 接口契约（v8，2026-12-02 定稿；v8.1 / v8.2 / v8.3 增补）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
 契约版本常量 `CONTRACT_VERSION`（当前 **8**）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
@@ -25,6 +25,13 @@ v8.2 增补（不提升契约版本，全部为可选字段或行为修正）：
 `error`）与 `reason`；`RunEvent.turn` 在 `phase:'end'` 时带 `reason`；`ChatRequest.profile` 选择能力档
 （`full` / `safe-chat` / `rea-readonly`），由 `tools.guard` 在工具执行前拒绝越档调用；新增
 `dsh-rea loop` CLI（HTTP/SSE，不读写项目文件）。
+
+v8.3 增补（不提升契约版本，既有字段不变）：`GET /rea/api/catalog` 新增 `capabilities`——13 行格式
+能力表（`core` / `provider` / `unsupported`）与 7 个 provider 的就绪行；「最近任务」改为持久化到
+`<dataDir>/jobs.json`（`version: 1`，原子写、单写队列、最多 20 条），首次读取时回填，重启前仍在
+运行的任务记为 `failed`（`INTERNAL`，message 含 `restarted`）；Host 把 `REA_*`、`GHIDRA_INSTALL_DIR`、
+`JAVA_HOME` 与 `<dataDir>/providers.json` 合并后注入 MCP 子进程与 CLI 任务子进程，provider 路径
+不再只能靠宿主进程环境传入。
 
 v8 变更：二级页签改为 DSH 同名的「对话 / 轨迹 / 统计」；**目标路径、操作、分析引擎与紧凑的「运行」
 按钮回到对话页右栏，运行摘要（`N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`）下移到
@@ -86,9 +93,9 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | 统计（二级页签） | 占满内容区，无 composer；左侧累计用量、最近工具调用、对话记录明细（用户/助手全文、工具输入/输出，失败标红）；右侧「子代理」栏展示名称、任务描述、运行状态、深度与关闭按钮，空态显示「暂无子代理。」 | 当前 `turns[].stats/trace` + `GET /rea/api/subagents` |
 | 工作区抽屉 | 顶部「+」打开操作系统文件夹选择器并添加空工作区；当前目录下方是「＋ 新对话」，搜索框位于其后，再以分隔线与工作区分组隔开；每个分组标题右侧的「＋」在该工作区内新建对话；文件夹按 `workspaceName` 显示；搜索只检索对话；文件夹与会话均可右键重命名、删除，会话另可置顶、归档 | pick/workspace、search、conversation 接口 |
 | 文件选择器 | 路径输入右侧「⇅」展开本机可读盘符与桌面，纵向排列且每项为完整横条；点选后浏览对应目录 | `GET /rea/api/drives`、`GET /rea/api/tree` |
-| 最近任务 | 任务列表（状态、耗时、错误、目标路径） | `GET /rea/api/jobs` |
+| 最近任务 | 任务列表（状态、耗时、错误、目标路径）；持久化，重启后仍可复盘 | `GET /rea/api/jobs` |
 | 引擎与运行时 | 路径、版本、就绪状态；重新检查、重启连接 | status + restart |
-| 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索） | `GET /rea/api/catalog` |
+| 工具目录 | 运行时注册的 `mcp__rea__*` 工具（中文说明、搜索）+ 能力表（可解析 / 需 provider / 不支持）与 provider 就绪 | `GET /rea/api/catalog` |
 | 模型助手 | 提供方/模型下拉，保存为当前浏览器的单轮模型路由；可「跟随 Harness 默认」 | `GET /rea/api/models` |
 
 ## 3. Host API（前缀 `/rea/api`）
@@ -102,7 +109,7 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 |---|---|---|---|---|
 | GET | `/rea/api/status` | 状态快照（含 contractVersion、adapters、runtime、mcp、jobs） | 200 | — |
 | POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
-| GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
+| GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`）+ `capabilities`（格式表与 provider 就绪） | 200 | — |
 | POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回；同一会话走 Agent 路径） | 200 | 400 / 502 / 503 |
 | POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`）。请求可带 `profile`（能力档）与 `conversationId`；同会话再次发送抢占在跑回合。回合以 `turn/end` 结算；失败返回 `PROVIDER_ERROR` / `TIMEOUT` / `CANCELED`，部分回答仍入库 | 200 | 流内 `error` 帧 |
 | POST | `/rea/api/chat/cancel` | `{conversationId}` 停止该会话当前 Agent 回合；不关闭 SSE，Host 仍会发出终结帧并释放会话锁；返回 `{canceled:boolean}` | 200 | 400 |
@@ -190,6 +197,38 @@ interface QuestionFrameResolved {
 - 结算纪律：先删表再广播 `question/resolved`，第一个认领者获胜；`bad-response` 不删表（可重答）；回合结束/隔离/插件卸载一律以 `ASK_ABORTED` 收尾，工具不会永久挂起。
 - 传输：本插件没有独立的问题 SSE 通道，页面用 `GET /rea/api/questions` 拉取挂起帧、`POST /rea/api/questions/respond` 回填；同一个 channel 也支持 `subscribe` 推送，供将来的 SSE 接线复用。
 
+### 3.3 工具目录能力 DTO（v8.3 增补，不改 CONTRACT_VERSION）
+
+`GET /rea/api/catalog` 的 `capabilities` 由共享表 `src/shared/formats.ts` 与
+`src/shared/providers.ts` 生成，UI、目标选择器与文档共用同一份数据：
+
+```json
+{
+  "formats": [
+    { "id": "native", "formats": [".exe", ".dll", ".so"], "support": "core" },
+    { "id": "android-code", "formats": [".apk", ".dex"], "support": "provider", "provider": "jadx" },
+    { "id": "runtime-state", "formats": ["内存 dump"], "support": "unsupported" }
+  ],
+  "providers": [
+    {
+      "id": "jadx",
+      "envVariable": "REA_JADX_MCP_JAR",
+      "value": "D:/rea-engines/providers/jadx/jadx-headless-mcp-0.8.0-all.jar",
+      "source": "file",
+      "installed": true
+    }
+  ]
+}
+```
+
+- `support`：`core`（内置解析器直接可读）、`provider`（需对应引擎）、`unsupported`（REA 明确不做）。
+- `provider` 仅出现在 `provider` 行；`installed` 只表示配置路径当前存在，不代表某次分析一定成功。
+- `source`：`environment`（宿主进程环境）> `file`（`<dataDir>/providers.json`）> `config`（行配置
+  `ghidraHome` / `javaHome`）。只接受绝对路径；相对路径、未知键在文件里被忽略（不写入子进程环境）。
+- 生效时机：provider 变量在 MCP 子进程启动时读取；改 `providers.json` 后点「重启连接」重挂即可，
+  不需要重启 DSH 会话。已配置路径下替换二进制（例如补装 JADX JAR）无需任何重启，REA 每次调用
+  都会重新探测。
+
 ## 4. 任务契约
 
 - 状态机：`running → succeeded | failed | canceled`。
@@ -197,7 +236,10 @@ interface QuestionFrameResolved {
 - 并发：`maxJobs`（默认 2），超出返回 `JOB_LIMIT`。
 - 结果：`{ provider?, text, truncated, meta? }`；`text` 超过 `maxOutputChars` 截断并置 `truncated=true`
   （按字节预算判断，跨过预算即标记）。
-- 历史：内存保留 20 条已完成任务 + 最多 `maxJobs` 条运行中；重启清空。
+- 历史：内存保留 20 条已完成任务 + 最多 `maxJobs` 条运行中；终态视图持久化到
+  `<dataDir>/jobs.json`（`version: 1`，`.tmp` + rename、单写队列），首次读取时回填并按 `createdAt`
+  排序。重启前仍在 `running` 的任务无法续跑，回填时记为 `failed`（`INTERNAL`，message 含
+  `restarted`）。损坏的 JSON 移到 `jobs.json.corrupt-<ms>` 后按空历史处理，坏行逐条丢弃。
 - 对话：Host 持久化到 `<dataDir>/state.json`（默认 `$DSH_HOME/dsh-rea`，`.tmp` + rename、单写队列、
   最多 200 轮/会话、最多 50 个会话）；`workspaces[]` 保留“只选文件夹、尚无对话”的空工作区，会话按
   `workspace` 文件夹分组；创建时取当前工作区，未分组时退回目标文件所在目录，再退回 `未分组`。
