@@ -39,6 +39,7 @@ import { pickFolder, type NativeDirectoryPicker } from './folder-picker.js'
 import { ConversationStore } from './history.js'
 import { saveDroppedFile } from './imports.js'
 import { JobManager } from './jobs.js'
+import { JobFileHistory } from './jobs-store.js'
 import {
   countServerTools,
   mountMcpClient,
@@ -139,6 +140,9 @@ export function apply(ctx: HostContext, rawConfig?: Record<string, unknown>): vo
     timeoutMs: config.jobTimeoutMs,
     maxJobs: config.maxJobs,
     maxOutputChars: config.maxOutputChars,
+    // Terminal jobs outlive the process so 「最近任务」 still explains the last
+    // analysis after a restart.
+    history: new JobFileHistory(join(config.dataDir, 'jobs.json')),
     run: (request, context) =>
       runReaJob(config, request, {
         timeoutMs: context.timeoutMs,

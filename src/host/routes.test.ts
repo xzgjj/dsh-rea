@@ -50,14 +50,14 @@ function deps(overrides: Partial<RouteDeps> = {}): RouteDeps {
         state: 'running' as const,
         createdAt: 1,
       })),
-      get: vi.fn(() => undefined),
-      cancel: vi.fn(() => ({
+      get: vi.fn(async () => undefined),
+      cancel: vi.fn(async () => ({
         id: 'job-1',
         kind: 'doctor' as const,
         state: 'canceled' as const,
         createdAt: 1,
       })),
-      list: vi.fn(() => []),
+      list: vi.fn(async () => []),
       runningCount: 1,
     },
     restart: vi.fn(async () => {}),

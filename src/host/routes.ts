@@ -353,7 +353,7 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
   }
 
   if (path === '/rea/api/jobs') {
-    if (method === 'GET') return ok(deps.jobs.list())
+    if (method === 'GET') return ok(await deps.jobs.list())
     if (method !== 'POST') throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
     let jobRequest = parseJobRequest(request.body)
     // Shared with the CLI: target, selector and runtime checks have one order
@@ -376,12 +376,12 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       throw new ReaError(ERROR_CODES.INVALID_REQUEST, 'malformed job id')
     }
     if (method === 'GET') {
-      const view = deps.jobs.get(id)
+      const view = await deps.jobs.get(id)
       if (view === undefined) throw new ReaError(ERROR_CODES.JOB_NOT_FOUND, `unknown job ${id}`)
       return ok(view)
     }
     if (method === 'DELETE') {
-      return ok(deps.jobs.cancel(id))
+      return ok(await deps.jobs.cancel(id))
     }
     throw new ReaError(ERROR_CODES.METHOD_NOT_ALLOWED, `${method} is not allowed`)
   }
