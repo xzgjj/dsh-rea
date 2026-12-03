@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { FORMAT_ROWS, isAnalyzableExtension } from './formats.js'
+import { FORMAT_ROWS, PICKER_EXTENSIONS, isAnalyzableExtension } from './formats.js'
 import { PROVIDER_IDS } from './providers.js'
 
 describe('FORMAT_ROWS', () => {
@@ -27,6 +27,15 @@ describe('FORMAT_ROWS', () => {
   it('keeps core native lanes ahead of provider lanes', () => {
     expect(FORMAT_ROWS[0]?.id).toBe('native')
     expect(FORMAT_ROWS[0]?.support).toBe('core')
+  })
+
+  it('only offers picker extensions the table documents', () => {
+    const documented = new Set(
+      FORMAT_ROWS.flatMap(row => row.formats.flatMap(token => token.split(' ')))
+        .filter(token => token.startsWith('.'))
+        .map(token => token.toLowerCase()),
+    )
+    for (const extension of PICKER_EXTENSIONS) expect(documented, extension).toContain(extension)
   })
 })
 

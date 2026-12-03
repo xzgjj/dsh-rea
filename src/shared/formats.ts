@@ -38,17 +38,17 @@ export const FORMAT_ROWS: readonly FormatRow[] = [
   },
   {
     id: 'archives',
-    formats: ['.zip', '.apk', '.ipa', '.msix', '.appx', '.dmg', 'app.asar', 'PyInstaller', 'Bun', 'Deno'],
+    formats: ['.zip', '.jar', '.apk', '.ipa', '.msix', '.appx', '.dmg', '.asar', 'PyInstaller', 'Bun', 'Deno'],
     support: 'core',
   },
   {
     id: 'javascript',
-    formats: ['app.asar', 'JS/Electron 目录', 'bundle'],
+    formats: ['.js', '.asar', 'JS/Electron 目录', 'bundle'],
     support: 'core',
   },
   {
     id: 'firmware',
-    formats: ['UEFI 卷', 'ESP32 镜像', '.rom', '.bin'],
+    formats: ['UEFI 卷', 'ESP32 镜像', '.rom', '.bin', '.hex'],
     support: 'core',
   },
   {
@@ -114,7 +114,7 @@ export function isAnalyzableExtension(extension: string): boolean {
 }
 
 /** Extensions the picker offers: formats REA documents it can open. */
-const PICKER_EXTENSIONS: ReadonlySet<string> = new Set([
+export const PICKER_EXTENSIONS: ReadonlySet<string> = new Set([
   '.exe',
   '.dll',
   '.sys',
@@ -127,14 +127,13 @@ const PICKER_EXTENSIONS: ReadonlySet<string> = new Set([
   '.apk',
   '.ipa',
   '.jar',
-  '.msi',
   '.zip',
   '.js',
   '.asar',
-  '.pcap',
-  '.pcapng',
   '.hex',
   '.rom',
   '.dex',
   '.wasm',
 ])
+
+
