@@ -169,6 +169,38 @@ interface LiveAgent {
   disposed?: boolean
   /** Counters from finished turns, used when the Host exposes no session log. */
   totals: RunTotals
+  /**
+   * Incremental cursor over `agent.session.events`. The Harness keeps the
+   * whole session log, so re-scanning it on every turn is O(T·E); this keeps
+   * only the events appended since the previous turn.
+   */
+  scan: LogScan
+}
+
+/** Running totals over the session log, advanced one turn at a time. */
+interface LogScan {
+  cursor: number
+  turns: number
+  steps: number
+  toolCalls: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  latestInput: number
+  contextWindow?: number
+}
+
+function emptyScan(): LogScan {
+  return {
+    cursor: 0,
+    turns: 0,
+    steps: 0,
+    toolCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    latestInput: 0,
+  }
 }
 
 interface RunTotals {
@@ -330,7 +362,7 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
     context: accumulator.context(),
     state,
     reason,
-    stats: accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals),
+    stats: accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals, live.scan),
   })
 
   /**
@@ -414,7 +446,7 @@ async function executeTurn(factory: AgentFactoryLike, input: AgentRunInput): Pro
       reason.kind,
     )
   }
-  const stats = accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals)
+  const stats = accumulator.stats(sessionEvents(live.handle.agent), Date.now() - startedAt, live.totals, live.scan)
   live.totals = addTotals(live.totals, accumulator.turnTotals())
   const trace = accumulator.trace()
   const activity = settleActivity(accumulator.activity())
@@ -621,6 +653,7 @@ async function ensureAgent(
   const live: LiveAgent = {
     handle,
     current: accumulator,
+    scan: emptyScan(),
     totals: {
       turns: input.priorStats?.turns ?? 0,
       steps: input.priorStats?.steps ?? 0,
@@ -889,61 +922,68 @@ class RunAccumulator {
     }
   }
 
-  stats(events: unknown, durationMs: number, prior: RunTotals): RunStats {
+  stats(events: unknown, durationMs: number, prior: RunTotals, scan: LogScan): RunStats {
     const list = eventsOf(events)
-    let turns = 0
-    let steps = 0
-    let toolCalls = 0
-    let inputTokens = 0
-    let outputTokens = 0
-    let cacheReadTokens = 0
-    let contextWindow = this.contextWindow
-    let latestInput = this.latestInput
-    for (const raw of list) {
-      const event = asEvent(raw)
+    // A resumed handle may have been trimmed or replaced; rebuild if the log
+    // shrank under the cursor.
+    if (list.length < scan.cursor) Object.assign(scan, emptyScan())
+    for (let index = scan.cursor; index < list.length; index += 1) {
+      const event = asEvent(list[index])
       if (event === null) continue
       const type = stringField(event, 'type')
       const data = recordField(event, 'data')
       if (type === null || data === null) continue
-      if (type === 'turn/start') turns = Math.max(turns, numberField(data, 'turn') ?? turns)
-      if (type === 'step/start') steps += 1
-      if (type === 'tool/call') toolCalls += 1
+      if (type === 'turn/start') scan.turns = Math.max(scan.turns, numberField(data, 'turn') ?? scan.turns)
+      if (type === 'step/start') scan.steps += 1
+      if (type === 'tool/call') scan.toolCalls += 1
       if (type === 'assistant/message') {
         const usage = recordField(data, 'usage')
         if (usage === null) continue
-        inputTokens += numberField(usage, 'inputTokens') ?? 0
-        outputTokens += numberField(usage, 'outputTokens') ?? 0
-        cacheReadTokens += numberField(usage, 'cacheReadTokens') ?? 0
-        latestInput =
-          (numberField(usage, 'inputTokens') ?? 0) + (numberField(usage, 'cacheReadTokens') ?? 0)
+        scan.inputTokens += numberField(usage, 'inputTokens') ?? 0
+        scan.outputTokens += numberField(usage, 'outputTokens') ?? 0
+        scan.cacheReadTokens += numberField(usage, 'cacheReadTokens') ?? 0
+        scan.latestInput = (numberField(usage, 'inputTokens') ?? 0) + (numberField(usage, 'cacheReadTokens') ?? 0)
       }
       if (type === 'request/context') {
         const window = numberField(data, 'contextWindow')
-        if (window !== null && window > 0) contextWindow = window
+        if (window !== null && window > 0) scan.contextWindow = window
       }
     }
+    scan.cursor = list.length
+
     const hasLog = list.length > 0
-    if (!hasLog) {
-      turns = prior.turns + this.liveTurns
-      steps = prior.steps + this.liveSteps
-      toolCalls = prior.toolCalls + this.liveToolCalls
-      inputTokens = prior.inputTokens + this.liveInput
-      outputTokens = prior.outputTokens + this.liveOutput
-      cacheReadTokens = prior.cacheReadTokens + this.liveCacheRead
-    }
+    const totals: RunTotals = hasLog
+      ? {
+          turns: scan.turns,
+          steps: scan.steps,
+          toolCalls: scan.toolCalls,
+          inputTokens: scan.inputTokens,
+          outputTokens: scan.outputTokens,
+          cacheReadTokens: scan.cacheReadTokens,
+        }
+      : {
+          turns: prior.turns + this.liveTurns,
+          steps: prior.steps + this.liveSteps,
+          toolCalls: prior.toolCalls + this.liveToolCalls,
+          inputTokens: prior.inputTokens + this.liveInput,
+          outputTokens: prior.outputTokens + this.liveOutput,
+          cacheReadTokens: prior.cacheReadTokens + this.liveCacheRead,
+        }
+    const latestInput = hasLog ? scan.latestInput : this.latestInput
+    const contextWindow = scan.contextWindow ?? this.contextWindow
     const seconds = Math.max(durationMs, 1) / 1000
     const window = contextWindow ?? CONTEXT_WINDOW_FALLBACK
     const contextPercent = Math.min(100, Math.round((latestInput / window) * 100))
     return {
-      turns: turns === 0 ? 1 : turns,
-      steps: steps === 0 ? 1 : steps,
-      toolCalls,
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
+      turns: totals.turns === 0 ? 1 : totals.turns,
+      steps: totals.steps === 0 ? 1 : totals.steps,
+      toolCalls: totals.toolCalls,
+      inputTokens: totals.inputTokens,
+      outputTokens: totals.outputTokens,
+      cacheReadTokens: totals.cacheReadTokens,
       contextPercent,
       durationMs,
-      tokensPerSecond: Math.round(outputTokens / seconds),
+      tokensPerSecond: Math.round(totals.outputTokens / seconds),
     }
   }
 }

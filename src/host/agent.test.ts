@@ -408,6 +408,24 @@ describe('runAgentTurn', () => {
     })
   })
 
+  it('advances session-log totals incrementally across turns', async () => {
+    const harness = makeHarness()
+    const request = { conversationId: 'c-incremental', model: { provider: 'p', model: 'm' } } as const
+    const first = await runAgentTurn(harness.factory, { ...request, message: 'one' })
+    const second = await runAgentTurn(harness.factory, { ...request, message: 'two' })
+    const third = await runAgentTurn(harness.factory, { ...request, message: 'three' })
+    expect(first.stats).toMatchObject({ turns: 1, steps: 1, toolCalls: 1, inputTokens: 100 })
+    expect(second.stats).toMatchObject({ turns: 2, steps: 2, toolCalls: 2, inputTokens: 200 })
+    expect(third.stats).toMatchObject({
+      turns: 3,
+      steps: 3,
+      toolCalls: 3,
+      inputTokens: 300,
+      outputTokens: 60,
+      cacheReadTokens: 270,
+    })
+  })
+
   it('continues cumulative totals from the stored assistant turn', async () => {
     const harness = makeHarness({ exposeEvents: false })
     const response = await runAgentTurn(harness.factory, {
