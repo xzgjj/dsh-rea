@@ -45,7 +45,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 43 文件 / 305 用例
+npm run test        # vitest run，当前 44 文件 / 327 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -116,7 +116,7 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：43 文件 / 305 例（2026-12-03 stage-15）。**
+**全量 `npm run test`：44 文件 / 327 例（2026-12-03 stage-16）。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；

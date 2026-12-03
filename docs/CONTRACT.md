@@ -119,6 +119,8 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | POST | `/rea/api/jobs` | 创建任务 `{kind,target?,selector?,provider?}` | 202 | 400 / 404 / 429 / 503 |
 | GET | `/rea/api/jobs/:id` | 查询任务 | 200 | 404 |
 | DELETE | `/rea/api/jobs/:id` | 取消运行中的任务 | 200 | 404 / 405 |
+| GET | `/rea/api/questions?conversation=` | 该会话挂起的提问帧 `{pending:[question/requested…]}`；无挂起为空数组 | 200 | 400 |
+| POST | `/rea/api/questions/respond` | `{conversationId,rpcId,answer?|cancelled?:true}` 回答或关闭一帧；返回 `{accepted,reason?}`，`bad-response` 不删表可重答，未知/已结算为 `not-pending` | 200 | 400 |
 
 状态码：`INVALID_REQUEST/INVALID_TARGET/TARGET_NOT_FILE` 400，`TARGET_NOT_FOUND/JOB_NOT_FOUND/NOT_FOUND` 404，
 `METHOD_NOT_ALLOWED` 405，`JOB_LIMIT` 429，`REA_NOT_INSTALLED/NODE_INCOMPATIBLE/ENGINE_MISSING` 503，
@@ -155,6 +157,31 @@ interface SubagentListView {
 - `doctor` 不需要 target；其余需要绝对盘符路径（UNC/设备路径拒绝）。
 - `function/decompile/search/instructions` 需要 `selector`（函数名/地址/搜索串，禁止以 `-` 开头）。
 - 路由在受理前完成参数校验：非法 selector → 400，不会先返回 202 再异步失败。
+
+### 3.2 提问通道 DTO（ask_user_question，v8.2 增补，不改 CONTRACT_VERSION）
+
+Agent 侧工具 `ask_user_question`，协议逐字对齐 `deepseek-harness`（`tool-ask-user` + `user-questions`）。宿主侧每会话一张待答表，帧与上游 `question/*` 同形：
+
+```ts
+interface QuestionFrameRequested {
+  type: 'question/requested'
+  conversationId: string
+  rpcId: string                    // 稳定且唯一；撞号追加 -2
+  questions: AskUserQuestionItem[] // id/question 必填，header/detail/options/multi_select/intent 可选
+}
+interface QuestionFrameResolved {
+  type: 'question/resolved'
+  conversationId: string
+  rpcId: string
+  outcome: 'answered' | 'cancelled'
+}
+```
+
+- 答案形状：`{ answers: [{ id, selected: string[], custom? }] }`；单选 `custom` 覆盖 `selected`，跳过为 `selected: []`。
+- 推荐项只有一个表达方式：放第一位 + 标签末尾 `(Recommended)` / `（推荐）`；schema 里不得出现 `value/recommended/preview`。
+- 问题错误码是独立闭集合（9 个）：`EMPTY_QUESTIONS/BAD_INTENT/NO_PROVIDER/DUPLICATE_PROVIDER/CALLER_NOT_LIVE/ASK_ABORTED/ASK_CANCELLED/INVALID_ARGUMENTS/INVALID_ANSWER`，不进第 10 节的 8 码主契约。
+- 结算纪律：先删表再广播 `question/resolved`，第一个认领者获胜；`bad-response` 不删表（可重答）；回合结束/隔离/插件卸载一律以 `ASK_ABORTED` 收尾，工具不会永久挂起。
+- 传输：本插件没有独立的问题 SSE 通道，页面用 `GET /rea/api/questions` 拉取挂起帧、`POST /rea/api/questions/respond` 回填；同一个 channel 也支持 `subscribe` 推送，供将来的 SSE 接线复用。
 
 ## 4. 任务契约
 
