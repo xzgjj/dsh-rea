@@ -21,12 +21,30 @@ changes that do not alter the plugin protocol.
   composer (numbered options, recommended badge, custom row, pager, skip/submit).
 - Questions are cancelled with the turn (`quarantine`), the agent (`disposeAgents`)
   and the plugin unload, so a tool call can never hang forever.
+- Agent loop alignment with `deepseek-harness` (stage-17, S1–S4):
+  - S1: a second send on the same conversation now **preempts** the streaming turn
+    (abort → settle → serial gate) instead of returning 409 `CANCELED`; cancel is
+    idempotent (`{canceled:false}` when idle); `turn/end` closes the UI process rows.
+  - S2: failed, interrupted and timed-out turns persist their partial answer
+    (`StoredTurn.state`/`reason`), and a reusable handle is only dropped when the
+    Harness reports `disposed` — no more quarantine on every failure.
+  - S3: capability profiles (`full` / `safe-chat` / `rea-readonly`) enforced by
+    `tools.guard`, selected per turn via `ChatRequest.profile`.
+  - S4: `dsh-rea loop <prompt> --url <loopback>` drives one turn over HTTP/SSE,
+    prints text or NDJSON, exits 6 on turn failure and 3 when the workbench is
+    unreachable; it never reads project files.
+- `docs/AGENT-LOOP-PLAN.md`: research, harness anatomy, F1–F8 gap list and the
+  S1–S4 plan with its test matrix.
 
 ### Changed
 
 - `docs/CONTRACT.md` §3 gains the two question endpoints and a DTO subsection
   (§3.2); `CONTRACT_VERSION` stays 8 because no existing shape changed.
 - Testing baseline is now 44 files / 327 cases.
+- Stage-17 raises the baseline to 46 files / 350 cases; `docs/CLI.md` documents
+  `loop`, capability profiles, exit code 6 and the revised frozen table.
+- `RunEvent.turn` carries `reason` on `end`; `turn` frames settle running
+  activity rows in the shared projection.
 
 ### Fixed
 

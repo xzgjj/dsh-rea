@@ -24,4 +24,6 @@ docs/*
 !docs/REVIEW-stage15-*.md
 
 !docs/REVIEW-stage16-*.md
+!docs/REVIEW-stage17-*.md
 !docs/ask-question-card.html
+!docs/AGENT-LOOP-PLAN.md

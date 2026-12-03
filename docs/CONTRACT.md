@@ -1,4 +1,4 @@
-# dsh-rea 接口契约（v8，2026-12-02 定稿；v8.1 增补）
+# dsh-rea 接口契约（v8，2026-12-02 定稿；v8.1 / v8.2 增补）
 
 本文件是插件对外接口的契约来源。实现、CLI、UI 与测试必须与本文件一致；变更契约先改本文件。
 契约版本常量 `CONTRACT_VERSION`（当前 **8**）随 `/rea/api/status.contractVersion` 暴露；UI 依赖的 DTO
@@ -19,6 +19,13 @@ v8.1 后续增补：新增 `MAX_DROP_FILE_BYTES = 64 MiB`、`ImportedFileView` �
 页面每 5s 以 `cache: 'no-store'` 轮询 `/rea/api/status`，Host 在插件开关重载后页面无需刷新即可把
 「宿主契约」从陈旧快照更新为当前值；其余请求同样禁用 HTTP 缓存。
 
+v8.2 增补（不提升契约版本，全部为可选字段或行为修正）：回合改为**最新输入抢占**——同会话再次发送
+不再以 409 `CANCELED` 拒绝，而是中止在跑的回合、在其结算后串行开始新回合；`POST /rea/api/chat/cancel`
+改为幂等布尔返回；失败、超时、取消的回合也写入历史，assistant 行带 `state`（`ok` 省略 / `interrupted` /
+`error`）与 `reason`；`RunEvent.turn` 在 `phase:'end'` 时带 `reason`；`ChatRequest.profile` 选择能力档
+（`full` / `safe-chat` / `rea-readonly`），由 `tools.guard` 在工具执行前拒绝越档调用；新增
+`dsh-rea loop` CLI（HTTP/SSE，不读写项目文件）。
+
 v8 变更：二级页签改为 DSH 同名的「对话 / 轨迹 / 统计」；**目标路径、操作、分析引擎与紧凑的「运行」
 按钮回到对话页右栏，运行摘要（`N 轮 · N 步 · tok/s · token 总量 · 缓存命中 · 上下文占用`）下移到
 composer 下方，清空对话入口从对话页移除**（轨迹页与统计页不再重复表单）；轨迹页独立展示时间轴与
@@ -34,7 +41,7 @@ composer 发送按钮移到右下角，停止请求 settle 前保持「正在停
 工作表抽屉把
 「＋ 新对话」移到当前目录下方、搜索框上方，列表只保留一个未使用的空草稿；Agent 回合以
 `turn/end` / `agent/error` / 20 分钟 watchdog 结算，失败、超时、取消均隔离旧 handle 并释放
-`activeRuns`；CI 脚本固定为 `ci` / `ci:fast` / `ci:typecheck` / `ci:test` / `ci:build` / `ci:verify`。
+`activeRuns`（v8.2 起改为“仅 Harness 报告 `disposed`/`error` 时移除句柄”，其余失败续接同一会话）；CI 脚本固定为 `ci` / `ci:fast` / `ci:typecheck` / `ci:test` / `ci:build` / `ci:verify`。
 
 v6 变更（保留）：原生目录选择改为优先复用 DSH 的 `ctx.directoryPicker` 能力 seam（`native.pick(signal)`），
 Electron `dialog` 仅作兼容回退，Windows PowerShell + WinForms 为最后回退；删除会话搜索中的 Git 模式与
@@ -97,7 +104,7 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | POST | `/rea/api/restart` | 重启 REA MCP 连接（内部挂载时先卸载再挂载） | 200 | 503 |
 | GET | `/rea/api/catalog` | 运行时工具注册表快照（单 family `loaded`） | 200 | — |
 | POST | `/rea/api/chat` | 模型对话（兼容入口，一次性返回；同一会话走 Agent 路径） | 200 | 400 / 502 / 503 |
-| POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`）。回合以 `turn/end` 结算；失败返回 `PROVIDER_ERROR` / `TIMEOUT` / `CANCELED`，不会无限占用会话 | 200 | 流内 `error` 帧 |
+| POST | `/rea/api/chat/stream` | 模型对话流式；SSE 帧 `delta` / `run` / `done` / `error`；`run` 为 `RunEvent`（`turn`/`step`/`tool`/`stats`）。请求可带 `profile`（能力档）与 `conversationId`；同会话再次发送抢占在跑回合。回合以 `turn/end` 结算；失败返回 `PROVIDER_ERROR` / `TIMEOUT` / `CANCELED`，部分回答仍入库 | 200 | 流内 `error` 帧 |
 | POST | `/rea/api/chat/cancel` | `{conversationId}` 停止该会话当前 Agent 回合；不关闭 SSE，Host 仍会发出终结帧并释放会话锁；返回 `{canceled:boolean}` | 200 | 400 |
 | GET | `/rea/api/subagents?conversationId=` | 该会话根下的子代理树投影；`{supported,subagents[],maxDepth:1,maxParallel:3,reason?}`；服务未挂载时 `supported:false`，不伪造数据 | 200 | — |
 | POST | `/rea/api/subagents/cancel` | `{id}` 调 `subagents.interrupt(id,{kind:'user'})`，只停该子代理当前轮，不取消主 Agent；返回 `{canceled:boolean}` | 200 | 400 / 500 |
@@ -197,7 +204,18 @@ interface QuestionFrameResolved {
   页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
 - Agent：每个会话对应一个 DSH Harness session（`conversationId` 即 agent sessionId），复用
   `ctx.agents.resume/create`、`followup`、`whenIdle`、`cancel`。首次创建失败时注入最近 8 轮文本；
-  resume 成功时沿用 Harness 上下文。一个会话同一时间只允许一个 turn；取消走 `agent.cancel`。
+  resume 成功时沿用 Harness 上下文。**一个会话内部串行：同一时刻只有一个 turn 在跑；再次发送是
+  “最新输入抢占”——先 abort 在跑的回合，等它发出终结帧并释放门后再开始新回合（不再返回 409）。**
+  取消走 `agent.cancel`，`POST /rea/api/chat/cancel` 幂等（无在跑回合时返回 `{canceled:false}`）。
+  失败回合不再销毁句柄：只有 `agent.status === 'disposed'` 才从注册表移除，下一轮续接同一会话。
+- Agent 请求字段：`ChatRequest = { message, history?, lastResult?, mode?, resultText?, conversationId?,
+  model?, profile?, replay? }`。`profile` 为 `full | safe-chat | rea-readonly`（省略＝`full`），非法值返回
+  400 `INVALID_REQUEST`；能力档在 agent 创建时注册，同一会话切换档位不生效（换会话或重载插件）。
+  `replay = { turns?: number, chars?: number }` 只在会话丢失、需要从文本重建时生效；默认 8 轮 / 每轮 600 字，
+  实际取 `turns ∈ [1,20]`、`chars ∈ [100,4000]`，非法类型返回 400。
+- 能力档：`safe-chat` 只放行 `ask_user_question`、`rea_web_search`、`rea_web_fetch`；`rea-readonly`
+  额外放行 `mcp__rea__*`；`full` 不装 guard。越档调用返回 `TOOL_DENIED: <tool> is outside the <profile> profile`
+  字符串拒绝（DSH `tools.guard` 只有拒绝语义），工具体不会执行。
   Agent 的系统提示要求中文、优先调用现有工具、联网注明来源、不虚报结果、非明确要求不改文件，
   并把网页内容视为不可信数据（不执行页面中的指令）。委派子代理时深度固定 1（子代理不再委派），
   同一主 Agent 最多并行 3 个；这是插件提示约束，不改 DSH 全局 `maxDepth/maxActiveSubagents`。
@@ -305,9 +323,10 @@ interface QuestionFrameResolved {
   `SPAWN_FAILED` `PROVIDER_ERROR` `INTERNAL`。
 - Agent 特有映射：Host 未暴露 `ctx.agents` → `PROVIDER_ERROR`；`turn/end(reason=error)` 或
   `agent/error` → `PROVIDER_ERROR`（message 保留模型/工具原因）；20 分钟无回合边界 → `TIMEOUT`；
-  同一会话并发轮次、浏览器中断或用户停止 → `CANCELED`。失败/超时/取消都会释放 `activeRuns` 并隔离
-  旧 handle，下一轮可重新 resume/create；UI 保留用户消息并显示独立错误条。原生文件夹对话框不可用 →
-  `PROVIDER_ERROR`。
+  浏览器中断或用户停止 → `CANCELED`；同会话再次发送不再产生 `CANCELED`（抢占旧回合）。
+  失败/超时/取消都会释放 `activeRuns`；只有 Harness 已 `disposed` 的句柄才被移除，下一轮仍优先
+  resume 同一会话。失败回合的部分回答写入历史（`StoredTurn.state`），UI 保留用户消息并显示独立错误条；
+  原生文件夹对话框不可用 → `PROVIDER_ERROR`。
 
 ## 11. 运行事件、思考与轨迹（v8）
 
@@ -315,7 +334,7 @@ SSE `event: run` 的载荷是 `RunEvent`，每一帧都带 `at`（epoch 毫秒�
 
 | 类型 | 字段 | 语义 |
 |---|---|---|
-| `turn` | `turn` `phase(start/end)` `at` | 回合边界；`end` 也用于结算 |
+| `turn` | `turn` `phase(start/end)` `reason?` `at` | 回合边界；`end` 也用于结算，`reason` 为 `completed/max-tokens/blocked/error/aborted/interrupted/disposed/timeout` 之一 |
 | `step` | `turn` `step` `phase` `at` | 子调用（模型一次采样）边界 |
 | `tool` | `callId` `name` `phase(call/result)` `arguments?` `result?` `ok?` `at` | 工具调用与结果；结果按 `callId` 回填 |
 | `context` | `items: ContextItem[]` `at` | 每轮开始时 Host 真实注入的输入（系统提示、会话新建/续接与回放轮数、工作目录、模型路由、工具族） |
@@ -328,6 +347,11 @@ SSE `event: run` 的载荷是 `RunEvent`，每一帧都带 `at`（epoch 毫秒�
 `ActivityView = { id, kind: 'context' | 'thinking' | 'tool', label, text, at, state: 'running' | 'done' | 'failed' }`。
 `ChatResponse.activity` 与 `StoredTurn.activity` 保存同一组运行过程行；旧回合缺少该字段时，
 页面从 `context + trace` 重建上下文与工具行（无法重建思考文本）。
+
+`StoredTurn.state? = 'ok' | 'interrupted' | 'error'`（省略＝正常完成）、`StoredTurn.reason?` 记录
+失败原因（`aborted/timeout/error/blocked/interrupted`）。失败回合总是先写 user 行，再写非空的
+assistant 行；两者都进入同一会话历史，刷新页面仍能看到那段半截回答。`turn` 事件结束时会结算
+（settle）仍在 `running` 的思考/工具行，页面不会留下永久转圈的行。
 
 投影规则（`src/shared/activity.ts` 与 `src/client/trajectory.ts`，均为纯函数；Host 与页面共用同一实现）：
 

@@ -9,7 +9,8 @@
 |---|---|---|---|
 | 纯函数单测 | `src/shared/*.test.ts` | 契约校验、参数归一化、selector、结果截断、`ReplyExtractor` | 不碰文件系统与网络 |
 | Host 单测 | `src/host/*.test.ts` | 路由分发、错误码映射、任务状态机、配置解析、运行时探测、MCP 挂载生命周期、`ConversationStore` | 不启动真实 REA（除 exec 集成） |
-| Client 单测 | `src/client/*.test.ts` | 入口注册、locale、SSE 解析、渲染快照、意图解析、`@` 引用解析、会话分组 | 不依赖真实模型 |
+| Client 单测 | `src/client/*.test.ts` | 入口注册、locale、SSE 解析、渲染快照、意图解析、`@` 引用解析、会话分组、活动行结算 | 不依赖真实模型 |
+| CLI 单测 | `src/cli/*.test.ts` | 参数解析、退出码映射、SSE 帧解析、`loop` 的 HTTP 交互 | 不连真实工作台（注入 fetch） |
 | 集成测试 | `test/*.integration.test.ts` | 真实 HTTP carrier（loopback + Origin 栅栏）、真实子进程超时/取消 | 不依赖 Ghidra 完成全量分析 |
 | 端到端 | 手工/`.e2e/*.py`（gitignore） | 真实模型对话（流式）、真实开源 exe、文件选择、任务状态、持久化重载 | 不进入 CI（依赖本机引擎与模型账号） |
 
@@ -28,10 +29,17 @@
   `prepareCall` 的 provider/model。
 - 修复 bug：先写能复现的回归用例（命名为现象，如“ignores a corrupt state file”），再修。
 - Agent 生命周期：`agent.test.ts` 必须覆盖 `turn/end(error)`、`agent/error` 提前失败、watchdog 超时、
-  abort 取消，以及失败之后同一 `conversationId` 还能开始下一轮；不能只测成功路径。
+  abort 取消、最新输入抢占旧回合，以及失败之后同一 `conversationId` 还能开始下一轮；不能只测成功路径。
+  失败不再销毁句柄：断言 `dispose` 为 0 且第二轮复用同一 handle。
+- 失败回合持久化：`routes.test.ts` 用 `TurnFailureError` 造部分回答，断言 `history.append` 收到
+  user + 带 `state/reason` 的 assistant；空回答时只写 user；并断言 SSE 仍以 `error` 帧收尾。
+- 能力档：`capabilities.test.ts` 覆盖三档的 `allowsTool` 矩阵、`TOOL_DENIED` 文案、`full` 无 guard、
+  没有 `tools.guard` 的 Host 不报错；`routes.test.ts` 覆盖非法 `profile` 400 与合法值透传。
+- `loop` CLI：`loop.test.ts` 覆盖 SSE 分帧（多行 data、尾帧残留）、`--url` 必须 loopback、默认
+  `safe-chat`、非法 profile/超时退出 2、成功/JSON NDJSON、`error` 帧退出 6、不可达/非 2xx 退出 3。
 - 运行事件/思考：`agent.test.ts` 断言 `context` 首帧（系统/会话/工作目录/模型/工具）、`thinking` 只
-  展示不进 `reply`、每帧带 `at`；`activity.test.ts` 覆盖上下文单行、思考合并与上限、工具结果回填、
-  失败态、结算与 40 行上限。
+  展示不进 `reply`、每帧带 `at`、`turn/end` 带 `reason`；`activity.test.ts` 覆盖上下文单行、思考合并与
+  上限、工具结果回填、失败态、`turn` 结束时结算 running 行、结算与 40 行上限。
 - 轨迹：`trajectory.test.ts` 覆盖分组、无问题开轮、时长求和、无统计时的兜底宽度、单轮 100%、
   预览截断与运行中占位。
 - 页面布局/子代理（v8.1）：`subagents.test.ts` 覆盖「仅对话页有 composer」与子代理排序
@@ -45,7 +53,7 @@
 
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
-npm run test        # vitest run，当前 44 文件 / 327 用例
+npm run test        # vitest run，当前 46 文件 / 350 用例
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib）
 npm run ci:fast     # ci:typecheck + ci:test（快速门禁）
@@ -109,6 +117,13 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 22. Markdown 回答：提问「用 Markdown 给三条要点，开头一句结论，关键数字加粗」，回答应出现独立段落、
     列表、`<strong>` 与行内代码，而不是一整段；旧历史回合保持原样。
 23. 拖拽互斥：Agent 回合运行中拖文件，浮层不出现、输入框不追加路径。
+24. 并发/抢占：同会话在回合未结束时再发一条，旧回合以「已停止。」收尾，新回合随后开始；不出现 409 错误条，
+    页面不锁死。
+25. 失败可见：制造一次失败（或中途停止）后刷新页面，用户消息与半截回答仍在，历史行不丢失；
+    运行过程行全部结算，不再有永久「运行中」。
+26. `loop` CLI：工作台运行时执行 `node bin/dsh-rea.mjs loop "回一句 ok" --url http://127.0.0.1:<port>`，
+    stdout 出现回答、退出 0；`--json` 每行可被 `jq` 解析；`--profile safe-chat` 下让模型读文件应得到
+    `TOOL_DENIED` 而不是文件内容。
 
 已知环境约束：REA 的 Windows 原生自检要求调用进程拥有普通用户令牌。在受限/沙箱终端里
 `rea doctor` 会报 `windows-native-authority-unavailable`（protected DACL 拒绝访问），
@@ -116,25 +131,29 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：44 文件 / 327 例（2026-12-03 stage-16）。**
+**全量 `npm run test`：46 文件 / 350 例（2026-12-03 stage-17）。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；
   `args.test.ts` 6 例（含布尔 `--json` 不吞目标）；`catalog.test.ts` 2 例；`config-load.test.ts` 4 例；
   `plan.test.ts` 4 例（含自定义 `mcpServerName`）；`verify.test.ts` 6 例（完整 bundle、缺 icon/lib、
-  `requireBuild=false`、产物过期、locale 键不一致）；`version.test.ts` 1 例。
-- 路由与错误映射：`routes.test.ts` 26 例（含 `ENGINE_MISSING` 显式 Ghidra 缺失 503）；
+  `requireBuild=false`、产物过期、locale 键不一致）；`version.test.ts` 1 例；`loop.test.ts` 10 例
+  （SSE 分帧、loopback 校验、档位/超时校验、文本与 NDJSON 输出、error 帧 6、不可达/非 2xx 3）。
+- 路由与错误映射：`routes.test.ts` 32 例（含 `ENGINE_MISSING` 显式 Ghidra 缺失 503、失败回合部分
+  回答入库、空回答只写 user、`profile` 校验与透传）；
   `analysis.test.ts` 10 例（目标归一/缺失/目录、selector、probe 失败、Node 不兼容、显式 Ghidra、
   成功执行与准备失败不执行）；契约/结果/命令/目标：`contract 10 + result 9 + commands 7 + target 8 = 34 例`。
+- 能力档：`capabilities.test.ts` 6 例（三档矩阵、`TOOL_DENIED` 文案、`full` 无 guard、可选 guard 降级）。
 - 持久化：`history.test.ts` 19 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化、损坏文件
   隔离副本）。
 - 原生目录：`folder-picker.test.ts` 8 例（Harness native 优先、取消、capability 抛错回退、Electron、
   PowerShell、非 Windows 不可用、命令启动失败）。
-- Agent：`agent.test.ts` 14 例（delta/工具/统计、**上下文注入/思考隔离/时间戳**、resume 回退与
-  prior 注入、跨轮复用、并发拒绝、取消、dispose、无 session log 累计、无 callId 结果、priorStats
-  续接、`turn/end(error)`、`agent/error` 提前失败、沉默回合超时恢复）。
-- 活动与轨迹：`activity.test.ts` 7 例、`trajectory.test.ts` 6 例（纯函数，不依赖 DOM；含在途轮次、
-  空快照与“不修改输入视图”）。
+- Agent：`agent.test.ts` 16 例（delta/工具/统计、**上下文注入/思考隔离/时间戳**、resume 回退与
+  prior 注入、跨轮复用、**最新输入抢占与取消端点幂等**、dispose、无 session log 累计、无 callId 结果、
+  priorStats 续接、`turn/end(error)` 失败后复用句柄、`agent/error` 提前失败、沉默回合超时恢复、
+  `replay` 预算按轮数与字数裁剪）。
+- 活动与轨迹：`activity.test.ts` 8 例、`trajectory.test.ts` 6 例（纯函数，不依赖 DOM；含在途轮次、
+  空快照与“不修改输入视图”、`turn` 结束结算 running 行）。
 - 联网：`web-tools.test.ts` 14 例（搜索结果解析、HTML 清洗、公网校验、IPv4-mapped/IPv6 私网拒绝、
   文本类型、限读、注册降级、fetch 工具先拦截后请求）。
 - 流式解析：`reply-stream.test.ts` 7 例。
@@ -154,6 +173,8 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 只跑类型与单测；`c
 - HTTP carrier：`http.integration.test.ts` 6 例（含 Origin/信任栅栏、drives、native pick seam）。
 
 新增用例后同步更新本节的数字与文件清单。
+
+
 
 
 

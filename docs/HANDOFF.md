@@ -124,8 +124,10 @@ dispose 时移除。不要在模块顶层做副作用。
   `ctx.directoryPicker`，其次 Electron，最后 PowerShell。
 - **Agent**：一个插件会话 = 一个 Harness session（`conversationId` 即 `sessionId`）。首轮
   `agents.resume` 失败回退 `agents.create`；跨轮复用 live handle；`turn/end` 结算，`agent/error`
-  提前失败，20 分钟 watchdog 兜底；失败/超时/取消隔离旧 handle 并释放 `activeRuns`。系统提示约束
-  子代理委派深度 1、最多并行 3，但不修改 DSH 全局容量设置。
+  提前失败，20 分钟 watchdog 兜底。**同会话再次发送为“最新输入抢占”**：先 abort 在跑回合，
+  收敛后串行开新回合（不再 409）；失败/超时/取消释放 `activeRuns`，但只有 Harness 报告
+  `disposed/error` 的句柄才移除，其余失败仍续接同一会话。系统提示约束子代理委派深度 1、
+  最多并行 3，但不修改 DSH 全局容量设置。
 - **子代理**：`ctx.get('subagents')` 只经 `src/host/subagents.ts` 投影为 `SubagentView`；列表只读
   `listDescendants`，关闭只调 `interrupt(id,{kind:'user'})`，不把 Harness 对象透给浏览器。
 - **上下文注入**：每轮 `context` 帧固定五项（system/session/workspace/model/tools），detail 分别
