@@ -1,7 +1,7 @@
 # dsh-rea 交接文档（HANDOFF，v8.3）
 
 > 给下一个 agent / 维护者。先读本文件，再读 `docs/CONTRACT.md`（v8 契约）、`docs/testing.md`、
-> `docs/CLI.md`、`docs/AGENT-DESIGN.md`、`docs/REVIEW-v8.md`、`docs/REVIEW-stage18-*.md`。
+> `docs/CLI.md`、`docs/AGENT-DESIGN.md`、`docs/REVIEW-v8.md`、`docs/REVIEW-stage18-provider-*.md`。
 > 本文件记录插件如何进入 DSH、哪些契约冻结、当前真实状态、验证方式与已知边界。
 
 ## 0. 一句话现状
@@ -278,7 +278,7 @@ npm run ci          # ci:typecheck → ci:test（50 文件 / 383 例）→ ci:bu
 ```
 
 - 单测与集成分层、必配用例见 `docs/testing.md`；三轮 review 记录见 `docs/REVIEW-v8.md` 与
-  `docs/REVIEW-stage18-{1,2,3}.md`。
+  `docs/REVIEW-stage18-provider-{1,2,3}.md`。
 - 临时实例：
   ```powershell
   dsh --profile rea-e2e --port 3081 --no-open
@@ -329,5 +329,6 @@ npm run ci          # ci:typecheck → ci:test（50 文件 / 383 例）→ ci:bu
    那条应显示 `failed` 且说明重启。
 8. 改契约前先同步 `docs/CONTRACT.md` 与 `src/shared/contract.ts`，再跑 CI；CLI 改动同步 `docs/CLI.md`
    并让 owner 确认。
+
 
 
