@@ -1,6 +1,6 @@
 {
   "name": "dsh-rea-studio",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "REA reverse-engineering workbench for DeepSeek Harness: full-page chat, trajectory and stats tabs over the REA MCP server",
   "license": "Apache-2.0",

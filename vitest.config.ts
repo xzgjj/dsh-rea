@@ -14,10 +14,10 @@ export default defineConfig({
       // Ratchet only: thresholds sit just under the measured baseline and must
       // never be lowered without a recorded reason in docs/testing.md.
       thresholds: {
-        statements: 68,
-        branches: 56,
-        functions: 61,
-        lines: 70,
+        statements: 68.9,
+        branches: 56.9,
+        functions: 61.6,
+        lines: 71.5,
       },
     },
   },

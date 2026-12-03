@@ -4,6 +4,33 @@ All notable changes to `dsh-rea-studio`. The external contract remains frozen at
 `CONTRACT_VERSION=8`; v8.3 additions are optional fields and behaviour, recorded
 here and in `docs/CONTRACT.md`.
 
+## [0.2.2] - 2026-12-03
+
+### Changed
+
+- 对话持久化改为「元数据 + 每会话 NDJSON」（`state.json` v4 + `conversations/<id>.ndjson`，
+  一轮一行）：追加只写新字节，只有压实/清空/迁移才原子重写整文件，`stats` 每轮全量重扫与
+  10 MB 状态每轮重写不再发生。新增字节预算（200 轮/会话、50 会话、单轮 120k 字符、单会话
+  4 MiB、状态 32 MiB），超长轮次截断并置 `StoredTurn.truncated`；v1–v3 首次加载自动迁移，
+  损坏文件隔离为 `state.json.corrupt-*`。
+- 会话句柄随会话释放：删除/清空会话或移除工作区时 `releaseAgent` 关闭对应 Harness handle；
+  `liveAgents` 最多保留 8 个空闲句柄，超出按 `lastUsed` 关闭最久未用者。
+- 统计改增量：`stats()` 从每轮重扫整份 session 日志（O(T·E)）改为按句柄游标只扫新增事件。
+- 单回合只读一次对话：`answerTurn` 的 replay 与 workspace/stats 查询共用同一份视图（ALGO-09）。
+
+### Fixed
+
+- 导入不再整文件解码：64 MiB 拖入改为 32 KiB base64 切片直写目标文件，峰值从约 405 MB 降到
+  单切片；端点增加单槽并发门（忙时 429 `JOB_LIMIT`），部分文件失败即删。
+- `PATCH /chat/conversation` 拒绝没有任何合法字段的补丁（400 `INVALID_REQUEST`），不再静默
+  返回 200 却改 `updatedAt`/切当前会话；`history.update` 对空补丁也变成纯读。
+- `readJsonBody` 先用 `content-length` 拒绝超大请求，并在拼接后释放分片引用。
+- SSE 泵尊重 `write()` 背压：返回 false 时等 `drain`/`close` 再发下一帧。
+
+### Tests
+
+- 全量 52 文件 / 418 例；覆盖率语句 68.99% / 分支 57.00% / 函数 61.70% / 行 71.61%。
+
 ## [0.2.1] - 2026-12-03
 
 ### Added
