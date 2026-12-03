@@ -18,8 +18,8 @@ v8.1 形态：对话页左右分栏，右侧约 20% 是分析设置栏；目标�
 助手正文按 Markdown 渲染并持久化原样文本；整页可拖入任意文件（含 `.exe`），Host 写入
 `<dataDir>/imports/` 后把 `@绝对路径` 插入 composer。
 
-`npm run ci`（typecheck + 51 文件 / 398 用例 + build + verify）全绿；契约版本 `CONTRACT_VERSION = 8`
-（v8.1 / v8.2 / v8.3 均为增补，不升版本号）。
+`npm run ci`（typecheck + lint + 52 文件 / 418 用例 + coverage + build + verify）全绿；契约版本
+`CONTRACT_VERSION = 8`（v8.1 / v8.2 / v8.3 均为增补，不升版本号）。
 
 v8.3（stage-18）新增三件事，均已实测：
 
@@ -31,6 +31,12 @@ v8.3（stage-18）新增三件事，均已实测：
   进 MCP 子进程**与** CLI 作业子进程，因此装好后只差一次「重启连接」，不需要重开 DSH 会话。
 - **工具目录有格式能力栏**：工具列表下方新增「可解析格式与能力」表（13 行，内置 / 需 provider /
   不支持）与 7 个 provider 的就绪状态；中英对照，窄屏（<900px）退化为单列。
+
+**stage-19（0.2.2）Host 侧加固：** 对话落盘改为元数据 + 每会话 NDJSON（追加 O(新字节)，
+预算 200 轮 / 50 会话 / 4 MiB 每会话 / 32 MiB 状态，超长轮次置 `truncated`）；删会话/清空/
+移除工作区会释放 Harness 句柄，空闲句柄上限 8（LRU）；统计改游标增量；单回合只读一次 store；
+导入单槽 + 分片解码，忙时 429；空补丁 400；SSE 尊重背压。逐项状态见
+`docs/AUDIT-LANDING-stage19.md`，三轮 review 见 `docs/REVIEW-stage19-*.md`。
 
 **已实测的事实（2026-12-02）：**
 
@@ -88,8 +94,8 @@ v8.3（stage-18）新增三件事，均已实测：
 | 桌面 profile | `C:\Users\72440\.dsh\profiles\desktop` | 受保护区；`node_modules\dsh-rea` 为目录 junction |
 | 桌面 profile patch | `...\profiles\desktop\cordis.patch.yml` | 改前备份 |
 | 临时验证 profile | `C:\Users\72440\.dsh\profiles\rea-e2e` | 与项目 junction；`dataDir` 指向 `.e2e\state` 隔离 |
-| 对话状态（桌面） | `C:\Users\72440\.dsh\dsh-rea\state.json` | 桌面实例使用 |
-| 对话状态（测试） | `D:\dsh\plugins\dsh-rea\.e2e\state\state.json` | 3081 实例专用，不污染桌面状态 |
+| 对话状态（桌面） | `C:\Users\72440\.dsh\dsh-rea\state.json` + `conversations\` | 元数据 + 每会话 NDJSON |
+| 对话状态（测试） | `D:\dsh\plugins\dsh-rea\.e2e\state\state.json` + `conversations\` | 3081 实例专用，不污染桌面状态 |
 | REA 引擎 | `D:\rea-engines` | `ghidra_12.2_PUBLIC`、`jdk-25`、`node-v22.23.5-win-x64` |
 | REA CLI 包 | `D:\dsh\vendor\rea-agents\node_modules\rea-agents` | 7.0.0；`rea mcp` 提供 MCP |
 | DSH 安装版 | `D:\deepseek_herness\resources\app.asar` | 0.2.2-rc.5，运行时真正加载的版本 |
@@ -191,8 +197,9 @@ Host API（完整表见 `docs/CONTRACT.md` §3）：`status/restart/catalog/mode
 
 数据：任务历史在内存（20 条 + 运行中），终态视图持久化到 `<dataDir>/jobs.json`（v1、最多 20 条、
 每条结果文本最多 4000 字符并标 `truncated`）；provider 接线在 `<dataDir>/providers.json`；
-对话持久化到 `<dataDir>/state.json`（最多 50 会话、每会话 200 轮，`.tmp` + rename、单写队列）；
-v1/v2 自动迁移；`workspaceNames`、`pinned`、`archived` 语义不变。
+对话持久化到 `<dataDir>/state.json`（元数据，`version: 4`）+ `<dataDir>/conversations/<id>.ndjson`
+（一轮一行，追加 O(新字节)）；最多 50 会话、每会话 200 轮、单会话 4 MiB、状态 32 MiB，超长轮次
+截断并置 `truncated`；v1/v2/v3 首次加载自动迁移；`workspaceNames`、`pinned`、`archived` 语义不变。
 
 ---
 
@@ -244,7 +251,8 @@ src/host/
   subagents.ts    Harness 子代理 → DTO 投影、列表、用户中断（唯一适配层）
   web-tools.ts    agent-scoped 联网工具
   chat.ts         annotate 的 Host llm 路径；普通对话已交由 agent.ts
-  history.ts      ConversationStore：原子写、串行队列、workspaces、改名/置顶/搜索
+  history.ts      ConversationStore：元数据 + 每会话 NDJSON、原子写/串行队列、字节预算与压实、v4 迁移、改
+                  名/置顶/搜索
   exec.ts         子进程：最小环境、taskkill、超时/取消、字节截断
   jobs.ts         JobManager
   jobs-store.ts   任务历史文件（v1、原子写、单写队列、损坏隔离）

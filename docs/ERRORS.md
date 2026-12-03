@@ -32,8 +32,8 @@ TypeScript 没有 C++/Rust 的 RAII（Resource Acquisition Is Initialization，�
 | 同上 | `ReaError(JOB_LIMIT)` | 同会话已有运行中的回合 | 429 + `JOB_LIMIT` |
 | 同上 | `ReaError(PROVIDER_ERROR)` | 模型/MCP 未就绪、上游拒绝 | 502 + `PROVIDER_ERROR` |
 | 同上 | `Error`/`AbortError` | 适配器崩溃、客户端断开 | 500 + `INTERNAL`；断开只 abort，不再写 |
-| `GET /rea/api/chat/history` | `ReaError(INTERNAL)` | `state.json` 读取后仍无法构建视图 | 500 + `INTERNAL` |
-| `PUT /chat/conversations/:id` | `ReaError(INVALID_REQUEST)` | 标题/工作区非法 | 400 |
+| `GET /rea/api/chat/history` | `ReaError(INTERNAL)` | `state.json`/NDJSON 读取后仍无法构建视图 | 500 + `INTERNAL` |
+| `PATCH /rea/api/chat/conversation` | `ReaError(INVALID_REQUEST)` | `title/pinned/archived` 均未通过类型检查 | 400，且不改 `updatedAt`/active |
 | `DELETE /chat/history` | 无（幂等） | — | 200 |
 | `POST /rea/api/jobs` | `ReaError(INVALID_REQUEST)` | kind 非法、target/selector 非法、body 过大 | 400/413 |
 | 同上 | `ReaError(NODE_INCOMPATIBLE)` | Node 版本不满足 | 503 |
@@ -43,6 +43,7 @@ TypeScript 没有 C++/Rust 的 RAII（Resource Acquisition Is Initialization，�
 | `GET/DELETE /jobs/:id` | `ReaError(NOT_FOUND)` | id 不存在 | 404 |
 | `POST /rea/api/files/import` | `ReaError(INVALID_REQUEST)` | name/data 非字符串、base64 非法、空文件 | 400 |
 | 同上 | `ReaError(PAYLOAD_TOO_LARGE)` | 原始 base64 或解码后超过 64 MiB | 413 |
+| 同上 | `ReaError(JOB_LIMIT)` | 已有导入占用单槽（同一时刻只允许一个） | 429 + `JOB_LIMIT` |
 | 同上 | `Error`（`EACCES/ENOSPC`） | 磁盘不可写 | 500 + `INTERNAL` |
 | `POST /rea/api/folders/pick` | `ReaError(NOT_SUPPORTED)` | 宿主无目录选择能力 | 501 |
 | 同上 | `Error` | PowerShell/Electron 启动失败 | 500 + `INTERNAL` |
@@ -53,8 +54,10 @@ TypeScript 没有 C++/Rust 的 RAII（Resource Acquisition Is Initialization，�
 | `rea_web_fetch` | 无抛出 | 非 http(s)、私网、DNS 私网、重定向、超时、超大 | 返回 `{"error":...}` JSON |
 | CLI `main` | `ReaError` | 参数/目标/运行时/分析失败 | 退出码 2/3/4/5 |
 | CLI `main` | 任意 `Error` | 未归类的逃逸异常 | 退出码 5，stderr 一行 |
-| `ConversationStore.load` | 无抛出 | 文件缺失/损坏/版本迁移 | 空状态 + `state.json.corrupt-*` 副本 |
+| `ConversationStore.load` | 无抛出 | 文件缺失/损坏/版本迁移/NDJSON 截断行 | 空状态或跳过坏行 + `state.json.corrupt-*` 副本；v1–v3 迁移为 v4 |
 | `ConversationStore.persist` | `Error`（写/rename 失败） | 磁盘只读、目标被占用 | 向上抛；调用方转 `INTERNAL`；临时文件清理 |
+| `POST /rea/api/chat/conversation`（PATCH） | `ReaError(INVALID_REQUEST)` | `title/pinned/archived` 均未通过类型检查 | 400，且不改 `updatedAt`/active |
+| `releaseAgent` | 吞掉 `dispose` 异常 | 句柄已自行释放 | 仅删注册表；活动回合不动 |
 
 ## 3. 错误码与状态映射
 

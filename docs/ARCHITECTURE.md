@@ -39,6 +39,16 @@ Client apply --> sidebar.panellist（左栏入口） + main（整页工作台）
 disabled（高优先级层覆盖），行方案无法生效；插件内部挂载复用官方客户端，同时保留
 `mcp__rea__*` 工具命名与 hot-cold 目录。
 
+## 持久化
+
+- 对话：`<dataDir>/state.json`（元数据，`version: 4`）+ `<dataDir>/conversations/<id>.ndjson`
+  （一轮一行）。追加只写新字节，压实/清空/迁移才原子重写；`state.json` 始终 `.tmp` + rename。
+  预算：200 轮/会话、50 会话、单轮 120k 字符、单会话 4 MiB、状态 32 MiB；超长轮次截断并置
+  `truncated`，超预算丢最旧轮/最久未用会话。
+- 句柄：每个会话一个 Harness session，`liveAgents` 最多保留 8 个空闲句柄，超出按
+  `lastUsed` 关闭最久未用者；删除/清空会话或移除工作区时同步 `releaseAgent`。
+- 任务：`<dataDir>/jobs.json`（最多 20 条终态，`.tmp` + rename）。
+
 ## 构建与运行
 
 - 开发：TypeScript（strict），`tsc --noEmit` 只做类型检查。
@@ -54,8 +64,8 @@ disabled（高优先级层覆盖），行方案无法生效；插件内部挂载
 
 ## CI
 
-`npm run ci` = `typecheck → test → build → verify`。每次修改后跑通才继续。
-`src/cli/verify.ts`（`dsh-rea verify`）校验 manifest/exports/files/patch/locale/icon/文档与构建产物存在。
+`npm run ci` = `ci:fast`（typecheck + Biome lint + test）→ `ci:coverage` → `ci:build` → `ci:verify`。
+每次修改后跑通才继续。`src/cli/verify.ts`（`dsh-rea verify`）校验 manifest/exports/files/patch/locale/icon/文档、构建产物存在，以及 `package.json` 版本与 `CHANGELOG` 顶部标题一致。
 
 ## 快照与回溯
 

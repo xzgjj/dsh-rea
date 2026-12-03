@@ -21,7 +21,7 @@ CLI 不读写 DSH profile，不修改全局环境。
 | 命令 | 用途 | 关键参数 | 退出码 |
 |---|---|---|---|
 | `doctor` | 检查 Node / REA / Ghidra / JDK 就绪状态 | `--json` `--config` | 0 就绪 / 1 未就绪 |
-| `verify` | 校验 bundle 清单、文件、locale、icon、构建产物与新鲜度 | `--json` | 0 通过 / 1 失败 |
+| `verify` | 校验 bundle 清单、文件、locale、icon、构建产物与新鲜度，以及 `package.json` 版本与 `CHANGELOG` 顶部标题一致 | `--json` | 0 通过 / 1 失败 |
 | `plan` | 打印 `dsh-rea` 行的 YAML 片段（MCP 客户端由插件自行挂载） | `--json` `--config` | 0 |
 | `analyze` | 通过隔离 Node 调用 REA CLI 执行一次分析 | `<target>` `--kind` `--selector` `--provider` `--timeout` `--config` `--json` | 0 / 2 / 3 / 4 / 5 |
 | `catalog` | 打印 MCP 工具列表 | `--timeout` `--config` `--json` | 0 / 5 |

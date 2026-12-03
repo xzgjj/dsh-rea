@@ -120,9 +120,9 @@ v2 变更（保留）：`POST /rea/api/chat/stream`（SSE）、`GET /rea/api/tre
 | POST | `/rea/api/chat/workspace` | `{path}` 把一个空工作区加入工作区栏（不创建会话） | 200 | 400 |
 | GET | `/rea/api/drives` | `{drives[{name,path,kind:'drive'}], desktop:{...kind:'desktop'}\|null}`；只列出可读盘符与一个桌面目录 | 200 | — |
 | POST | `/rea/api/folder/pick` | `{defaultPath?}` 打开操作系统文件夹对话框；优先 Harness `directoryPicker` native，Electron 与 PowerShell 依次回退；取消返回 `{path:null}`；均不可用返回 `PROVIDER_ERROR` | 200 | 500 |
-| POST | `/rea/api/files/import` | `{name,data}`，`data` 为 base64；写入 `<dataDir>/imports/` 并返回 `{path,name,bytes}`。单文件 ≤64 MiB，请求体 ≤96 MiB；仅该端点放宽请求体上限。GET 返回 405 | 200 | 400 / 413 |
+| POST | `/rea/api/files/import` | `{name,data}`，`data` 为 base64；写入 `<dataDir>/imports/` 并返回 `{path,name,bytes}`。单文件 ≤64 MiB，请求体 ≤96 MiB；仅该端点放宽请求体上限。同一时刻只接受一个导入，忙时返回 429 `JOB_LIMIT`。GET 返回 405 | 200 | 400 / 413 / 429 |
 | DELETE | `/rea/api/chat/history?conversation=` | 清空指定/当前会话（保留会话条目） | 200 | — |
-| PATCH | `/rea/api/chat/conversation` | `{id,title?,pinned?,archived?}` 更新一个会话；置顶优先排序 | 200 | 400 |
+| PATCH | `/rea/api/chat/conversation` | `{id,title?,pinned?,archived?}` 更新一个会话；至少一个字段类型正确，否则 400；置顶优先排序 | 200 | 400 |
 | DELETE | `/rea/api/chat/conversation?id=` | 永久删除会话，并切到邻接会话 | 200 | 400 |
 | PATCH | `/rea/api/chat/workspace` | `{path,name}` 修改工作区显示名（只改显示名） | 200 | 400 |
 | DELETE | `/rea/api/chat/workspace?path=` | 从工作区栏移除该文件夹分组及其会话；不删除磁盘目录 | 200 | 400 |
@@ -240,10 +240,14 @@ interface QuestionFrameResolved {
   `<dataDir>/jobs.json`（`version: 1`，`.tmp` + rename、单写队列），首次读取时回填并按 `createdAt`
   排序。重启前仍在 `running` 的任务无法续跑，回填时记为 `failed`（`INTERNAL`，message 含
   `restarted`）。损坏的 JSON 移到 `jobs.json.corrupt-<ms>` 后按空历史处理，坏行逐条丢弃。
-- 对话：Host 持久化到 `<dataDir>/state.json`（默认 `$DSH_HOME/dsh-rea`，`.tmp` + rename、单写队列、
-  最多 200 轮/会话、最多 50 个会话）；`workspaces[]` 保留“只选文件夹、尚无对话”的空工作区，会话按
-  `workspace` 文件夹分组；创建时取当前工作区，未分组时退回目标文件所在目录，再退回 `未分组`。
-  页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
+- 对话：Host 持久化到 `<dataDir>/state.json`（默认 `$DSH_HOME/dsh-rea`）加每个会话一份
+  `<dataDir>/conversations/<id>.ndjson`（一轮一行）。`state.json` 只存元数据（`version: 4`、
+  `activeId`、工作区名与会话摘要），仍走 `.tmp` + rename、单写队列；追加只写 NDJSON 的新字节，
+  只有压实/清空/迁移才整文件原子重写。最多 200 轮/会话、50 个会话，单轮 120k 字符、单会话
+  4 MiB、状态 32 MiB；超预算丢最旧轮次/最久未用会话，超长轮次截断并置 `truncated`。读取时
+  最后一行损坏则忽略该行；v1–v3 旧格式首次加载后迁移为 NDJSON。`workspaces[]` 保留“只选文件夹、
+  尚无对话”的空工作区，会话按 `workspace` 文件夹分组；创建时取当前工作区，未分组时退回目标文件
+  所在目录，再退回 `未分组`。页面重载、另一个标签页与 CLI 看到同一份对话。`annotate` 轮次不入库。
 - Agent：每个会话对应一个 DSH Harness session（`conversationId` 即 agent sessionId），复用
   `ctx.agents.resume/create`、`followup`、`whenIdle`、`cancel`。首次创建失败时注入最近 8 轮文本；
   resume 成功时沿用 Harness 上下文。**一个会话内部串行：同一时刻只有一个 turn 在跑；再次发送是
@@ -292,7 +296,7 @@ interface QuestionFrameResolved {
 | `jobTimeoutMs` | `330000` | 单任务超时 |
 | `maxJobs` | `2` | 并发任务上限 |
 | `maxOutputChars` | `200000` | 结果文本上限 |
-| `dataDir` | `$DSH_HOME/dsh-rea` | 对话持久化目录（`state.json`） |
+| `dataDir` | `$DSH_HOME/dsh-rea` | 对话持久化目录（`state.json` + `conversations/`） |
 
 ## 6. 环境变量（只注入插件挂载的 MCP client，绝不写全局）
 
@@ -397,6 +401,8 @@ v8.2 增补：工具行的 `label` 改为本地化动作名（`运行命令`、`
 Host 与页面共用，避免“流式显示轨迹原文”。
 
 `StoredTurn.state? = 'ok' | 'interrupted' | 'error'`（省略＝正常完成）、`StoredTurn.reason?` 记录
+失败原因；`StoredTurn.truncated?` 省略表示完整，`true` 表示该轮在落盘时按字节预算截断过
+（`text`、`trace`、`activity`、`context` 任一项超限）。
 失败原因（`aborted/timeout/error/blocked/interrupted`）。失败回合总是先写 user 行，再写非空的
 assistant 行；两者都进入同一会话历史，刷新页面仍能看到那段半截回答。`turn` 事件结束时会结算
 （settle）仍在 `running` 的思考/工具行，页面不会留下永久转圈的行。

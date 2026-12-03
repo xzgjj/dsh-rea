@@ -67,7 +67,7 @@
 ```bash
 npm run typecheck   # tsc --noEmit（strict + noUncheckedIndexedAccess）
 npm run lint        # biome lint（正确性规则；warning 不阻断，error 阻断）
-npm run test        # vitest run，当前 52 文件 / 406 用例
+npm run test        # vitest run，当前 52 文件 / 418 用例
 npm run coverage    # vitest run --coverage（ratchet 基线，低于阈值即失败）
 npm run build       # esbuild → lib/host、lib/cli、lib/client
 npm run verify      # bundle 完整性（manifest/exports/patch/locale/icon/lib/版本一致性）
@@ -160,8 +160,8 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 跑类型、lint 与单测
 
 ## 5. 覆盖基线
 
-**全量 `npm run test`：52 文件 / 406 例（2026-12-03 stage-19）。覆盖率基线：语句 68.28% /
-分支 56.24% / 函数 61.22% / 行 70.86%。**
+**全量 `npm run test`：52 文件 / 418 例（2026-12-03 stage-19）。覆盖率基线：语句 68.99% /
+分支 57.00% / 函数 61.70% / 行 71.61%。**
 
 - CLI：`main.test.ts` 4 例（错误码→退出码映射、包根锚定）；`analyze.test.ts` 8 例（成功、纯文本、
   缺目标 4、Node 不兼容 3、REA 缺失 3、provider 失败 5、probe 失败 3、显式 Ghidra 缺失 3）；
@@ -174,14 +174,17 @@ CI 命名固定：`ci` 是唯一总闸门；`ci:fast` 跑类型、lint 与单测
   `analysis.test.ts` 10 例（目标归一/缺失/目录、selector、probe 失败、Node 不兼容、显式 Ghidra、
   成功执行与准备失败不执行）；契约/结果/命令/目标：`contract 10 + result 9 + commands 7 + target 8 = 34 例`。
 - 能力档：`capabilities.test.ts` 6 例（三档矩阵、`TOOL_DENIED` 文案、`full` 无 guard、可选 guard 降级）。
-- 持久化：`history.test.ts` 19 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化、损坏文件
-  隔离副本）。
+- 导入：`imports.test.ts` 6 例（字节一致、路径清洗、空/非法 base64、超限 413 且不落盘、单槽
+  并发 429、尾部点与设备名归一）。
+- 持久化：`history.test.ts` 26 例（含空工作区、盘符根、空草稿复用、stats/trace 持久化、损坏文件
+  隔离副本、v4 每会话 NDJSON 一行一轮、截断行忽略、超大轮次截断、会话/状态字节预算压实、
+  删除会话连带删转录、空补丁不改 `updatedAt`/active）。
 - 原生目录：`folder-picker.test.ts` 8 例（Harness native 优先、取消、capability 抛错回退、Electron、
   PowerShell、非 Windows 不可用、命令启动失败）。
-- Agent：`agent.test.ts` 16 例（delta/工具/统计、**上下文注入/思考隔离/时间戳**、resume 回退与
+- Agent：`agent.test.ts` 22 例（delta/工具/统计、**上下文注入/思考隔离/时间戳**、resume 回退与
   prior 注入、跨轮复用、**最新输入抢占与取消端点幂等**、dispose、无 session log 累计、无 callId 结果、
   priorStats 续接、`turn/end(error)` 失败后复用句柄、`agent/error` 提前失败、沉默回合超时恢复、
-  `replay` 预算按轮数与字数裁剪）。
+  `replay` 预算按轮数与字数裁剪、会话日志增量累计且只读新增事件、句柄释放与 LRU 上限）。
 - 活动与轨迹：`activity.test.ts` 8 例、`trajectory.test.ts` 6 例（纯函数，不依赖 DOM；含在途轮次、
   空快照与“不修改输入视图”、`turn` 结束结算 running 行）。
 - 联网：`web-tools.test.ts` 14 例（搜索结果解析、HTML 清洗、公网校验、IPv4-mapped/IPv6 私网拒绝、

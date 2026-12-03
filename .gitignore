@@ -26,6 +26,8 @@ docs/*
 !docs/REVIEW-stage16-*.md
 !docs/REVIEW-stage17-*.md
 !docs/REVIEW-stage18-*.md
+!docs/REVIEW-stage19-*.md
+!docs/AUDIT-LANDING-stage19.md
 !docs/ask-question-card.html
 !docs/AGENT-LOOP-PLAN.md
 !docs/STREAM-PRESENTATION.md
