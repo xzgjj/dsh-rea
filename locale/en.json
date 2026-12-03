@@ -84,7 +84,84 @@
     "search": "Filter tools",
     "families": "{count} families",
     "empty": "No tools registered yet.",
-    "callable": "These tools are also callable from any DSH conversation."
+    "callable": "These tools are also callable from any DSH conversation.",
+    "caps": {
+      "title": "What REA can open",
+      "note": "Static analysis only: REA reads the file and reports evidence, it never runs the target. Each provider adds one lane and can be wired without restarting the session.",
+      "providersTitle": "Provider readiness",
+      "ready": "Ready",
+      "notReady": "Configured, binary missing",
+      "notConfigured": "Not configured",
+      "foot": "Set the variable in providers.json under the plugin data directory, or in the process environment, then press 重启连接 once. Swapping a binary at an already configured path needs no restart at all.",
+      "state": {
+        "core": "Built in",
+        "provider": "Needs provider",
+        "unsupported": "Not supported"
+      },
+      "providers": {
+        "ghidra": "Ghidra",
+        "ida": "IDA",
+        "jadx": "JADX",
+        "apktool": "Apktool",
+        "adb": "adb",
+        "wabt": "WABT",
+        "kuna": "Kuna"
+      },
+      "rows": {
+        "native": {
+          "title": "Native executables",
+          "detail": "Sections, imports and exports, resources, signatures, debug info and ELF notes. Decompilation needs Ghidra, IDA or Hopper."
+        },
+        "managed": {
+          "title": "Managed assemblies",
+          "detail": "Assembly identity, types and members, CIL bodies, #US strings and static calls. Code is never executed."
+        },
+        "archives": {
+          "title": "Containers and packed apps",
+          "detail": "Member inventory, sizes, digests and compression. Encrypted members are reported, never decrypted."
+        },
+        "javascript": {
+          "title": "JavaScript and Electron",
+          "detail": "Module graph, dependencies and entry points, with source recovery from app.asar. Runtime behaviour stays unknown."
+        },
+        "firmware": {
+          "title": "Firmware and UEFI",
+          "detail": "UEFI volumes, ESP32 images and raw regions. ESP8266 and encrypted images are refused; no instruction emulation."
+        },
+        "android-code": {
+          "title": "Android code (jadx)",
+          "detail": "Class and method inventory, decompilation, incoming references and JNI bindings. The APK is never launched."
+        },
+        "android-resources": {
+          "title": "Android resources (apktool)",
+          "detail": "Manifest and resource-table decode with resource references. No rebuild or re-sign."
+        },
+        "android-device": {
+          "title": "Android device (adb)",
+          "detail": "Device and emulator discovery plus runtime evidence on demand. Nothing is installed on the device."
+        },
+        "wasm": {
+          "title": "WebAssembly (wabt)",
+          "detail": "Module structure, imports and exports, code-section inspection. Not executed and not lifted back to source."
+        },
+        "source-repository": {
+          "title": "Source repositories",
+          "detail": "Ordinary source architecture analysis belongs to repository tools; REA reads build artifacts, not trees."
+        },
+        "runtime-state": {
+          "title": "Live runtime state",
+          "detail": "Memory dumps, process injection and reflection or dynamic loading are outside static evidence."
+        },
+        "encrypted-payload": {
+          "title": "Encrypted payloads",
+          "detail": "Encrypted ZIP/RAR, whole-file gzip/xz/zstd containers and flash-encrypted firmware are reported, not decrypted: no key is available."
+        },
+        "isa-variants": {
+          "title": "Unsupported ISA variants",
+          "detail": "Big-endian ARM and custom ISAs without a supported decoder are refused rather than guessed."
+        }
+      }
+    }
   },
   "chat": {
     "title": "Conversation",

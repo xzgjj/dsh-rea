@@ -19,6 +19,7 @@ import {
   MAX_DROP_FILE_BYTES,
   formatDuration,
   formatElapsed,
+  type CatalogCapabilities,
   type CatalogView,
   type ChatHistoryView,
   type ConversationSearchHit,
@@ -187,6 +188,8 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
     )
   }
 
+  const CapabilityPanel = createCapabilityPanel(React, tr)
+
   function Pill(props: { tone: 'ok' | 'warn' | 'err' | 'idle'; label: string }): ReactElement {
     return h(
       'span',
@@ -344,6 +347,9 @@ export function createWorkbench(React: ReactApi, deps: WorkbenchDeps): FC {
               ),
             ),
           ),
+      props.catalog?.capabilities === undefined
+        ? null
+        : h(CapabilityPanel, { view: props.catalog.capabilities }),
     )
   }
 
@@ -3171,4 +3177,94 @@ function basenameOf(path: string): string {
 /** Whether a job state is terminal (re-exported for the UI tests). */
 export function isFinalState(state: JobView['state']): boolean {
   return DONE_STATES.has(state)
+}
+
+/**
+ * Capability panel: one row per format family, then every provider's
+ * readiness. Kept as a factory so the panel can be rendered and tested on its
+ * own; the workbench only supplies the React runtime and the translator.
+ *
+ * @param React - host React runtime.
+ * @param tr - bound translator.
+ * @returns the panel component.
+ */
+export function createCapabilityPanel(
+  React: ReactApi,
+  tr: Translate,
+): FC<{ view: CatalogCapabilities }> {
+  const h = React.createElement
+
+  return function CapabilityPanel(props: { view: CatalogCapabilities }): ReactElement {
+    const { formats, providers } = props.view
+    return h(
+      'section',
+      { className: 'drea-caps' },
+      h(
+        'div',
+        { className: 'drea-caps-head' },
+        h('h4', { className: 'drea-caps-title' }, tr('catalog.caps.title')),
+        h('p', { className: 'drea-caps-note' }, tr('catalog.caps.note')),
+      ),
+      h(
+        'div',
+        { className: 'drea-caps-table' },
+        ...formats.map(row =>
+          h(
+            'div',
+            { key: row.id, className: 'drea-caps-row', 'data-support': row.support },
+            h(
+              'div',
+              { className: 'drea-caps-what' },
+              h('div', { className: 'drea-caps-label' }, tr(`catalog.caps.rows.${row.id}.title`)),
+              h(
+                'div',
+                { className: 'drea-caps-chips' },
+                ...row.formats.map(name => h('span', { key: name, className: 'drea-caps-chip' }, name)),
+              ),
+            ),
+            h('p', { className: 'drea-caps-detail' }, tr(`catalog.caps.rows.${row.id}.detail`)),
+            h(
+              'div',
+              { className: 'drea-caps-side' },
+              h(
+                'span',
+                { className: `drea-caps-state is-${row.support}` },
+                tr(`catalog.caps.state.${row.support}`),
+              ),
+              row.provider === undefined
+                ? null
+                : h('span', { className: 'drea-caps-requires' }, tr(`catalog.caps.providers.${row.provider}`)),
+            ),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'drea-caps-providers' },
+        h('div', { className: 'drea-caps-sub' }, tr('catalog.caps.providersTitle')),
+        ...providers.map(row =>
+          h(
+            'div',
+            { key: row.id, className: 'drea-caps-provider' },
+            h('span', { className: 'drea-caps-dot', 'data-on': row.installed ? 'true' : undefined }),
+            h('span', { className: 'drea-caps-provider-name' }, tr(`catalog.caps.providers.${row.id}`)),
+            h('code', { className: 'drea-caps-env' }, row.envVariable),
+            h(
+              'span',
+              { className: 'drea-caps-provider-state' },
+              row.installed
+                ? tr('catalog.caps.ready')
+                : row.value === undefined
+                  ? tr('catalog.caps.notConfigured')
+                  : tr('catalog.caps.notReady'),
+            ),
+            row.value === undefined
+              ? null
+              : h('span', { className: 'drea-caps-path', title: row.value }, row.value),
+          ),
+        ),
+        h('p', { className: 'drea-caps-foot' }, tr('catalog.caps.foot')),
+      ),
+    )
+  }
 }
