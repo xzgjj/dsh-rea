@@ -257,6 +257,14 @@ async function route(request: ApiRequest, deps: RouteDeps): Promise<ApiResponse>
       if (typeof body.title === 'string') patch.title = body.title
       if (typeof body.pinned === 'boolean') patch.pinned = body.pinned
       if (typeof body.archived === 'boolean') patch.archived = body.archived
+      if (Object.keys(patch).length === 0) {
+        // A mistyped body used to return 200 while still bumping updatedAt and
+        // switching the active conversation; reject it before any side effect.
+        throw new ReaError(
+          ERROR_CODES.INVALID_REQUEST,
+          'title, pinned or archived must have the right type',
+        )
+      }
       return ok(await deps.history.update(id, patch))
     }
     if (method === 'DELETE') {

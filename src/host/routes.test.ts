@@ -195,6 +195,14 @@ describe('handleApi', () => {
     )
     expect(missingId.status).toBe(400)
 
+    const mistyped = await handleApi(
+      { method: 'PATCH', url: '/rea/api/chat/conversation', body: { id: 'c-1', pinned: 'yes' } },
+      d,
+    )
+    expect(mistyped.status).toBe(400)
+    expect((mistyped.body as { error?: { code?: string } }).error?.code).toBe('INVALID_REQUEST')
+    expect(d.history.update).toHaveBeenCalledTimes(1)
+
     const removed = await handleApi({ method: 'DELETE', url: '/rea/api/chat/conversation?id=c-1' }, d)
     expect(removed.status).toBe(200)
     expect(d.history.remove).toHaveBeenCalledWith('c-1')
